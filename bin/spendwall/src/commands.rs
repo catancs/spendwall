@@ -20,6 +20,7 @@ pub fn init(dir: &str) -> Result<()> {
     write_if_absent(&dir.join("agents.toml"), "# array of [[agent]] entries — see docs\n")?;
     write_if_absent(&dir.join("alerts.toml"), "# array of [[channel]] entries — see docs\n")?;
     write_if_absent(&dir.join("auth.toml"), "# bearer tokens + session secret\n")?;
+    write_if_absent(&dir.join("pricing.toml"), crate::default_pricing::DEFAULT_PRICING_TOML)?;
 
     println!("Initialized {}", dir.display());
     Ok(())

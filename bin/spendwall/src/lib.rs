@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod commands;
+pub mod default_pricing;
 
 #[cfg(test)]
 mod cli_tests;
