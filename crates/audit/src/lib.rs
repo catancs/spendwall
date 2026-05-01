@@ -9,3 +9,4 @@ pub use writer::{AuditWriter, AuditWriterHandle};
 pub use query::AuditQuery;
 
 #[cfg(test)] mod pool_tests;
+#[cfg(test)] mod migrations_tests;
