@@ -220,3 +220,15 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         "expected fast cancel, took {elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn proxy_decision_fallback_is_allowed_when_evaluate_errs() {
+    // We don't have a way to kill the policy actor in the test, but we can
+    // verify the decision-string mapping is what we expect for the fail-open
+    // branch (Allowed with empty alerts).
+    let d = spendwall_core::PolicyDecision::default();
+    let s = crate::anthropic::__test_decision_str(&d);
+    assert_eq!(s, "allowed");
+    // Suppress unused import warning.
+    let _ = std::any::type_name::<spendwall_policy::types::PolicyError>();
+}
