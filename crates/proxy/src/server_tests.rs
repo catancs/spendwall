@@ -1,0 +1,37 @@
+use super::server::{build_router, ProxyState};
+use axum::body::Body;
+use axum::http::Request;
+use spendwall_audit::AuditWriter;
+use spendwall_config::schema::PricingTable;
+use spendwall_config::PricingHandle;
+use spendwall_panel::PanelEventSender;
+use spendwall_policy::{kill_switch::KillSwitchMap, types::PolicyState, PolicyEngine};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+async fn test_state() -> ProxyState {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let audit_tx = handle.sender();
+    std::mem::forget(dir);
+    ProxyState {
+        policy: PolicyEngine::spawn(PolicyState::default()),
+        audit_tx: Arc::new(audit_tx),
+        kill_switch: KillSwitchMap::new(),
+        pricing: PricingHandle::new(PricingTable::default()),
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: "http://127.0.0.1:1".into(),
+        events: PanelEventSender::new(),
+        pool,
+    }
+}
+
+#[tokio::test]
+async fn proxy_health_endpoint_returns_ok() {
+    let app = build_router(test_state().await);
+    let req = Request::builder().uri("/proxy/health").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), 200);
+}

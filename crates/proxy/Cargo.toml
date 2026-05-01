@@ -11,9 +11,11 @@ spendwall-core    = { path = "../core" }
 spendwall-config  = { path = "../config" }
 spendwall-policy  = { path = "../policy" }
 spendwall-audit   = { path = "../audit" }
+spendwall-panel   = { path = "../panel" }
 
 axum            = { workspace = true }
 tokio           = { workspace = true }
+tokio-util      = { workspace = true }
 tracing         = { workspace = true }
 serde           = { workspace = true }
 serde_json      = { workspace = true }
@@ -28,7 +30,9 @@ http            = { workspace = true }
 http-body-util  = { workspace = true }
 bytes           = { workspace = true }
 futures         = { workspace = true }
+sqlx            = { workspace = true }
 
 [dev-dependencies]
 tempfile        = { workspace = true }
 wiremock        = { workspace = true }
+tower           = { workspace = true, features = ["util"] }

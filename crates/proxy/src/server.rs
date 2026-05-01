@@ -1,0 +1,36 @@
+use axum::routing::{get, post};
+use axum::Router;
+use spendwall_audit::AuditEventTx;
+use spendwall_config::PricingHandle;
+use spendwall_panel::PanelEventSender;
+use spendwall_policy::{kill_switch::KillSwitchMap, PolicyEngine};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct ProxyState {
+    pub policy: PolicyEngine,
+    pub audit_tx: Arc<AuditEventTx>,
+    pub kill_switch: KillSwitchMap,
+    pub pricing: PricingHandle,
+    pub upstream_openai: String,
+    pub upstream_anthropic: String,
+    pub events: PanelEventSender,
+    /// Pool used by Phase 4 approval-hold path; included now to avoid changing
+    /// the struct shape mid-phase.
+    pub pool: SqlitePool,
+}
+
+pub fn build_router(state: ProxyState) -> Router {
+    Router::new()
+        .route("/proxy/health", get(health))
+        .route("/v1/messages", post(crate::anthropic::handle_messages))
+        .route("/v1/chat/completions", post(crate::openai::handle_chat_completions))
+        .route("/v1/responses", post(crate::openai::handle_responses))
+        .route("/v1/completions", post(crate::openai::handle_completions))
+        .with_state(state)
+}
+
+async fn health() -> &'static str {
+    "ok"
+}

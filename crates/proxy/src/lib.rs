@@ -1,11 +1,16 @@
 //! Spendwall HTTP-on-loopback reverse proxy for Anthropic + OpenAI.
-//!
-//! Modules and re-exports are added incrementally by Phase 3-4 tasks.
 
+pub mod anthropic;
 pub mod body;
 pub mod header;
+pub mod openai;
+pub mod server;
+
+pub use server::{build_router, ProxyState};
 
 #[cfg(test)]
 mod body_tests;
 #[cfg(test)]
 mod header_tests;
+#[cfg(test)]
+mod server_tests;
