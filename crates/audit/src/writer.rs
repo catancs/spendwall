@@ -1,3 +1,82 @@
-//! Filled in Task 15.
+use crate::AuditPool;
+use spendwall_core::AuditEvent;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tracing::{warn, error};
+
 pub struct AuditWriter;
-pub struct AuditWriterHandle;
+
+#[derive(Clone)]
+pub struct AuditWriterHandle(mpsc::Sender<AuditEvent>);
+
+impl AuditWriterHandle {
+    pub fn send(&self, ev: AuditEvent) {
+        if let Err(e) = self.0.try_send(ev) {
+            warn!("audit mpsc full or closed: {e}");
+        }
+    }
+}
+
+impl AuditWriter {
+    pub fn spawn(pool: AuditPool, capacity: usize) -> (JoinHandle<()>, AuditWriterHandle) {
+        let (tx, mut rx) = mpsc::channel::<AuditEvent>(capacity);
+        let join = tokio::spawn(async move {
+            let batch_size = 64;
+            let mut buf: Vec<AuditEvent> = Vec::with_capacity(batch_size);
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                        if !buf.is_empty() { flush(&pool, &mut buf).await; }
+                    }
+                    msg = rx.recv() => {
+                        match msg {
+                            Some(ev) => {
+                                buf.push(ev);
+                                if buf.len() >= batch_size { flush(&pool, &mut buf).await; }
+                            }
+                            None => {
+                                if !buf.is_empty() { flush(&pool, &mut buf).await; }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        (join, AuditWriterHandle(tx))
+    }
+}
+
+async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => { error!("audit begin failed: {e}"); buf.clear(); return; }
+    };
+    for ev in buf.drain(..) {
+        let res = sqlx::query(
+            "INSERT INTO spend_events (id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, decision, binding_caps, tags, request_id, upstream_status,
+             duration_ms, outcome) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             ON CONFLICT(id) DO NOTHING")
+            .bind(ev.spend.request_id.as_str())
+            .bind(ev.spend.ts.to_rfc3339())
+            .bind(ev.spend.agent_id.as_str())
+            .bind(&ev.spend.provider)
+            .bind(ev.spend.model.as_deref())
+            .bind(serde_json::to_string(&ev.spend.source).unwrap().trim_matches('"').to_string())
+            .bind(ev.spend.input_tokens)
+            .bind(ev.spend.output_tokens)
+            .bind(ev.spend.estimated_cost_cents)
+            .bind(ev.spend.actual_cost_cents)
+            .bind(&ev.decision_str)
+            .bind(serde_json::to_string(&ev.binding_caps).unwrap_or_else(|_| "[]".into()))
+            .bind(serde_json::to_string(&ev.spend.tags).unwrap_or_else(|_| "{}".into()))
+            .bind(ev.spend.request_id.as_str())
+            .bind(ev.upstream_status)
+            .bind(ev.duration_ms)
+            .bind(serde_json::to_string(&ev.outcome).unwrap().trim_matches('"').to_string())
+            .execute(&mut *tx).await;
+        if let Err(e) = res { error!("audit insert failed: {e}"); }
+    }
+    if let Err(e) = tx.commit().await { error!("audit commit failed: {e}"); }
+}
