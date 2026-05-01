@@ -12,6 +12,8 @@ mod handle_tests;
 #[cfg(test)]
 mod paths_tests;
 #[cfg(test)]
+mod pricing_tests;
+#[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
 mod watcher_tests;

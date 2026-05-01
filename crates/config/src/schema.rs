@@ -193,3 +193,56 @@ impl Config {
         Ok(std::path::PathBuf::from(s.into_owned()))
     }
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PricingTable {
+    #[serde(rename = "model", default)]
+    pub models: Vec<ModelPrice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelPrice {
+    pub provider: String,
+    pub name: String,
+    pub input_cents_per_1k: i64,
+    pub output_cents_per_1k: i64,
+}
+
+impl PricingTable {
+    pub fn load_from_path(path: &std::path::Path) -> Result<Self, ConfigError> {
+        let s = std::fs::read_to_string(path)?;
+        Ok(toml::from_str(&s)?)
+    }
+
+    pub fn lookup(&self, provider: &str, model: &str) -> Option<&ModelPrice> {
+        // Exact match first.
+        if let Some(p) = self.models.iter().find(|m| m.provider == provider && m.name == model) {
+            return Some(p);
+        }
+        // Glob fallback — pattern with trailing '*' matches by prefix.
+        self.models.iter().find(|m| {
+            m.provider == provider
+                && m.name.strip_suffix('*').is_some_and(|prefix| model.starts_with(prefix))
+        })
+    }
+}
+
+impl ModelPrice {
+    /// Cents = ceil(input_tokens * input_price / 1000) + ceil(output_tokens * output_price / 1000).
+    /// Ceil avoids under-counting partial-1k usage that would otherwise round to zero.
+    pub fn estimate_cents(&self, input_tokens: i64, output_tokens: i64) -> i64 {
+        fn ceil_div_1k(tokens: i64, cents_per_1k: i64) -> i64 {
+            if tokens <= 0 || cents_per_1k <= 0 {
+                return 0;
+            }
+            // Cast through u64 because `i64::div_ceil` is unstable in Rust 1.92;
+            // both operands are guarded non-negative above so the cast is lossless.
+            let t = tokens as u64;
+            let p = cents_per_1k as u64;
+            let n = t.saturating_mul(p);
+            n.div_ceil(1000) as i64
+        }
+        ceil_div_1k(input_tokens, self.input_cents_per_1k)
+            + ceil_div_1k(output_tokens, self.output_cents_per_1k)
+    }
+}
