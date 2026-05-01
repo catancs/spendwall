@@ -7,13 +7,16 @@ license.workspace = true
 publish = false
 
 [dependencies]
-spendwall-core   = { path = "../core" }
-spendwall-config = { path = "../config" }
-spendwall-policy = { path = "../policy" }
-spendwall-audit  = { path = "../audit" }
-spendwall-panel  = { path = "../panel" }
+spendwall-core    = { path = "../core" }
+spendwall-config  = { path = "../config" }
+spendwall-policy  = { path = "../policy" }
+spendwall-audit   = { path = "../audit" }
+spendwall-panel   = { path = "../panel" }
+spendwall-proxy   = { path = "../proxy" }
+spendwall-sdk-api = { path = "../sdk_api" }
 
 tokio   = { workspace = true }
+tokio-util = { workspace = true }
 axum    = { workspace = true }
 anyhow  = { workspace = true }
 tempfile = { workspace = true }
@@ -21,3 +24,10 @@ serde   = { workspace = true }
 serde_json = { workspace = true }
 chrono  = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+hyperlocal     = { workspace = true, features = ["client"] }
+hyper          = { workspace = true, features = ["client", "http1"] }
+hyper-util     = { workspace = true, features = ["client", "client-legacy", "http1"] }
+http-body-util = { workspace = true }
+bytes          = { workspace = true }
+rand           = { workspace = true }
+data-encoding  = { workspace = true }

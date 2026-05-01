@@ -1,19 +1,39 @@
 use anyhow::Result;
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
-use spendwall_config::{Config, ConfigHandle};
-use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
-use spendwall_policy::kill_switch::KillSwitchMap;
+use spendwall_config::schema::PricingTable;
+use spendwall_config::{Config, ConfigHandle, PricingHandle};
+use spendwall_panel::{build_router, AppState, CsrfStore, KillSwitchMap, PanelEventSender};
 use spendwall_policy::{types::PolicyState, PolicyEngine};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+/// Generate a fresh `swk_<base64url-no-pad>` bearer token. Mirrors the daemon's
+/// `auth_init::fresh_bearer_token` but inlined here to avoid pulling the
+/// daemon binary crate as a dep of integration tests.
+fn fresh_bearer_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let b64 = data_encoding::BASE64URL_NOPAD.encode(&bytes);
+    format!("swk_{b64}")
+}
 
 pub struct TestDaemon {
     pub addr: SocketAddr,
+    pub proxy_addr: SocketAddr,
+    pub uds_path: PathBuf,
+    pub bearer: String,
     pub state: AppState,
-    server: JoinHandle<()>,
+    pub pool: spendwall_audit::AuditPool,
+    panel_server: JoinHandle<()>,
+    proxy_server: JoinHandle<()>,
+    sdk_server: JoinHandle<()>,
+    sdk_cancel: CancellationToken,
     _dir: TempDir,
 }
 
@@ -22,38 +42,112 @@ impl TestDaemon {
         let dir = tempfile::tempdir()?;
         let pool = open_pool(&dir.path().join("test.db")).await?;
         run_migrations(&pool).await?;
-        let (_aw, _atx) = AuditWriter::spawn(pool.clone(), 1024);
+        let (_aw, audit_handle) = AuditWriter::spawn(pool.clone(), 1024);
+        let audit_tx = audit_handle.sender();
 
         let mut cfg = Config::default();
         cfg.listeners.panel.port = 0;
+        cfg.listeners.proxy.port = 0;
         let cfg_handle = ConfigHandle::new(cfg.clone());
+
+        let policy = PolicyEngine::spawn(PolicyState::default());
+        let kill_switch = KillSwitchMap::new();
 
         let state = AppState {
             config: cfg_handle,
-            policy: PolicyEngine::spawn(PolicyState::default()),
-            audit: AuditQuery::new(pool),
+            policy: policy.clone(),
+            audit: AuditQuery::new(pool.clone()),
             events: PanelEventSender::new(),
             csrf: Arc::new(CsrfStore::new(3600)),
-            kill_switch: KillSwitchMap::new(),
+            kill_switch: kill_switch.clone(),
         };
 
-        let app = build_router(state.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let addr = listener.local_addr()?;
-        let make_svc = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-        let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, make_svc).await;
+        // Panel.
+        let panel_app = build_router(state.clone());
+        let panel_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = panel_listener.local_addr()?;
+        let panel_make_svc =
+            panel_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let panel_server = tokio::spawn(async move {
+            let _ = axum::serve(panel_listener, panel_make_svc).await;
         });
 
-        Ok(Self { addr, state, server, _dir: dir })
+        // Proxy.
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy_addr = proxy_listener.local_addr()?;
+        let pricing = PricingHandle::new(PricingTable::default());
+        let proxy_state = spendwall_proxy::server::ProxyState {
+            policy: policy.clone(),
+            audit_tx: Arc::new(audit_tx.clone()),
+            kill_switch: kill_switch.clone(),
+            pricing,
+            // Unreachable upstreams by default — tests that don't override caps
+            // will get connection-refused 502s. Tests injecting Block caps short
+            // circuit before reaching upstream.
+            upstream_openai: "http://127.0.0.1:1".into(),
+            upstream_anthropic: "http://127.0.0.1:1".into(),
+            events: state.events.clone(),
+            pool: pool.clone(),
+            // Short approval TTL keeps timeout-branch tests fast.
+            approval_ttl: std::time::Duration::from_millis(500),
+        };
+        let proxy_app = spendwall_proxy::build_router(proxy_state);
+        let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let proxy_server = tokio::spawn(async move {
+            let _ = axum::serve(proxy_listener, proxy_make).await;
+        });
+
+        // SDK UDS.
+        let uds_path = dir.path().join("sdk.sock");
+        let bearer = fresh_bearer_token();
+        let sdk_state = spendwall_sdk_api::routes::SdkApiState {
+            policy: policy.clone(),
+            audit_tx: Arc::new(audit_tx),
+            bearer: spendwall_sdk_api::auth::BearerStore::from_iter([bearer.clone()]),
+        };
+        let sdk_app = spendwall_sdk_api::build_router(sdk_state);
+        let sdk_cancel = CancellationToken::new();
+        let sdk_path_for_task = uds_path.clone();
+        let sdk_cancel_for_task = sdk_cancel.clone();
+        let sdk_server = tokio::spawn(async move {
+            let _ = spendwall_sdk_api::serve_uds(sdk_path_for_task, sdk_app, sdk_cancel_for_task)
+                .await;
+        });
+        // Wait briefly for the socket to appear.
+        for _ in 0..50 {
+            if uds_path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        Ok(Self {
+            addr,
+            proxy_addr,
+            uds_path,
+            bearer,
+            state,
+            pool,
+            panel_server,
+            proxy_server,
+            sdk_server,
+            sdk_cancel,
+            _dir: dir,
+        })
     }
 
     pub fn base_url(&self) -> String {
         format!("http://{}", self.addr)
     }
 
+    pub fn proxy_url(&self) -> String {
+        format!("http://{}", self.proxy_addr)
+    }
+
     pub async fn shutdown(self) {
-        self.server.abort();
-        let _ = self.server.await;
+        self.panel_server.abort();
+        self.proxy_server.abort();
+        self.sdk_cancel.cancel();
+        let _ = self.sdk_server.await;
     }
 }
