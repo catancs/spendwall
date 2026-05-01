@@ -13,3 +13,4 @@ pub use kill_switch::KillSwitchMap;
 #[cfg(test)] mod counter_tests;
 #[cfg(test)] mod evaluate_tests;
 #[cfg(test)] mod actor_tests;
+#[cfg(test)] mod kill_switch_tests;
