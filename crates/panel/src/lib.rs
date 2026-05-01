@@ -11,3 +11,4 @@ pub use state::AppState;
 pub use ws::{PanelEvent, PanelEventSender};
 
 #[cfg(test)] mod server_tests;
+#[cfg(test)] mod loopback_tests;
