@@ -10,3 +10,4 @@ pub use actor::{PolicyEngine, PolicyCommand};
 pub use kill_switch::KillSwitchMap;
 
 #[cfg(test)] mod types_tests;
+#[cfg(test)] mod counter_tests;
