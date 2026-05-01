@@ -25,6 +25,7 @@ reqwest     = { version = "0.12", default-features = false, features = ["rustls-
 spendwall-config = { path = "../../crates/config" }
 which       = "7"
 libc        = "0.2"
+open        = "5"
 
 [dev-dependencies]
 tempfile    = { workspace = true }

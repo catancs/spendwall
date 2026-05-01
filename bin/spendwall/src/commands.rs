@@ -114,5 +114,21 @@ pub fn status(dir: &str) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&r)?);
     Ok(())
 }
-pub fn panel(_dir: &str, _no_open: bool) -> Result<()> { unimplemented!("Task 42") }
+pub fn panel_inner(dir: &str) -> Result<String> {
+    let dir = expand(dir);
+    let cfg_path = dir.join("config.toml");
+    let cfg = if cfg_path.exists() {
+        spendwall_config::Config::load_from_path(&cfg_path)?
+    } else { spendwall_config::Config::default() };
+    Ok(format!("http://{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port))
+}
+
+pub fn panel(dir: &str, no_open: bool) -> Result<()> {
+    let url = panel_inner(dir)?;
+    println!("{url}");
+    if !no_open {
+        let _ = open::that(&url);
+    }
+    Ok(())
+}
 pub fn doctor(_dir: &str) -> Result<()> { unimplemented!("Task 43") }
