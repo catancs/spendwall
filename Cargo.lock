@@ -2462,6 +2462,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "spendwall-integration"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "spendwall-audit",
+ "spendwall-config",
+ "spendwall-core",
+ "spendwall-panel",
+ "spendwall-policy",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "spendwall-panel"
 version = "0.0.1"
 dependencies = [
