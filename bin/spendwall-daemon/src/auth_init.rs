@@ -1,0 +1,98 @@
+//! Bearer-token bootstrap helpers used by `spendwall init`.
+//!
+//! Lives in the daemon crate (rather than the CLI crate) so the same code
+//! that writes the bearer can later be reused by the daemon for read-back.
+
+use rand::RngCore;
+use std::io;
+use std::path::Path;
+
+/// Generate a fresh `swk_<24-byte-base64url-no-pad>` token.
+pub fn fresh_bearer_token() -> String {
+    let mut bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let b64 = data_encoding::BASE64URL_NOPAD.encode(&bytes);
+    format!("swk_{b64}")
+}
+
+/// Render the default `auth.toml` document for a freshly initialised dir.
+///
+/// Layout:
+///
+/// ```toml
+/// [bearer]
+/// tokens = ["swk_..."]
+/// ```
+///
+/// (`[bearer] tokens = [...]` keeps the table flat — the SDK loader walks the
+/// `tokens` array directly. This is also the shape `wire.rs::load_bearers`
+/// expects.)
+pub fn default_auth_toml(token: &str) -> String {
+    format!(
+        "# Spendwall auth — bearer tokens for SDK <-> daemon UDS API.\n\
+         # This file is mode 0600. Do not check it into version control.\n\
+         \n\
+         [bearer]\n\
+         tokens = [\"{token}\"]\n"
+    )
+}
+
+/// Write `content` to `path` and `chmod` to `mode`. POSIX-only (mode is a
+/// no-op on non-unix; we still write the file).
+pub fn write_with_mode(path: &Path, content: &str, mode: u32) -> io::Result<()> {
+    std::fs::write(path, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+    use tempfile::tempdir;
+
+    #[derive(Deserialize)]
+    struct AuthFile {
+        bearer: BearerSection,
+    }
+    #[derive(Deserialize)]
+    struct BearerSection {
+        tokens: Vec<String>,
+    }
+
+    #[test]
+    fn fresh_bearer_token_has_swk_prefix_and_decodable_body() {
+        let t = fresh_bearer_token();
+        assert!(t.starts_with("swk_"), "token must start with swk_: {t}");
+        let body = t.strip_prefix("swk_").unwrap();
+        let decoded = data_encoding::BASE64URL_NOPAD.decode(body.as_bytes()).unwrap();
+        assert_eq!(decoded.len(), 24);
+    }
+
+    #[test]
+    fn default_auth_toml_round_trips() {
+        let token = fresh_bearer_token();
+        let s = default_auth_toml(&token);
+        let parsed: AuthFile = toml::from_str(&s).expect("auth.toml parses");
+        assert_eq!(parsed.bearer.tokens, vec![token]);
+    }
+
+    #[test]
+    fn write_with_mode_sets_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+        write_with_mode(&path, "hello", 0o600).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mode bits should be 0600 (got {:o})", mode);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+    }
+}

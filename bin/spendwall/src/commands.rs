@@ -19,7 +19,13 @@ pub fn init(dir: &str) -> Result<()> {
     write_if_absent(&dir.join("caps.toml"), "# array of [[cap]] entries — see docs\n")?;
     write_if_absent(&dir.join("agents.toml"), "# array of [[agent]] entries — see docs\n")?;
     write_if_absent(&dir.join("alerts.toml"), "# array of [[channel]] entries — see docs\n")?;
-    write_if_absent(&dir.join("auth.toml"), "# bearer tokens + session secret\n")?;
+    // auth.toml is mode 0600 and contains a fresh swk_<base64url> bearer.
+    let auth_path = dir.join("auth.toml");
+    if !auth_path.exists() {
+        let token = spendwall_daemon::auth_init::fresh_bearer_token();
+        let body = spendwall_daemon::auth_init::default_auth_toml(&token);
+        spendwall_daemon::auth_init::write_with_mode(&auth_path, &body, 0o600)?;
+    }
     write_if_absent(&dir.join("pricing.toml"), crate::default_pricing::DEFAULT_PRICING_TOML)?;
 
     println!("Initialized {}", dir.display());

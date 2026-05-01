@@ -18,6 +18,32 @@ fn init_uses_default_dir() {
 }
 
 #[test]
+fn init_writes_auth_toml_with_one_bearer_token_at_0600() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    crate::commands::init(&dir.path().to_string_lossy()).unwrap();
+    let path = dir.path().join("auth.toml");
+    assert!(path.exists(), "auth.toml not written");
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "auth.toml must be 0600 (got {:o})", mode);
+    let content = std::fs::read_to_string(&path).unwrap();
+    assert!(content.contains("[bearer]"), "missing [bearer] table:\n{content}");
+    assert!(content.contains("swk_"), "missing swk_ token prefix:\n{content}");
+
+    #[derive(serde::Deserialize)]
+    struct AuthFile {
+        bearer: BearerSection,
+    }
+    #[derive(serde::Deserialize)]
+    struct BearerSection {
+        tokens: Vec<String>,
+    }
+    let parsed: AuthFile = toml::from_str(&content).expect("auth.toml must parse");
+    assert_eq!(parsed.bearer.tokens.len(), 1);
+    assert!(parsed.bearer.tokens[0].starts_with("swk_"));
+}
+
+#[test]
 fn init_writes_pricing_toml_with_known_models() {
     use spendwall_config::schema::PricingTable;
     let dir = tempfile::tempdir().unwrap();

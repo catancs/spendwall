@@ -2468,6 +2468,7 @@ dependencies = [
  "serde_json",
  "shellexpand",
  "spendwall-config",
+ "spendwall-daemon",
  "tempfile",
  "tokio",
  "toml",
@@ -2478,6 +2479,7 @@ dependencies = [
 name = "spendwall-audit"
 version = "0.0.1"
 dependencies = [
+ "anyhow",
  "chrono",
  "serde",
  "serde_json",
@@ -2523,8 +2525,11 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "clap",
+ "data-encoding",
  "libc",
+ "rand 0.8.6",
  "serde",
  "shellexpand",
  "spendwall-audit",
@@ -2532,10 +2537,12 @@ dependencies = [
  "spendwall-core",
  "spendwall-panel",
  "spendwall-policy",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "tracing-panic",
  "tracing-subscriber",

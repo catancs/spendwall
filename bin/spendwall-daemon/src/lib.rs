@@ -1,3 +1,4 @@
+pub mod auth_init;
 pub mod expirer;
 pub mod pid;
 pub mod runtime;

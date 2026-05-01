@@ -1,3 +1,6 @@
+// `auth_init` lives in the daemon library (`spendwall_daemon::auth_init`) so
+// `spendwall init` (CLI) can call into it; this binary doesn't use it
+// directly today, hence no `use` here.
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;

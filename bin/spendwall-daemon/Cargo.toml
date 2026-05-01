@@ -33,7 +33,11 @@ tracing-panic = { workspace = true }
 serde        = { workspace = true }
 shellexpand  = { workspace = true }
 libc         = "0.2"
+rand         = { workspace = true }
+data-encoding = { workspace = true }
 
 [dev-dependencies]
 tempfile     = { workspace = true }
 chrono       = { workspace = true }
+toml         = { workspace = true }
+serde        = { workspace = true }
