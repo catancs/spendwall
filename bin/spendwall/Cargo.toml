@@ -1,0 +1,28 @@
+[package]
+name = "spendwall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "spendwall"
+path = "src/main.rs"
+
+[lib]
+name = "spendwall_cli"
+path = "src/lib.rs"
+
+[dependencies]
+clap        = { workspace = true }
+anyhow      = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+toml        = { workspace = true }
+shellexpand = { workspace = true }
+tokio       = { workspace = true }
+reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+spendwall-config = { path = "../../crates/config" }
+
+[dev-dependencies]
+tempfile    = { workspace = true }
