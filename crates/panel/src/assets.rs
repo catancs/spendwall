@@ -15,9 +15,7 @@ pub async fn spa_or_asset(uri: Uri) -> Response {
             ([(header::CONTENT_TYPE, mime.as_ref())], content.data.into_owned()).into_response()
         }
         None => match Assets::get("index.html") {
-            Some(idx) => {
-                ([(header::CONTENT_TYPE, "text/html")], idx.data.into_owned()).into_response()
-            }
+            Some(idx) => ([(header::CONTENT_TYPE, "text/html")], idx.data.into_owned()).into_response(),
             None => (StatusCode::NOT_FOUND, "ui not built").into_response(),
         },
     }

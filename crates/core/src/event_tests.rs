@@ -1,5 +1,5 @@
-use super::event::*;
 use super::decision::{Outcome, Source};
+use super::event::*;
 use super::ids::{AgentId, RequestId};
 use chrono::Utc;
 
@@ -28,11 +28,16 @@ fn spend_event_round_trip_serde() {
 fn audit_event_outcome_kill_switched_serializes() {
     let ev = AuditEvent {
         spend: SpendEvent {
-            request_id: RequestId::new(), ts: Utc::now(),
-            agent_id: AgentId::parse("a1").unwrap(), provider: "openai".into(),
-            model: None, source: Source::Proxy,
-            input_tokens: None, output_tokens: None,
-            estimated_cost_cents: 0, actual_cost_cents: None,
+            request_id: RequestId::new(),
+            ts: Utc::now(),
+            agent_id: AgentId::parse("a1").unwrap(),
+            provider: "openai".into(),
+            model: None,
+            source: Source::Proxy,
+            input_tokens: None,
+            output_tokens: None,
+            estimated_cost_cents: 0,
+            actual_cost_cents: None,
             tags: Default::default(),
         },
         decision_str: "blocked".into(),

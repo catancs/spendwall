@@ -1,6 +1,6 @@
-use crate::{open_pool, AuditQuery, AuditWriter};
 use crate::migrations::run_migrations;
 use crate::writer_tests as wt; // re-use sample_event helper
+use crate::{open_pool, AuditQuery, AuditWriter};
 use chrono::{Duration, Utc};
 use tempfile::tempdir;
 
@@ -12,7 +12,8 @@ async fn period_total_sums_actual_cost_for_success() {
     let (w, h) = AuditWriter::spawn(pool.clone(), 64);
     h.send(wt::sample_event("a1", 50));
     h.send(wt::sample_event("a1", 25));
-    drop(h); w.await.unwrap();
+    drop(h);
+    w.await.unwrap();
 
     let q = AuditQuery::new(pool.clone());
     let since = Utc::now() - Duration::hours(1);
@@ -27,10 +28,11 @@ async fn per_agent_breakdown_returns_top_n_descending() {
     run_migrations(&pool).await.unwrap();
     let (w, h) = AuditWriter::spawn(pool.clone(), 64);
     h.send(wt::sample_event("small", 10));
-    h.send(wt::sample_event("big",   500));
-    h.send(wt::sample_event("big",   200));
-    h.send(wt::sample_event("mid",    50));
-    drop(h); w.await.unwrap();
+    h.send(wt::sample_event("big", 500));
+    h.send(wt::sample_event("big", 200));
+    h.send(wt::sample_event("mid", 50));
+    drop(h);
+    w.await.unwrap();
 
     let q = AuditQuery::new(pool);
     let rows = q.per_agent(Utc::now() - Duration::hours(1), 10).await.unwrap();
@@ -51,7 +53,8 @@ async fn recent_non_allowed_returns_blocked_only() {
     blocked.outcome = spendwall_core::Outcome::CapBlocked;
     h.send(blocked);
     h.send(wt::sample_event("a", 5)); // allowed
-    drop(h); w.await.unwrap();
+    drop(h);
+    w.await.unwrap();
 
     let q = AuditQuery::new(pool);
     let rows = q.recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
@@ -71,10 +74,11 @@ async fn tag_filter_finds_matching_customer() {
     let mut other = wt::sample_event("a", 10);
     other.spend.tags.insert("customer_id".into(), "other".into());
     h.send(other);
-    drop(h); w.await.unwrap();
+    drop(h);
+    w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.tag_filter("customer_id", "acme",
-        chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
+    let rows =
+        q.tag_filter("customer_id", "acme", chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
     assert_eq!(rows.len(), 1);
 }

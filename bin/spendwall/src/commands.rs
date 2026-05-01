@@ -16,17 +16,19 @@ pub fn init(dir: &str) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
 
     write_if_absent(&dir.join("config.toml"), &toml::to_string(&Config::default())?)?;
-    write_if_absent(&dir.join("caps.toml"),    "# array of [[cap]] entries — see docs\n")?;
-    write_if_absent(&dir.join("agents.toml"),  "# array of [[agent]] entries — see docs\n")?;
-    write_if_absent(&dir.join("alerts.toml"),  "# array of [[channel]] entries — see docs\n")?;
-    write_if_absent(&dir.join("auth.toml"),    "# bearer tokens + session secret\n")?;
+    write_if_absent(&dir.join("caps.toml"), "# array of [[cap]] entries — see docs\n")?;
+    write_if_absent(&dir.join("agents.toml"), "# array of [[agent]] entries — see docs\n")?;
+    write_if_absent(&dir.join("alerts.toml"), "# array of [[channel]] entries — see docs\n")?;
+    write_if_absent(&dir.join("auth.toml"), "# bearer tokens + session secret\n")?;
 
     println!("Initialized {}", dir.display());
     Ok(())
 }
 
 fn write_if_absent(path: &std::path::Path, content: &str) -> Result<()> {
-    if path.exists() { return Ok(()); }
+    if path.exists() {
+        return Ok(());
+    }
     std::fs::write(path, content)?;
     Ok(())
 }
@@ -48,7 +50,8 @@ pub fn start(dir: &str) -> Result<()> {
     let exe = which::which("spendwall-daemon")
         .or_else(|_| std::env::current_exe().map(|p| p.parent().unwrap().join("spendwall-daemon")))?;
     let child = std::process::Command::new(exe)
-        .arg("--config-dir").arg(&dir)
+        .arg("--config-dir")
+        .arg(&dir)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
@@ -68,7 +71,9 @@ pub fn stop(dir: &str) -> Result<()> {
     #[cfg(unix)]
     // SAFETY: kill(pid, SIGTERM) sends a normal termination signal; no
     // memory or thread invariants are involved.
-    unsafe { libc::kill(pid as i32, libc::SIGTERM); }
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
     let _ = std::fs::remove_file(&pid_path);
     println!("sent SIGTERM to pid={pid}");
     Ok(())
@@ -80,33 +85,46 @@ fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 #[cfg(not(unix))]
-fn pid_alive(_pid: u32) -> bool { false }
+fn pid_alive(_pid: u32) -> bool {
+    false
+}
 #[derive(Debug, serde::Serialize)]
-pub struct StatusReport { pub status: String, pub port: Option<u16>, pub pid: Option<u32> }
+pub struct StatusReport {
+    pub status: String,
+    pub port: Option<u16>,
+    pub pid: Option<u32>,
+}
 
 pub fn status_inner(dir: &str) -> Result<StatusReport> {
     let dir = expand(dir);
     let cfg_path = dir.join("config.toml");
     let port = if cfg_path.exists() {
-        Some(spendwall_config::Config::load_from_path(&cfg_path)
-            .map(|c| c.listeners.panel.port).unwrap_or(4747))
-    } else { None };
+        Some(
+            spendwall_config::Config::load_from_path(&cfg_path)
+                .map(|c| c.listeners.panel.port)
+                .unwrap_or(4747),
+        )
+    } else {
+        None
+    };
 
     let pid_path = dir.join("spendwall.pid");
-    let pid = std::fs::read_to_string(&pid_path).ok()
+    let pid = std::fs::read_to_string(&pid_path)
+        .ok()
         .and_then(|s| s.trim().parse().ok())
         .filter(|p: &u32| pid_alive(*p));
 
     let online = if let Some(p) = port {
         std::net::TcpStream::connect_timeout(
             &format!("127.0.0.1:{p}").parse().unwrap(),
-            std::time::Duration::from_millis(200)).is_ok()
-    } else { false };
+            std::time::Duration::from_millis(200),
+        )
+        .is_ok()
+    } else {
+        false
+    };
 
-    Ok(StatusReport {
-        status: if online { "online".into() } else { "offline".into() },
-        port, pid,
-    })
+    Ok(StatusReport { status: if online { "online".into() } else { "offline".into() }, port, pid })
 }
 
 pub fn status(dir: &str) -> Result<()> {
@@ -119,7 +137,9 @@ pub fn panel_inner(dir: &str) -> Result<String> {
     let cfg_path = dir.join("config.toml");
     let cfg = if cfg_path.exists() {
         spendwall_config::Config::load_from_path(&cfg_path)?
-    } else { spendwall_config::Config::default() };
+    } else {
+        spendwall_config::Config::default()
+    };
     Ok(format!("http://{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port))
 }
 
@@ -142,8 +162,12 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
     }
     let st = status_inner(dir)?;
     out.push_str(&format!("- daemon: {}\n", st.status));
-    if let Some(p) = st.pid { out.push_str(&format!("- pid:    {p}\n")); }
-    if let Some(p) = st.port { out.push_str(&format!("- port:   {p}\n")); }
+    if let Some(p) = st.pid {
+        out.push_str(&format!("- pid:    {p}\n"));
+    }
+    if let Some(p) = st.port {
+        out.push_str(&format!("- port:   {p}\n"));
+    }
     Ok(out)
 }
 

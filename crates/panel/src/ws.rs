@@ -18,27 +18,35 @@ pub enum PanelEvent {
 pub struct PanelEventSender(pub broadcast::Sender<PanelEvent>);
 
 impl PanelEventSender {
-    pub fn new() -> Self { Self(broadcast::channel(1024).0) }
-    pub fn send(&self, ev: PanelEvent) { let _ = self.0.send(ev); }
-    pub fn subscribe(&self) -> broadcast::Receiver<PanelEvent> { self.0.subscribe() }
+    pub fn new() -> Self {
+        Self(broadcast::channel(1024).0)
+    }
+    pub fn send(&self, ev: PanelEvent) {
+        let _ = self.0.send(ev);
+    }
+    pub fn subscribe(&self) -> broadcast::Receiver<PanelEvent> {
+        self.0.subscribe()
+    }
 }
 
 impl Default for PanelEventSender {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
-pub async fn ws_handler(
-    State(s): State<crate::AppState>,
-    upgrade: WebSocketUpgrade,
-) -> Response {
+pub async fn ws_handler(State(s): State<crate::AppState>, upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(move |sock| serve_ws(sock, s.events.subscribe()))
 }
 
 async fn serve_ws(mut sock: WebSocket, mut rx: broadcast::Receiver<PanelEvent>) {
     while let Ok(ev) = rx.recv().await {
         let payload = match serde_json::to_string(&ev) {
-            Ok(s) => s, Err(_) => continue,
+            Ok(s) => s,
+            Err(_) => continue,
         };
-        if sock.send(Message::Text(payload.into())).await.is_err() { break; }
+        if sock.send(Message::Text(payload.into())).await.is_err() {
+            break;
+        }
     }
 }

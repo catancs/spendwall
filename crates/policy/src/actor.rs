@@ -13,7 +13,9 @@ pub enum PolicyCommand {
 }
 
 #[derive(Clone)]
-pub struct PolicyEngine { tx: mpsc::Sender<PolicyCommand> }
+pub struct PolicyEngine {
+    tx: mpsc::Sender<PolicyCommand>,
+}
 
 impl PolicyEngine {
     pub fn spawn(initial: PolicyState) -> Self {
@@ -30,8 +32,12 @@ impl PolicyEngine {
                             // available across crates — the inner field is private.
                             PolicyDecision::blocked(
                                 CapId::parse("kill_switch").unwrap(),
-                                req.estimated_cost_cents, 0)
-                        } else { evaluate(&req, &state.caps, &mut counters) };
+                                req.estimated_cost_cents,
+                                0,
+                            )
+                        } else {
+                            evaluate(&req, &state.caps, &mut counters)
+                        };
                         let _ = reply.send(d);
                     }
                     PolicyCommand::ReplaceState { state: s, reply } => {
@@ -44,7 +50,9 @@ impl PolicyEngine {
                         let _ = reply.send(());
                     }
                     PolicyCommand::Reconcile { cap_id, key, actual_cents } => {
-                        if let Some(c) = counters.get_mut(&cap_id) { c.reconcile(key, actual_cents); }
+                        if let Some(c) = counters.get_mut(&cap_id) {
+                            c.reconcile(key, actual_cents);
+                        }
                     }
                 }
             }
@@ -60,13 +68,19 @@ impl PolicyEngine {
 
     pub async fn replace_state(&self, state: PolicyState) -> Result<(), PolicyError> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(PolicyCommand::ReplaceState { state, reply }).await.map_err(|_| PolicyError::MailboxClosed)?;
+        self.tx
+            .send(PolicyCommand::ReplaceState { state, reply })
+            .await
+            .map_err(|_| PolicyError::MailboxClosed)?;
         rx.await.map_err(|_| PolicyError::MailboxClosed)
     }
 
     pub async fn kill_switch_global(&self, on: bool, reason: String) -> Result<(), PolicyError> {
         let (reply, rx) = oneshot::channel();
-        self.tx.send(PolicyCommand::KillSwitchGlobal { on, reason, reply }).await.map_err(|_| PolicyError::MailboxClosed)?;
+        self.tx
+            .send(PolicyCommand::KillSwitchGlobal { on, reason, reply })
+            .await
+            .map_err(|_| PolicyError::MailboxClosed)?;
         rx.await.map_err(|_| PolicyError::MailboxClosed)
     }
 }

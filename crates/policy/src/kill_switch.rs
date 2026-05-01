@@ -4,10 +4,14 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Default)]
-pub struct KillSwitchMap { inner: Arc<DashMap<AgentId, CancellationToken>> }
+pub struct KillSwitchMap {
+    inner: Arc<DashMap<AgentId, CancellationToken>>,
+}
 
 impl KillSwitchMap {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
     pub fn token_for(&self, id: &AgentId) -> CancellationToken {
         self.inner.entry(id.clone()).or_default().clone()
     }

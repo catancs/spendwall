@@ -10,12 +10,17 @@ pub struct SpendWindowCounter {
 }
 
 impl SpendWindowCounter {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
-    pub fn push(&mut self, cents: i64) -> EntryKey { self.push_at(cents, Instant::now()) }
+    pub fn push(&mut self, cents: i64) -> EntryKey {
+        self.push_at(cents, Instant::now())
+    }
 
     pub fn push_at(&mut self, cents: i64, at: Instant) -> EntryKey {
-        let key = self.next_key; self.next_key += 1;
+        let key = self.next_key;
+        self.next_key += 1;
         self.entries.push((at, cents, key));
         EntryKey(key)
     }
@@ -26,7 +31,9 @@ impl SpendWindowCounter {
         }
     }
 
-    pub fn sum_in_window(&mut self, window: Duration) -> i64 { self.sum_in_window_at(window, Instant::now()) }
+    pub fn sum_in_window(&mut self, window: Duration) -> i64 {
+        self.sum_in_window_at(window, Instant::now())
+    }
 
     pub fn sum_in_window_at(&mut self, window: Duration, now: Instant) -> i64 {
         let cutoff = now.checked_sub(window).unwrap_or(now);

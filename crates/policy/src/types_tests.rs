@@ -6,8 +6,8 @@ use std::time::Duration;
 fn cap_period_parses_humanized_strings() {
     assert_eq!(Period::parse("1h").unwrap(), Period(Duration::from_secs(3600)));
     assert_eq!(Period::parse("24h").unwrap(), Period(Duration::from_secs(86_400)));
-    assert_eq!(Period::parse("7d").unwrap(), Period(Duration::from_secs(7*86_400)));
-    assert_eq!(Period::parse("30d").unwrap(), Period(Duration::from_secs(30*86_400)));
+    assert_eq!(Period::parse("7d").unwrap(), Period(Duration::from_secs(7 * 86_400)));
+    assert_eq!(Period::parse("30d").unwrap(), Period(Duration::from_secs(30 * 86_400)));
     assert!(Period::parse("foo").is_err());
 }
 
@@ -16,7 +16,7 @@ fn cap_serializes_round_trip() {
     let cap = Cap {
         id: CapId::parse("monthly").unwrap(),
         scope: ScopePredicate::default(),
-        period: Period(Duration::from_secs(30*86_400)),
+        period: Period(Duration::from_secs(30 * 86_400)),
         limit_cents: 50_000,
         action: Action::Block,
         alert_channels: vec!["slack-default".into()],

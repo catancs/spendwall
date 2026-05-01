@@ -6,12 +6,12 @@ use spendwall_cli::commands;
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
-        Command::Init   { dir } => commands::init(&dir),
-        Command::Start  { dir } => commands::start(&dir),
-        Command::Stop   { dir } => commands::stop(&dir),
+        Command::Init { dir } => commands::init(&dir),
+        Command::Start { dir } => commands::start(&dir),
+        Command::Stop { dir } => commands::stop(&dir),
         Command::Status { dir } => commands::status(&dir),
-        Command::Panel  { dir, no_open } => commands::panel(&dir, no_open),
+        Command::Panel { dir, no_open } => commands::panel(&dir, no_open),
         Command::Doctor { dir } => commands::doctor(&dir),
-        Command::Version        => commands::version(),
+        Command::Version => commands::version(),
     }
 }

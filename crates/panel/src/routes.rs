@@ -6,7 +6,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[derive(Deserialize)]
-pub struct SinceQuery { pub since_minutes: Option<i64>, pub limit: Option<i64> }
+pub struct SinceQuery {
+    pub since_minutes: Option<i64>,
+    pub limit: Option<i64>,
+}
 
 fn since_from(q: &SinceQuery) -> chrono::DateTime<Utc> {
     Utc::now() - Duration::minutes(q.since_minutes.unwrap_or(60))

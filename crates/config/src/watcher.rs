@@ -15,7 +15,8 @@ impl ConfigWatcher {
         let mut debouncer = new_debouncer(Duration::from_millis(300), None, tx)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         let parent = path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
-        debouncer.watch(&parent, RecursiveMode::NonRecursive)
+        debouncer
+            .watch(&parent, RecursiveMode::NonRecursive)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         // Canonicalize once at startup so the per-event path equality check
@@ -28,24 +29,27 @@ impl ConfigWatcher {
         // path to resolve. Pinned by `watcher_swaps_handle_on_file_change`
         // (which uses tempdir paths under `/var/...` on macOS).
         let watch_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let thread = std::thread::Builder::new()
-            .name("spendwall-config-watch".into())
-            .spawn(move || {
-                let _keepalive = debouncer; // keep watcher alive in this thread
-                while let Ok(result) = rx.recv() {
-                    match result {
-                        Ok(events) => {
-                            let touched = events.iter().any(|e| e.paths.iter().any(|p| p == &watch_path));
-                            if !touched { continue; }
-                            match Config::load_from_path(&watch_path) {
-                                Ok(cfg) => { handle.swap(cfg); info!("config reloaded from {watch_path:?}"); }
-                                Err(e)  => warn!("config reload rejected, keeping last-good: {e}"),
-                            }
+        let thread = std::thread::Builder::new().name("spendwall-config-watch".into()).spawn(move || {
+            let _keepalive = debouncer; // keep watcher alive in this thread
+            while let Ok(result) = rx.recv() {
+                match result {
+                    Ok(events) => {
+                        let touched = events.iter().any(|e| e.paths.iter().any(|p| p == &watch_path));
+                        if !touched {
+                            continue;
                         }
-                        Err(errs) => error!("watcher errors: {errs:?}"),
+                        match Config::load_from_path(&watch_path) {
+                            Ok(cfg) => {
+                                handle.swap(cfg);
+                                info!("config reloaded from {watch_path:?}");
+                            }
+                            Err(e) => warn!("config reload rejected, keeping last-good: {e}"),
+                        }
                     }
+                    Err(errs) => error!("watcher errors: {errs:?}"),
                 }
-            })?;
+            }
+        })?;
         Ok(Self { _thread: thread })
     }
 }

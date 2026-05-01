@@ -34,13 +34,19 @@ pub struct ScopeAxes {
 impl ScopePredicate {
     pub fn matches(&self, scope: &ScopeAxes) -> bool {
         if let Some(a) = &self.agent_id {
-            if a != "*" && a != &scope.agent_id { return false; }
+            if a != "*" && a != &scope.agent_id {
+                return false;
+            }
         }
         if let Some(p) = &self.provider {
-            if p != "*" && p != &scope.provider { return false; }
+            if p != "*" && p != &scope.provider {
+                return false;
+            }
         }
         if let Some(g) = &self.model_glob {
-            if !glob_match(g, &scope.model) { return false; }
+            if !glob_match(g, &scope.model) {
+                return false;
+            }
         }
         for (k, want) in &self.tags {
             match scope.tags.get(k) {
@@ -54,7 +60,9 @@ impl ScopePredicate {
 }
 
 fn glob_match(pattern: &str, candidate: &str) -> bool {
-    if pattern == "*" { return true; }
+    if pattern == "*" {
+        return true;
+    }
     if let Some(prefix) = pattern.strip_suffix('*') {
         return candidate.starts_with(prefix);
     }

@@ -1,5 +1,5 @@
-use crate::pool::open_pool;
 use crate::migrations::run_migrations;
+use crate::pool::open_pool;
 use tempfile::tempdir;
 
 #[tokio::test]

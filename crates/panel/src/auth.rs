@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 pub struct CsrfStore {
     issued: RwLock<HashMap<String, Instant>>,
-    ttl:    Duration,
+    ttl: Duration,
 }
 
 impl CsrfStore {
@@ -38,8 +38,11 @@ pub async fn require_csrf(req: Request, next: Next) -> Result<Response, StatusCo
     if matches!(method, axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS) {
         return Ok(next.run(req).await);
     }
-    let token = req.headers().get(HeaderName::from_static("x-csrf-token"))
-        .and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let token = req
+        .headers()
+        .get(HeaderName::from_static("x-csrf-token"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
     let store = req.extensions().get::<Arc<CsrfStore>>().cloned();
     match (token, store) {
         (Some(t), Some(s)) if s.verify(&t) => Ok(next.run(req).await),

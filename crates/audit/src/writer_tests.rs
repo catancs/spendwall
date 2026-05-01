@@ -1,21 +1,27 @@
 use crate::{open_pool, run_migrations_helper, AuditWriter};
-use spendwall_core::{AgentId, AuditEvent, Outcome, RequestId, SpendEvent, Source};
 use chrono::Utc;
+use spendwall_core::{AgentId, AuditEvent, Outcome, RequestId, Source, SpendEvent};
 use tempfile::tempdir;
 
 pub fn sample_event(agent: &str, cents: i64) -> AuditEvent {
     AuditEvent {
         spend: SpendEvent {
-            request_id: RequestId::new(), ts: Utc::now(),
+            request_id: RequestId::new(),
+            ts: Utc::now(),
             agent_id: AgentId::parse(agent).unwrap(),
-            provider: "openai".into(), model: Some("gpt-4".into()),
+            provider: "openai".into(),
+            model: Some("gpt-4".into()),
             source: Source::Proxy,
-            input_tokens: Some(100), output_tokens: Some(40),
-            estimated_cost_cents: cents, actual_cost_cents: Some(cents),
+            input_tokens: Some(100),
+            output_tokens: Some(40),
+            estimated_cost_cents: cents,
+            actual_cost_cents: Some(cents),
             tags: Default::default(),
         },
-        decision_str: "allowed".into(), binding_caps: vec![],
-        upstream_status: Some(200), duration_ms: Some(120),
+        decision_str: "allowed".into(),
+        binding_caps: vec![],
+        upstream_status: Some(200),
+        duration_ms: Some(120),
         outcome: Outcome::Success,
     }
 }

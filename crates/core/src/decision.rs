@@ -55,19 +55,23 @@ impl PolicyDecision {
     }
     pub fn with_alert(mut self, cap: CapId) -> Self {
         match &mut self {
-            Self::Allowed { alert_caps } | Self::Blocked { alert_caps, .. } | Self::ApprovalRequired { alert_caps, .. } => {
-                if !alert_caps.contains(&cap) { alert_caps.push(cap); }
+            Self::Allowed { alert_caps }
+            | Self::Blocked { alert_caps, .. }
+            | Self::ApprovalRequired { alert_caps, .. } => {
+                if !alert_caps.contains(&cap) {
+                    alert_caps.push(cap);
+                }
             }
         }
         self
     }
     pub fn with_approval_required(self, cap: CapId) -> Self {
         match self {
-            Self::Allowed { alert_caps } => {
-                Self::ApprovalRequired { approval_caps: vec![cap], alert_caps }
-            }
+            Self::Allowed { alert_caps } => Self::ApprovalRequired { approval_caps: vec![cap], alert_caps },
             Self::ApprovalRequired { mut approval_caps, alert_caps } => {
-                if !approval_caps.contains(&cap) { approval_caps.push(cap); }
+                if !approval_caps.contains(&cap) {
+                    approval_caps.push(cap);
+                }
                 Self::ApprovalRequired { approval_caps, alert_caps }
             }
             // Blocked is terminal: subsequent approval requirements are dropped
@@ -77,7 +81,9 @@ impl PolicyDecision {
     }
     pub fn alert_caps(&self) -> &[CapId] {
         match self {
-            Self::Allowed { alert_caps } | Self::Blocked { alert_caps, .. } | Self::ApprovalRequired { alert_caps, .. } => alert_caps,
+            Self::Allowed { alert_caps }
+            | Self::Blocked { alert_caps, .. }
+            | Self::ApprovalRequired { alert_caps, .. } => alert_caps,
         }
     }
     pub fn approval_caps(&self) -> &[CapId] {
@@ -86,7 +92,13 @@ impl PolicyDecision {
             _ => &[],
         }
     }
-    pub fn is_allowed(&self) -> bool { matches!(self, Self::Allowed { .. }) }
-    pub fn is_approval_required(&self) -> bool { matches!(self, Self::ApprovalRequired { .. }) }
-    pub fn is_blocked(&self) -> bool { matches!(self, Self::Blocked { .. }) }
+    pub fn is_allowed(&self) -> bool {
+        matches!(self, Self::Allowed { .. })
+    }
+    pub fn is_approval_required(&self) -> bool {
+        matches!(self, Self::ApprovalRequired { .. })
+    }
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, Self::Blocked { .. })
+    }
 }

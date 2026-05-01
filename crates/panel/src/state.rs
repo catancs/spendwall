@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub config:   ConfigHandle,
-    pub policy:   PolicyEngine,
-    pub audit:    AuditQuery,
-    pub events:   PanelEventSender,
-    pub csrf:     Arc<crate::auth::CsrfStore>,
+    pub config: ConfigHandle,
+    pub policy: PolicyEngine,
+    pub audit: AuditQuery,
+    pub events: PanelEventSender,
+    pub csrf: Arc<crate::auth::CsrfStore>,
 }
 
 impl AppState {
@@ -25,9 +25,9 @@ impl AppState {
         Self {
             config: ConfigHandle::new(Config::default()),
             policy: PolicyEngine::spawn(PolicyState::default()),
-            audit:  AuditQuery::new(pool),
+            audit: AuditQuery::new(pool),
             events: PanelEventSender::new(),
-            csrf:   Arc::new(crate::auth::CsrfStore::new(3600)),
+            csrf: Arc::new(crate::auth::CsrfStore::new(3600)),
         }
     }
 }

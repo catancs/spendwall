@@ -11,7 +11,9 @@ async fn supervised_restarts_panicked_task() {
         let counter = c2.clone();
         async move {
             let n = counter.fetch_add(1, Ordering::SeqCst);
-            if n < 3 { panic!("nope"); }
+            if n < 3 {
+                panic!("nope");
+            }
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });

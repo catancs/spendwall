@@ -12,5 +12,7 @@ fn init_uses_default_dir() {
     let cli = Cli::try_parse_from(["spendwall", "init"]).unwrap();
     if let Command::Init { dir } = cli.cmd {
         assert_eq!(dir, "~/.spendwall");
-    } else { panic!("expected Init"); }
+    } else {
+        panic!("expected Init");
+    }
 }

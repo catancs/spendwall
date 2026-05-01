@@ -22,7 +22,9 @@ async fn watcher_swaps_handle_on_file_change() {
     // Wait up to 3s for the debounced reload
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if handle.load().listeners.panel.port == 6666 { return; }
+        if handle.load().listeners.panel.port == 6666 {
+            return;
+        }
     }
     panic!("watcher did not reload within 3s");
 }

@@ -2,7 +2,7 @@ use crate::AuditPool;
 use spendwall_core::AuditEvent;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tracing::{warn, error};
+use tracing::{error, warn};
 
 pub struct AuditWriter;
 
@@ -50,7 +50,11 @@ impl AuditWriter {
 async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
     let mut tx = match pool.begin().await {
         Ok(t) => t,
-        Err(e) => { error!("audit begin failed: {e}"); buf.clear(); return; }
+        Err(e) => {
+            error!("audit begin failed: {e}");
+            buf.clear();
+            return;
+        }
     };
     for ev in buf.drain(..) {
         let res = sqlx::query(
@@ -76,7 +80,11 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
             .bind(ev.duration_ms)
             .bind(serde_json::to_string(&ev.outcome).unwrap().trim_matches('"').to_string())
             .execute(&mut *tx).await;
-        if let Err(e) = res { error!("audit insert failed: {e}"); }
+        if let Err(e) = res {
+            error!("audit insert failed: {e}");
+        }
     }
-    if let Err(e) = tx.commit().await { error!("audit commit failed: {e}"); }
+    if let Err(e) = tx.commit().await {
+        error!("audit commit failed: {e}");
+    }
 }

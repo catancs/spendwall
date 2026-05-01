@@ -15,7 +15,7 @@ fn counter_drops_old_entries() {
     let mut c = SpendWindowCounter::new();
     let now = Instant::now();
     c.push_at(100, now - Duration::from_secs(120));
-    c.push_at(50,  now - Duration::from_secs(10));
+    c.push_at(50, now - Duration::from_secs(10));
     assert_eq!(c.sum_in_window_at(Duration::from_secs(60), now), 50);
 }
 

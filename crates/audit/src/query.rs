@@ -3,19 +3,29 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 #[derive(Clone)]
-pub struct AuditQuery { pool: AuditPool }
+pub struct AuditQuery {
+    pool: AuditPool,
+}
 
 #[derive(Debug, Serialize)]
-pub struct PerAgentRow { pub agent_id: String, pub cost_cents: i64 }
+pub struct PerAgentRow {
+    pub agent_id: String,
+    pub cost_cents: i64,
+}
 
 impl AuditQuery {
-    pub fn new(pool: AuditPool) -> Self { Self { pool } }
+    pub fn new(pool: AuditPool) -> Self {
+        Self { pool }
+    }
 
     pub async fn period_total(&self, since: DateTime<Utc>) -> Result<i64, sqlx::Error> {
         let v: Option<i64> = sqlx::query_scalar(
             "SELECT COALESCE(SUM(actual_cost_cents),0) FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'")
-            .bind(since.to_rfc3339()).fetch_one(&self.pool).await?;
+             WHERE ts >= ? AND outcome = 'success'",
+        )
+        .bind(since.to_rfc3339())
+        .fetch_one(&self.pool)
+        .await?;
         Ok(v.unwrap_or(0))
     }
 
@@ -23,17 +33,26 @@ impl AuditQuery {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT agent_id, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
              WHERE ts >= ? AND outcome = 'success'
-             GROUP BY agent_id ORDER BY c DESC LIMIT ?")
-            .bind(since.to_rfc3339()).bind(limit).fetch_all(&self.pool).await?;
+             GROUP BY agent_id ORDER BY c DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
         Ok(rows.into_iter().map(|(a, c)| PerAgentRow { agent_id: a, cost_cents: c }).collect())
     }
 }
 
 #[derive(Debug, Serialize)]
 pub struct EventRow {
-    pub id: String, pub ts: String, pub agent_id: String,
-    pub provider: String, pub decision: String, pub estimated_cost_cents: i64,
-    pub actual_cost_cents: Option<i64>, pub outcome: String,
+    pub id: String,
+    pub ts: String,
+    pub agent_id: String,
+    pub provider: String,
+    pub decision: String,
+    pub estimated_cost_cents: i64,
+    pub actual_cost_cents: Option<i64>,
+    pub outcome: String,
 }
 
 // Decoder shape for `SELECT id, ts, agent_id, provider, decision,
@@ -43,26 +62,66 @@ pub struct EventRow {
 type EventRowTuple = (String, String, String, String, String, i64, Option<i64>, String);
 
 impl AuditQuery {
-    pub async fn recent_non_allowed(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<EventRow>, sqlx::Error> {
+    pub async fn recent_non_allowed(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<EventRow>, sqlx::Error> {
         let rows: Vec<EventRowTuple> = sqlx::query_as(
             "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
              FROM spend_events WHERE decision != 'allowed' AND ts >= ?
-             ORDER BY ts DESC LIMIT ?")
-            .bind(since.to_rfc3339()).bind(limit).fetch_all(&self.pool).await?;
-        Ok(rows.into_iter().map(|(id, ts, agent_id, provider, decision, est, act, outcome)|
-            EventRow { id, ts, agent_id, provider, decision, estimated_cost_cents: est, actual_cost_cents: act, outcome }).collect())
+             ORDER BY ts DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, ts, agent_id, provider, decision, est, act, outcome)| EventRow {
+                id,
+                ts,
+                agent_id,
+                provider,
+                decision,
+                estimated_cost_cents: est,
+                actual_cost_cents: act,
+                outcome,
+            })
+            .collect())
     }
 
-    pub async fn tag_filter(&self, key: &str, value: &str, since: DateTime<Utc>, limit: i64)
-        -> Result<Vec<EventRow>, sqlx::Error>
-    {
+    pub async fn tag_filter(
+        &self,
+        key: &str,
+        value: &str,
+        since: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<EventRow>, sqlx::Error> {
         let path = format!("$.{key}");
         let rows: Vec<EventRowTuple> = sqlx::query_as(
             "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
              FROM spend_events WHERE json_extract(tags, ?) = ? AND ts >= ?
-             ORDER BY ts DESC LIMIT ?")
-            .bind(&path).bind(value).bind(since.to_rfc3339()).bind(limit).fetch_all(&self.pool).await?;
-        Ok(rows.into_iter().map(|(id, ts, agent_id, provider, decision, est, act, outcome)|
-            EventRow { id, ts, agent_id, provider, decision, estimated_cost_cents: est, actual_cost_cents: act, outcome }).collect())
+             ORDER BY ts DESC LIMIT ?",
+        )
+        .bind(&path)
+        .bind(value)
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, ts, agent_id, provider, decision, est, act, outcome)| EventRow {
+                id,
+                ts,
+                agent_id,
+                provider,
+                decision,
+                estimated_cost_cents: est,
+                actual_cost_cents: act,
+                outcome,
+            })
+            .collect())
     }
 }

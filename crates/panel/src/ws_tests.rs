@@ -10,10 +10,8 @@ async fn ws_subscribers_receive_events() {
     let app = build_router(state);
     // WebSockets require an HTTP transport; the default in-process transport
     // (tower::util::Oneshot) doesn't support protocol upgrades.
-    let config = TestServerConfig {
-        transport: Some(Transport::HttpRandomPort),
-        ..TestServerConfig::default()
-    };
+    let config =
+        TestServerConfig { transport: Some(Transport::HttpRandomPort), ..TestServerConfig::default() };
     let server = TestServer::new_with_config(app, config).unwrap();
     let mut ws = server.get_websocket("/api/events").await.into_websocket().await;
 

@@ -14,7 +14,7 @@ where
             let fut = make_future();
             let result = tokio::spawn(fut).await;
             match result {
-                Ok(_)  => break,
+                Ok(_) => break,
                 Err(e) => warn!("supervised task '{name}' exited unexpectedly: {e}"),
             }
             let now = Instant::now();

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 fn scope_matches_exact_agent() {
     let pred = ScopePredicate {
         agent_id: Some("pr-review".into()),
-        provider: None, model_glob: None,
+        provider: None,
+        model_glob: None,
         tags: HashMap::new(),
     };
     let scope = ScopeAxes {
@@ -32,13 +33,16 @@ fn scope_wildcard_tag_matches_any_value() {
 #[test]
 fn model_glob_matches_prefix() {
     let pred = ScopePredicate {
-        agent_id: None, provider: None,
+        agent_id: None,
+        provider: None,
         model_glob: Some("gpt-4*".into()),
         tags: HashMap::new(),
     };
     let scope = |m: &str| ScopeAxes {
-        agent_id: "a".into(), provider: "openai".into(),
-        model: m.into(), tags: HashMap::new(),
+        agent_id: "a".into(),
+        provider: "openai".into(),
+        model: m.into(),
+        tags: HashMap::new(),
     };
     assert!(pred.matches(&scope("gpt-4")));
     assert!(pred.matches(&scope("gpt-4-turbo")));
@@ -49,7 +53,8 @@ fn model_glob_matches_prefix() {
 fn scope_does_not_match_wrong_agent_id() {
     let pred = ScopePredicate {
         agent_id: Some("pr-review".into()),
-        provider: None, model_glob: None,
+        provider: None,
+        model_glob: None,
         tags: HashMap::new(),
     };
     let scope = ScopeAxes {
@@ -68,7 +73,9 @@ fn scope_wildcard_tag_does_not_match_missing_key() {
     pred_tags.insert("customer_id".into(), "*".into());
     let pred = ScopePredicate { agent_id: None, provider: None, model_glob: None, tags: pred_tags };
     let scope = ScopeAxes {
-        agent_id: "a".into(), provider: "openai".into(), model: "gpt-4".into(),
+        agent_id: "a".into(),
+        provider: "openai".into(),
+        model: "gpt-4".into(),
         tags: HashMap::new(),
     };
     assert!(!pred.matches(&scope));
