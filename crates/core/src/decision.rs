@@ -70,6 +70,8 @@ impl PolicyDecision {
                 if !approval_caps.contains(&cap) { approval_caps.push(cap); }
                 Self::ApprovalRequired { approval_caps, alert_caps }
             }
+            // Blocked is terminal: subsequent approval requirements are dropped
+            // intentionally. Pinned by `decision_blocked_is_terminal_for_approval`.
             blocked @ Self::Blocked { .. } => blocked,
         }
     }
@@ -85,5 +87,6 @@ impl PolicyDecision {
         }
     }
     pub fn is_allowed(&self) -> bool { matches!(self, Self::Allowed { .. }) }
+    pub fn is_approval_required(&self) -> bool { matches!(self, Self::ApprovalRequired { .. }) }
     pub fn is_blocked(&self) -> bool { matches!(self, Self::Blocked { .. }) }
 }

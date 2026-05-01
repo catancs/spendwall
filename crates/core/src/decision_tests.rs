@@ -50,3 +50,33 @@ fn action_round_trip_serde() {
         assert_eq!(a as u8, back as u8);
     }
 }
+
+#[test]
+fn decision_with_alert_deduplicates() {
+    // Calling with_alert twice with the same cap must not produce duplicates;
+    // the dedup guard inside with_alert is load-bearing for downstream callers
+    // that fan-out alerts from multiple cap evaluations.
+    let cap = CapId::parse("c1").unwrap();
+    let d = PolicyDecision::default()
+        .with_alert(cap.clone())
+        .with_alert(cap.clone());
+    assert_eq!(d.alert_caps(), &[cap]);
+}
+
+#[test]
+fn decision_blocked_is_terminal_for_approval() {
+    // Blocked is a terminal state: with_approval_required must drop the
+    // incoming cap and return Blocked unchanged. is_approval_required must
+    // return false in this case.
+    let cap_block = CapId::parse("monthly").unwrap();
+    let cap_approval = CapId::parse("manual_review").unwrap();
+    let d = PolicyDecision::blocked(cap_block.clone(), 12_500, 10_000)
+        .with_approval_required(cap_approval);
+    if let PolicyDecision::Blocked { cap_id, .. } = &d {
+        assert_eq!(cap_id, &cap_block);
+    } else {
+        panic!("expected Blocked to remain Blocked");
+    }
+    assert!(d.is_blocked());
+    assert!(!d.is_approval_required());
+}
