@@ -45,12 +45,16 @@ pub fn build_router(state: SdkApiState) -> Router {
         .with_state(state)
 }
 
-fn auth_check(headers: &HeaderMap, bearer: &BearerStore) -> Result<(), Response> {
+/// Returns `Some(401-response)` if the request is unauthenticated, `None` if
+/// it should proceed. Returning `Option` (rather than `Result`) avoids a
+/// `result_large_err` clippy lint — `Response` is ~128 bytes, larger than the
+/// recommended `Err` payload size.
+fn auth_check(headers: &HeaderMap, bearer: &BearerStore) -> Option<Response> {
     let h = headers.get("authorization").and_then(|v| v.to_str().ok());
     if !verify_bearer(bearer, h) {
-        return Err((StatusCode::UNAUTHORIZED, "unauthorized").into_response());
+        return Some((StatusCode::UNAUTHORIZED, "unauthorized").into_response());
     }
-    Ok(())
+    None
 }
 
 async fn policy_check(
@@ -58,7 +62,7 @@ async fn policy_check(
     headers: HeaderMap,
     Json(req): Json<PolicyCheckRequest>,
 ) -> Response {
-    if let Err(r) = auth_check(&headers, &s.bearer) {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
     let agent_id = match AgentId::parse(&req.agent_id) {
@@ -123,7 +127,7 @@ async fn spend_observe(
     headers: HeaderMap,
     Json(req): Json<SpendObserveRequest>,
 ) -> Response {
-    if let Err(r) = auth_check(&headers, &s.bearer) {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
     let agent_id = match AgentId::parse(&req.agent_id) {

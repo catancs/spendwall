@@ -7,11 +7,14 @@ pub struct BearerStore {
 }
 
 impl BearerStore {
-    pub fn from_iter<I: IntoIterator<Item = String>>(iter: I) -> Self {
-        Self { tokens: iter.into_iter().collect() }
-    }
     pub fn is_empty(&self) -> bool {
         self.tokens.is_empty()
+    }
+}
+
+impl FromIterator<String> for BearerStore {
+    fn from_iter<I: IntoIterator<Item = String>>(iter: I) -> Self {
+        Self { tokens: iter.into_iter().collect() }
     }
 }
 

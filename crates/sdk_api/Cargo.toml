@@ -30,6 +30,9 @@ tokio-util      = { workspace = true }
 [dev-dependencies]
 tempfile        = { workspace = true }
 reqwest         = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-hyperlocal      = { workspace = true }
+hyperlocal      = { workspace = true, features = ["client"] }
 http-body-util  = { workspace = true }
 tower           = { workspace = true, features = ["util"] }
+hyper-util      = { workspace = true, features = ["client", "client-legacy", "http1"] }
+bytes           = { workspace = true }
+hyper           = { workspace = true, features = ["client", "http1"] }

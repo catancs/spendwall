@@ -37,3 +37,47 @@ async fn uds_listener_creates_socket_with_0600_mode() {
     cancel.cancel();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn uds_end_to_end_policy_check_via_unix_socket() {
+    use hyperlocal::{UnixClientExt, UnixConnector, Uri as UnixUri};
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("test.sock");
+
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let state = SdkApiState {
+        policy: PolicyEngine::spawn(PolicyState::default()),
+        audit_tx: Arc::new(handle.sender()),
+        bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
+    };
+    let app = build_router(state);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let server = tokio::spawn(serve_uds(sock.clone(), app, cancel.clone()));
+
+    for _ in 0..50 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let client: hyper_util::client::legacy::Client<UnixConnector, http_body_util::Full<bytes::Bytes>> =
+        hyper_util::client::legacy::Client::unix();
+    let url: hyper::Uri = UnixUri::new(&sock, "/v1/policy/check").into();
+    let body = r#"{"agent_id":"a1","provider":"openai","model":"gpt-4o","tags":{},"estimated_cost_cents":1}"#;
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(url)
+        .header("authorization", "Bearer swk_e2e")
+        .header("content-type", "application/json")
+        .body(http_body_util::Full::new(bytes::Bytes::from(body)))
+        .unwrap();
+
+    let resp = client.request(req).await.unwrap();
+    assert_eq!(resp.status(), 200);
+
+    cancel.cancel();
+    let _ = server.await;
+}
