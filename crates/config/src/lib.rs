@@ -1,9 +1,11 @@
 pub mod handle;
 pub mod paths;
+pub mod pricing_handle;
 pub mod schema;
 pub mod watcher;
 
 pub use handle::ConfigHandle;
+pub use pricing_handle::PricingHandle;
 pub use schema::{AuthMode, Config, ConfigError};
 pub use watcher::ConfigWatcher;
 
