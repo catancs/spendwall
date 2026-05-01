@@ -9,6 +9,8 @@ pub mod assets;
 pub use server::build_router;
 pub use state::AppState;
 pub use ws::{PanelEvent, PanelEventSender};
+pub use auth::CsrfStore;
 
 #[cfg(test)] mod server_tests;
 #[cfg(test)] mod loopback_tests;
+#[cfg(test)] mod auth_tests;
