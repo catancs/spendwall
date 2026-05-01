@@ -4,7 +4,7 @@ members  = ["crates/*", "bin/*"]
 # Default operations skip the integration crate (heavy E2E tests). To run
 # integration tests explicitly use `cargo test -p spendwall-integration`
 # or `cargo test --workspace`.
-default-members = ["crates/core", "crates/config", "crates/audit", "crates/policy", "crates/panel", "bin/spendwall-daemon", "bin/spendwall"]
+default-members = ["crates/core", "crates/config", "crates/audit", "crates/policy", "crates/panel", "crates/proxy", "crates/sdk_api", "bin/spendwall-daemon", "bin/spendwall"]
 
 [workspace.package]
 version      = "0.0.1"
