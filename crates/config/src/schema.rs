@@ -22,8 +22,10 @@ pub struct Config {
 pub struct DaemonCfg {
     pub data_dir:  String,
     pub log_level: String,
-    #[serde(default)]
-    pub sentry_dsn: String,
+    // `Option<String>` not `String`: omitted vs explicitly empty must be
+    // distinguishable, and `if dsn.is_empty()` is a leaky pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentry_dsn: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -90,7 +92,7 @@ pub struct Retention { pub spend_events_keep_days: u32 }
 impl Default for Config {
     fn default() -> Self {
         Self {
-            daemon: DaemonCfg { data_dir: "~/.spendwall".into(), log_level: "info".into(), sentry_dsn: String::new() },
+            daemon: DaemonCfg { data_dir: "~/.spendwall".into(), log_level: "info".into(), sentry_dsn: None },
             listeners: Listeners {
                 panel:    PanelCfg { bind: "127.0.0.1".into(), port: 4747, auth_mode: AuthMode::Auto, csrf_ttl_secs: 3600 },
                 proxy:    ProxyCfg { bind: "127.0.0.1".into(), port: 4748 },
@@ -124,6 +126,12 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.listeners.panel.port == 0 { return Err(ConfigError::Invalid("panel.port == 0".into())); }
         if self.listeners.proxy.port == 0 { return Err(ConfigError::Invalid("proxy.port == 0".into())); }
+        // mcp_http.port is only validated when its listener is enabled — a
+        // disabled listener never binds, so its port value is irrelevant.
+        // Pinned by `config_rejects_mcp_http_zero_port_when_enabled`.
+        if self.listeners.mcp_http.enabled && self.listeners.mcp_http.port == 0 {
+            return Err(ConfigError::Invalid("mcp_http.port == 0 (with enabled = true)".into()));
+        }
         match self.daemon.log_level.as_str() {
             "trace" | "debug" | "info" | "warn" | "error" => {}
             other => return Err(ConfigError::Invalid(format!("invalid log_level: {other}"))),

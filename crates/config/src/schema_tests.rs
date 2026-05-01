@@ -83,3 +83,18 @@ fn config_rejects_invalid_log_level() {
     c.daemon.log_level = "BARK".into();
     assert!(c.validate().is_err());
 }
+
+#[test]
+fn config_rejects_mcp_http_zero_port_when_enabled() {
+    // mcp_http port validation is gated on `enabled`: a disabled listener
+    // with port 0 is fine (never binds), but an enabled listener with port 0
+    // would silently bind a random port at runtime.
+    let mut c = Config::default();
+    c.listeners.mcp_http.enabled = true;
+    c.listeners.mcp_http.port = 0;
+    assert!(c.validate().is_err());
+
+    // Sanity: same zero port with enabled = false is allowed.
+    c.listeners.mcp_http.enabled = false;
+    assert!(c.validate().is_ok());
+}
