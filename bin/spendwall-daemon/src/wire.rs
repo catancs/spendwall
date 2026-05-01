@@ -8,7 +8,7 @@ use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
 use spendwall_policy::kill_switch::KillSwitchMap;
 use spendwall_policy::{types::PolicyState, PolicyEngine};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
@@ -19,6 +19,19 @@ pub async fn run(dir: PathBuf) -> Result<()> {
 
 #[cfg(test)]
 pub async fn run_for_test(dir: PathBuf, deadline: Duration) -> Result<()> {
+    let token = ShutdownToken::new();
+    let t2 = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(deadline).await;
+        t2.trigger();
+    });
+    run_until(dir, token, false, Some(0)).await
+}
+
+#[cfg(test)]
+pub async fn run_for_test_random_ports(dir: PathBuf, deadline: Duration) -> Result<()> {
+    // OS-picks ports for panel + proxy by setting them to 0; useful for tests
+    // that want to assert the listeners actually bound without colliding.
     let token = ShutdownToken::new();
     let t2 = token.clone();
     tokio::spawn(async move {
@@ -41,7 +54,13 @@ async fn run_until(
         Config::default()
     };
     if let Some(p) = panel_port_override {
+        // Tests run with port 0 (OS picks); also override proxy port so two
+        // tests in parallel never collide on 4748, and force the UDS into
+        // the test dir so concurrent tests don't trip over each other on
+        // a single $HOME socket.
         cfg.listeners.panel.port = p;
+        cfg.listeners.proxy.port = p;
+        cfg.listeners.sdk_uds.path = dir.join("spendwall.sock").to_string_lossy().into_owned();
     }
     let cfg_handle = ConfigHandle::new(cfg.clone());
     let _watcher = ConfigWatcher::start(cfg_path, cfg_handle.clone()).ok();
@@ -52,8 +71,8 @@ async fn run_until(
     } else {
         spendwall_config::schema::PricingTable::default()
     };
-    let _pricing_handle = PricingHandle::new(pricing_initial);
-    let _pricing_watcher = PricingWatcher::start(pricing_path, _pricing_handle.clone()).ok();
+    let pricing_handle = PricingHandle::new(pricing_initial);
+    let _pricing_watcher = PricingWatcher::start(pricing_path, pricing_handle.clone()).ok();
 
     let db = dir.join("spendwall.db");
     let pool = open_pool(&db).await?;
@@ -80,16 +99,102 @@ async fn run_until(
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
         kill_switch: KillSwitchMap::new(),
     };
+    let panel_events = state.events.clone();
+    let panel_kill_switch = state.kill_switch.clone();
     let app = build_router(state);
-    let addr: SocketAddr = format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
+    let addr: SocketAddr =
+        format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let bound = listener.local_addr().unwrap_or(addr);
-    tracing::info!("panel listening on {bound}");
+    let panel_bound = listener.local_addr().unwrap_or(addr);
+    tracing::info!("panel listening on {panel_bound}");
     let make_svc = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = axum::serve(listener, make_svc);
     let server_handle = tokio::spawn(async move {
         let _ = server.await;
     });
+
+    // ---- proxy listener ------------------------------------------------------
+    let proxy_addr: SocketAddr =
+        format!("{}:{}", cfg.listeners.proxy.bind, cfg.listeners.proxy.port).parse()?;
+    let proxy_listener = tokio::net::TcpListener::bind(proxy_addr).await?;
+    let proxy_bound = proxy_listener.local_addr().unwrap_or(proxy_addr);
+    let proxy_state = spendwall_proxy::ProxyState {
+        policy: policy.clone(),
+        audit_tx: Arc::new(audit_tx.sender()),
+        kill_switch: panel_kill_switch.clone(),
+        pricing: pricing_handle.clone(),
+        upstream_openai: cfg.providers.openai.upstream_base.clone(),
+        upstream_anthropic: cfg.providers.anthropic.upstream_base.clone(),
+        events: panel_events.clone(),
+        pool: pool.clone(),
+        approval_ttl: std::time::Duration::from_secs(300),
+    };
+    let proxy_app = spendwall_proxy::build_router(proxy_state);
+    let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let proxy_server = axum::serve(proxy_listener, proxy_make_svc);
+    let proxy_handle = tokio::spawn(async move {
+        let _ = proxy_server.await;
+    });
+    tracing::info!("proxy listening on {proxy_bound}");
+
+    // ---- sdk_api UDS listener -----------------------------------------------
+    // Bearer tokens are required — fail-fast if `auth.toml` is missing or empty
+    // because an unauth'd UDS would let any local process spend.
+    let auth_path = dir.join("auth.toml");
+    let bearers = load_bearers(&auth_path).with_context(|| {
+        format!(
+            "failed to load bearer tokens from {} — run `spendwall init`",
+            auth_path.display()
+        )
+    })?;
+    if bearers.is_empty() {
+        anyhow::bail!(
+            "no bearer tokens in {} — SDK UDS would be unauthenticated; run `spendwall init`",
+            auth_path.display()
+        );
+    }
+    let bearer_for_status = bearers.first().cloned().unwrap_or_default();
+    let sdk_socket_path =
+        PathBuf::from(shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned());
+    if let Some(parent) = sdk_socket_path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    let sdk_state = spendwall_sdk_api::routes::SdkApiState {
+        policy: policy.clone(),
+        audit_tx: Arc::new(audit_tx.sender()),
+        bearer: spendwall_sdk_api::auth::BearerStore::from_iter(bearers),
+    };
+    let sdk_app = spendwall_sdk_api::build_router(sdk_state);
+    let sdk_cancel = tokio_util::sync::CancellationToken::new();
+    let sdk_cancel_for_task = sdk_cancel.clone();
+    let sdk_socket_path_for_task = sdk_socket_path.clone();
+    let sdk_handle = tokio::spawn(async move {
+        let _ = spendwall_sdk_api::serve_uds(
+            sdk_socket_path_for_task,
+            sdk_app,
+            sdk_cancel_for_task,
+        )
+        .await;
+    });
+    tracing::info!("sdk_api UDS listening on {}", sdk_socket_path.display());
+
+    // ---- daemon.json status file --------------------------------------------
+    // Written so `spendwall status` / `doctor` can discover the live ports +
+    // socket path without re-reading config.toml. Best-effort: write failures
+    // are logged but don't abort startup (mostly affects sandboxed test dirs).
+    let daemon_json = serde_json::json!({
+        "status": "online",
+        "panel_port": panel_bound.port(),
+        "proxy_port": proxy_bound.port(),
+        "uds_path": sdk_socket_path.to_string_lossy(),
+        "auth_path": auth_path.to_string_lossy(),
+        "bearer": bearer_for_status,
+        "pid": std::process::id(),
+    });
+    let daemon_json_path = dir.join("daemon.json");
+    if let Err(err) = std::fs::write(&daemon_json_path, daemon_json.to_string()) {
+        tracing::warn!("failed to write {}: {err}", daemon_json_path.display());
+    }
 
     if install_signal_handler {
         let t = shutdown.clone();
@@ -100,10 +205,50 @@ async fn run_until(
 
     shutdown.wait_cancelled().await;
     tracing::info!("shutdown initiated; draining");
-    server_handle.abort();
+
+    // Shutdown order matters: the proxy and SDK API are the only crates that
+    // enqueue audit events on the live channel. We must:
+    //   1. Stop the proxy first (drops in-flight upstream calls; clients retry).
+    //   2. Cancel + drain the SDK API (graceful so /v1/spend/observe events
+    //      that are mid-handle still get queued).
+    //   3. Stop the expirer (independent of audit, but cancel before drop).
+    //   4. Stop the panel server (user-visible surface; aborting last is OK).
+    //   5. Drop the audit_tx so the writer sees the channel close and drains.
+    //   6. Await the audit writer so all queued events flush to SQLite.
+    proxy_handle.abort();
+    let _ = proxy_handle.await; // ensure ProxyState (incl. audit Arc) is dropped
+    sdk_cancel.cancel();
+    let _ = sdk_handle.await;
     expirer_cancel.cancel();
     let _ = expirer_handle.await;
+    server_handle.abort();
+    let _ = server_handle.await;
     drop(audit_tx);
     let _ = audit_writer_handle.await;
+
+    // Best-effort cleanup of the status file; ignore errors (file may be
+    // gone, or the dir may have been removed by a teardown ahead of us).
+    let _ = std::fs::remove_file(&daemon_json_path);
+
     Ok(())
+}
+
+/// Read `[bearer]\ntokens = [...]` from `auth.toml`. Returns the token list,
+/// or an empty vec if the file is missing. Bubbles up parse errors so the
+/// caller can fail-fast on a corrupted file.
+fn load_bearers(auth_toml_path: &Path) -> Result<Vec<String>> {
+    if !auth_toml_path.exists() {
+        return Ok(vec![]);
+    }
+    let s = std::fs::read_to_string(auth_toml_path)?;
+    #[derive(serde::Deserialize)]
+    struct AuthFile {
+        bearer: Option<BearerSection>,
+    }
+    #[derive(serde::Deserialize)]
+    struct BearerSection {
+        tokens: Vec<String>,
+    }
+    let parsed: AuthFile = toml::from_str(&s)?;
+    Ok(parsed.bearer.map(|b| b.tokens).unwrap_or_default())
 }
