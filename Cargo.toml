@@ -1,7 +1,10 @@
 [workspace]
 resolver = "2"
 members  = ["crates/*", "bin/*"]
-default-members = ["crates/core", "crates/config", "crates/audit", "crates/policy", "crates/panel", "bin/spendwall-daemon", "bin/spendwall"]
+# default-members is left empty until all referenced crates exist. The original
+# list (core, config, audit, policy, panel, spendwall-daemon, spendwall) will be
+# restored at the end of Phase 8 once all binaries are scaffolded.
+default-members = []
 exclude  = ["crates/integration"]
 
 [workspace.package]
