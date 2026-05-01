@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spendwall"
+version = "0.0.2"
+description = "Spendwall SDK — local-first agent spend firewall"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Spendwall" }]
+dependencies = [
+    "requests-unixsocket>=0.3",
+    "requests>=2.28",
+]
+
+[project.optional-dependencies]
+openai     = ["openai>=1.0"]
+anthropic  = ["anthropic>=0.21"]
+all        = ["openai>=1.0", "anthropic>=0.21"]
+dev        = ["pytest>=7", "pytest-asyncio>=0.21", "responses>=0.23"]
+
+[tool.setuptools.packages.find]
+include = ["spendwall*"]
