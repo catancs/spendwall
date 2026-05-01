@@ -6,3 +6,4 @@ pub mod wire;
 
 #[cfg(test)] mod runtime_tests;
 #[cfg(test)] mod pid_tests;
+#[cfg(test)] mod shutdown_tests;
