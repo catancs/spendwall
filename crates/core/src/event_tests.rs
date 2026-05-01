@@ -43,4 +43,9 @@ fn audit_event_outcome_kill_switched_serializes() {
     };
     let s = serde_json::to_string(&ev).unwrap();
     assert!(s.contains("\"kill_switched\""));
+    // Pin the #[serde(flatten)] contract: SpendEvent fields appear at the
+    // top level of the JSON, not nested under a "spend" key. If anyone
+    // removes #[serde(flatten)] this assertion fails loudly.
+    assert!(s.contains("\"request_id\""));
+    assert!(!s.contains("\"spend\""));
 }
