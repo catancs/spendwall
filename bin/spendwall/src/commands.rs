@@ -167,6 +167,26 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
         let status = if path.exists() { "ok" } else { "missing" };
         out.push_str(&format!("- {f}: {status}\n"));
     }
+
+    // 0600 mode check on auth.toml — a wider mode means any local user can
+    // read the bearer token.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let auth_path = dir_p.join("auth.toml");
+        if auth_path.exists() {
+            let mode = std::fs::metadata(&auth_path)?.permissions().mode() & 0o777;
+            if mode == 0o600 {
+                out.push_str("- auth.toml mode: 0600 (ok)\n");
+            } else {
+                out.push_str(&format!(
+                    "- auth.toml mode: {:o} (warn — expected 0600)\n",
+                    mode
+                ));
+            }
+        }
+    }
+
     let st = status_inner(dir)?;
     out.push_str(&format!("- daemon: {}\n", st.status));
     if let Some(p) = st.pid {
@@ -175,6 +195,50 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
     if let Some(p) = st.port {
         out.push_str(&format!("- port:   {p}\n"));
     }
+
+    // Load config so we know where proxy + UDS live. If config is missing or
+    // unparseable we fall back to defaults — doctor is diagnostic, not fatal.
+    let cfg_path = dir_p.join("config.toml");
+    let cfg = if cfg_path.exists() {
+        spendwall_config::Config::load_from_path(&cfg_path).unwrap_or_default()
+    } else {
+        spendwall_config::Config::default()
+    };
+
+    out.push_str("\n## proxy\n");
+    let proxy_addr = format!("127.0.0.1:{}", cfg.listeners.proxy.port);
+    match proxy_addr.parse() {
+        Ok(addr) => match std::net::TcpStream::connect_timeout(
+            &addr,
+            std::time::Duration::from_millis(200),
+        ) {
+            Ok(_) => out.push_str(&format!("- {proxy_addr}: online (ok)\n")),
+            Err(_) => out.push_str(&format!("- {proxy_addr}: offline\n")),
+        },
+        Err(e) => out.push_str(&format!("- {proxy_addr}: error ({e})\n")),
+    }
+
+    out.push_str("\n## sdk_uds\n");
+    let sock = shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned();
+    let sock_path = std::path::Path::new(&sock);
+    if sock_path.exists() {
+        out.push_str(&format!("- `{sock}`: present\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(sock_path) {
+                let mode = meta.permissions().mode() & 0o777;
+                if mode == 0o600 {
+                    out.push_str("- mode: 0600 (ok)\n");
+                } else {
+                    out.push_str(&format!("- mode: {:o} (warn — expected 0600)\n", mode));
+                }
+            }
+        }
+    } else {
+        out.push_str(&format!("- `{sock}`: offline (socket missing)\n"));
+    }
+
     Ok(out)
 }
 
