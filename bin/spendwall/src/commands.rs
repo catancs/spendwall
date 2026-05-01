@@ -131,4 +131,24 @@ pub fn panel(dir: &str, no_open: bool) -> Result<()> {
     }
     Ok(())
 }
-pub fn doctor(_dir: &str) -> Result<()> { unimplemented!("Task 43") }
+pub fn doctor_inner(dir: &str) -> Result<String> {
+    let dir_p = expand(dir);
+    let mut out = String::new();
+    out.push_str(&format!("# Spendwall doctor — {}\n\n", dir_p.display()));
+    for f in ["config.toml", "caps.toml", "agents.toml", "alerts.toml", "auth.toml"] {
+        let path = dir_p.join(f);
+        let status = if path.exists() { "ok" } else { "missing" };
+        out.push_str(&format!("- {f}: {status}\n"));
+    }
+    let st = status_inner(dir)?;
+    out.push_str(&format!("- daemon: {}\n", st.status));
+    if let Some(p) = st.pid { out.push_str(&format!("- pid:    {p}\n")); }
+    if let Some(p) = st.port { out.push_str(&format!("- port:   {p}\n")); }
+    Ok(out)
+}
+
+pub fn doctor(dir: &str) -> Result<()> {
+    let report = doctor_inner(dir)?;
+    println!("{report}");
+    Ok(())
+}

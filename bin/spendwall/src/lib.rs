@@ -5,3 +5,4 @@ pub mod commands;
 #[cfg(test)] mod init_tests;
 #[cfg(test)] mod lifecycle_tests;
 #[cfg(test)] mod status_tests;
+#[cfg(test)] mod doctor_tests;
