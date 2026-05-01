@@ -5,7 +5,9 @@ use http_body_util::BodyExt;
 use spendwall_audit::AuditWriter;
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::PricingHandle;
+use spendwall_core::{Action, CapId, ScopePredicate};
 use spendwall_panel::PanelEventSender;
+use spendwall_policy::types::{Cap, Period};
 use spendwall_policy::{kill_switch::KillSwitchMap, types::PolicyState, PolicyEngine};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -86,4 +88,69 @@ async fn anthropic_messages_returns_400_on_missing_model_field() {
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn anthropic_returns_402_when_cap_already_exhausted() {
+    let upstream = MockServer::start().await;
+    // No upstream mock — if the proxy tries to forward, the test catches it
+    // because wiremock returns 404 by default.
+    let upstream_url = upstream.uri();
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let tx = handle.sender();
+    std::mem::forget(dir);
+    let pricing = PricingTable {
+        models: vec![ModelPrice {
+            provider: "anthropic".into(),
+            name: "claude-3-5-sonnet-*".into(),
+            input_cents_per_1k: 300,
+            output_cents_per_1k: 1500,
+        }],
+    };
+
+    // Cap with limit_cents = 1, so any non-zero estimate exceeds it.
+    let cap = Cap {
+        id: CapId::parse("tiny-cap").unwrap(),
+        scope: ScopePredicate::default(),
+        period: Period(std::time::Duration::from_secs(3600)),
+        limit_cents: 1,
+        action: Action::Block,
+        alert_channels: vec![],
+    };
+    let state = PolicyState { caps: vec![cap], kill_switch_global: false };
+    let policy = PolicyEngine::spawn(state);
+
+    let proxy_state = ProxyState {
+        policy,
+        audit_tx: Arc::new(tx),
+        kill_switch: KillSwitchMap::new(),
+        pricing: PricingHandle::new(pricing),
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: upstream_url,
+        events: PanelEventSender::new(),
+        pool,
+    };
+    let app = build_router(proxy_state);
+
+    let body =
+        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-1")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), 402);
+    let v: serde_json::Value = serde_json::from_slice(
+        &resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(v["error"]["type"], "spendwall_blocked");
+    assert_eq!(v["error"]["cap_id"], "tiny-cap");
 }
