@@ -115,9 +115,42 @@ pub(crate) async fn serve(
         }
     }
 
-    let upstream_resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => return (StatusCode::BAD_GATEWAY, format!("upstream: {e}")).into_response(),
+    let token = s.kill_switch.token_for(&agent_id);
+    let upstream_fut = req.send();
+
+    let upstream_resp = tokio::select! {
+        _ = token.cancelled() => {
+            // Drop the in-flight reqwest future to abort the connection.
+            let elapsed_ms = elapsed_ms_i64(started);
+            let ev = AuditEvent {
+                spend: SpendEvent {
+                    request_id: request_id.clone(),
+                    ts: chrono::Utc::now(),
+                    agent_id: agent_id.clone(),
+                    provider: provider.to_string(),
+                    model: Some(preview.model.clone()),
+                    source: Source::Proxy,
+                    input_tokens: None,
+                    output_tokens: None,
+                    estimated_cost_cents: estimated_cents,
+                    actual_cost_cents: None,
+                    tags: meta.tags.clone(),
+                },
+                decision_str: decision_str(&decision),
+                binding_caps: collect_binding_caps(&decision),
+                upstream_status: None,
+                duration_ms: Some(elapsed_ms),
+                outcome: Outcome::ClientCancelled,
+            };
+            let _ = s.audit_tx.try_send(ev);
+            return (StatusCode::from_u16(499).unwrap(), "kill switch fired").into_response();
+        }
+        res = upstream_fut => {
+            match res {
+                Ok(r) => r,
+                Err(e) => return (StatusCode::BAD_GATEWAY, format!("upstream: {e}")).into_response(),
+            }
+        }
     };
 
     let status = upstream_resp.status();

@@ -154,3 +154,69 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
     assert_eq!(v["error"]["type"], "spendwall_blocked");
     assert_eq!(v["error"]["cap_id"], "tiny-cap");
 }
+
+#[tokio::test]
+async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_secs(2))
+                .set_body_json(serde_json::json!({
+                    "id":"msg_x",
+                    "usage":{"input_tokens":1,"output_tokens":1}
+                })),
+        )
+        .mount(&upstream)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let tx = handle.sender();
+    std::mem::forget(dir);
+
+    let kill_switch = KillSwitchMap::new();
+    let agent_id = spendwall_core::AgentId::parse("agent-killed").unwrap();
+    let _t = kill_switch.token_for(&agent_id); // ensure entry exists
+
+    let state = ProxyState {
+        policy: PolicyEngine::spawn(PolicyState::default()),
+        audit_tx: Arc::new(tx),
+        kill_switch: kill_switch.clone(),
+        pricing: PricingHandle::new(PricingTable::default()),
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: upstream.uri(),
+        events: PanelEventSender::new(),
+        pool,
+    };
+    let app = build_router(state);
+
+    let body =
+        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-killed")
+        .body(Body::from(body))
+        .unwrap();
+
+    // Cancel the agent shortly after the request begins.
+    let killer = kill_switch.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        killer.cancel(&agent_id, "test".into());
+    });
+
+    let started = std::time::Instant::now();
+    let resp = app.oneshot(req).await.unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(resp.status(), 499); // client_cancelled, by convention
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "expected fast cancel, took {elapsed:?}"
+    );
+}
