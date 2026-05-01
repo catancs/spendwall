@@ -26,3 +26,9 @@ mod ids_tests;
 
 #[cfg(test)]
 mod decision_tests;
+
+#[cfg(test)]
+mod scope_tests;
+
+#[cfg(test)]
+mod event_tests;
