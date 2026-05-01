@@ -18,3 +18,13 @@ async fn unknown_route_falls_back_to_index() {
     resp.assert_status_ok();
     assert!(resp.text().contains("<title>Spendwall</title>"));
 }
+
+#[tokio::test]
+async fn embedded_index_includes_react_root() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/").await;
+    resp.assert_status_ok();
+    let body = resp.text();
+    assert!(body.contains("<div id=\"root\""));
+}
