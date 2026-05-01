@@ -1,0 +1,22 @@
+//! Spendwall core types: shared across every crate. Single source of truth for
+//! `SpendEvent`, `PolicyDecision`, error taxonomy, and ID newtypes.
+
+pub mod ids;
+pub mod decision;
+pub mod event;
+pub mod scope;
+pub mod error;
+
+pub use decision::{Action, Outcome, PolicyDecision, Source};
+pub use error::SpendwallError;
+pub use event::{AuditEvent, SpendEvent};
+pub use ids::{AgentId, ApprovalId, CapId, RequestId};
+pub use scope::ScopePredicate;
+
+#[cfg(test)]
+mod smoke_tests {
+    #[test]
+    fn crate_compiles() {
+        assert_eq!(2 + 2, 4);
+    }
+}
