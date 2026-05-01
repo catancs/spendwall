@@ -4,6 +4,7 @@ pub mod anthropic;
 pub mod body;
 pub mod header;
 pub mod openai;
+pub mod responses;
 pub mod server;
 
 pub use server::{build_router, ProxyState};
@@ -12,5 +13,7 @@ pub use server::{build_router, ProxyState};
 mod body_tests;
 #[cfg(test)]
 mod header_tests;
+#[cfg(test)]
+mod responses_tests;
 #[cfg(test)]
 mod server_tests;
