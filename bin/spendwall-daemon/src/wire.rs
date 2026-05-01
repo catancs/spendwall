@@ -60,6 +60,16 @@ async fn run_until(
     run_migrations(&pool).await?;
     let (audit_writer_handle, audit_tx) = AuditWriter::spawn(pool.clone(), 4096);
 
+    // Background sweep that times-out stale pending approvals every 30s.
+    let expirer_cancel = tokio_util::sync::CancellationToken::new();
+    let expirer_handle = {
+        let pool = pool.clone();
+        let c = expirer_cancel.clone();
+        tokio::spawn(async move {
+            crate::expirer::expirer_loop(pool, std::time::Duration::from_secs(30), c).await;
+        })
+    };
+
     let policy = PolicyEngine::spawn(PolicyState::default());
 
     let state = AppState {
@@ -91,6 +101,8 @@ async fn run_until(
     shutdown.wait_cancelled().await;
     tracing::info!("shutdown initiated; draining");
     server_handle.abort();
+    expirer_cancel.cancel();
+    let _ = expirer_handle.await;
     drop(audit_tx);
     let _ = audit_writer_handle.await;
     Ok(())

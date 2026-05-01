@@ -22,6 +22,7 @@ spendwall-panel  = { path = "../../crates/panel" }
 
 tokio        = { workspace = true }
 tokio-util   = { workspace = true }
+sqlx         = { workspace = true }
 axum         = { workspace = true }
 clap         = { workspace = true }
 anyhow       = { workspace = true }
@@ -35,3 +36,4 @@ libc         = "0.2"
 
 [dev-dependencies]
 tempfile     = { workspace = true }
+chrono       = { workspace = true }

@@ -1,9 +1,12 @@
+pub mod expirer;
 pub mod pid;
 pub mod runtime;
 pub mod shutdown;
 pub mod supervised;
 pub mod wire;
 
+#[cfg(test)]
+mod expirer_tests;
 #[cfg(test)]
 mod pid_tests;
 #[cfg(test)]
