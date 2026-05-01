@@ -1,11 +1,10 @@
 [workspace]
 resolver = "2"
 members  = ["crates/*", "bin/*"]
-# default-members is left empty until all referenced crates exist. The original
-# list (core, config, audit, policy, panel, spendwall-daemon, spendwall) will be
-# restored at the end of Phase 8 once all binaries are scaffolded.
-default-members = []
-exclude  = ["crates/integration"]
+# Default operations skip the integration crate (heavy E2E tests). To run
+# integration tests explicitly use `cargo test -p spendwall-integration`
+# or `cargo test --workspace`.
+default-members = ["crates/core", "crates/config", "crates/audit", "crates/policy", "crates/panel", "bin/spendwall-daemon", "bin/spendwall"]
 
 [workspace.package]
 version      = "0.0.1"
