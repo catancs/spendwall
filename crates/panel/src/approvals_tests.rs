@@ -142,10 +142,8 @@ async fn post_resolve_without_csrf_is_rejected() {
     let app = build_router(state);
     let server = axum_test::TestServer::new(app).unwrap();
     // No CSRF header → middleware blocks before our handler runs.
-    let resp = server
-        .post("/api/approvals/swa_csrf/resolve")
-        .json(&serde_json::json!({"action":"granted"}))
-        .await;
+    let resp =
+        server.post("/api/approvals/swa_csrf/resolve").json(&serde_json::json!({"action":"granted"})).await;
     assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
 }
 

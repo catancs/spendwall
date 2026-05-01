@@ -102,8 +102,7 @@ async fn run_until(
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();
     let app = build_router(state);
-    let addr: SocketAddr =
-        format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
+    let addr: SocketAddr = format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let panel_bound = listener.local_addr().unwrap_or(addr);
     tracing::info!("panel listening on {panel_bound}");
@@ -142,10 +141,7 @@ async fn run_until(
     // because an unauth'd UDS would let any local process spend.
     let auth_path = dir.join("auth.toml");
     let bearers = load_bearers(&auth_path).with_context(|| {
-        format!(
-            "failed to load bearer tokens from {} — run `spendwall init`",
-            auth_path.display()
-        )
+        format!("failed to load bearer tokens from {} — run `spendwall init`", auth_path.display())
     })?;
     if bearers.is_empty() {
         anyhow::bail!(
@@ -154,8 +150,7 @@ async fn run_until(
         );
     }
     let bearer_for_status = bearers.first().cloned().unwrap_or_default();
-    let sdk_socket_path =
-        PathBuf::from(shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned());
+    let sdk_socket_path = PathBuf::from(shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned());
     if let Some(parent) = sdk_socket_path.parent() {
         std::fs::create_dir_all(parent).ok();
     }
@@ -169,12 +164,7 @@ async fn run_until(
     let sdk_cancel_for_task = sdk_cancel.clone();
     let sdk_socket_path_for_task = sdk_socket_path.clone();
     let sdk_handle = tokio::spawn(async move {
-        let _ = spendwall_sdk_api::serve_uds(
-            sdk_socket_path_for_task,
-            sdk_app,
-            sdk_cancel_for_task,
-        )
-        .await;
+        let _ = spendwall_sdk_api::serve_uds(sdk_socket_path_for_task, sdk_app, sdk_cancel_for_task).await;
     });
     tracing::info!("sdk_api UDS listening on {}", sdk_socket_path.display());
 

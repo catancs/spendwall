@@ -179,10 +179,7 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
             if mode == 0o600 {
                 out.push_str("- auth.toml mode: 0600 (ok)\n");
             } else {
-                out.push_str(&format!(
-                    "- auth.toml mode: {:o} (warn — expected 0600)\n",
-                    mode
-                ));
+                out.push_str(&format!("- auth.toml mode: {:o} (warn — expected 0600)\n", mode));
             }
         }
     }
@@ -208,13 +205,12 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
     out.push_str("\n## proxy\n");
     let proxy_addr = format!("127.0.0.1:{}", cfg.listeners.proxy.port);
     match proxy_addr.parse() {
-        Ok(addr) => match std::net::TcpStream::connect_timeout(
-            &addr,
-            std::time::Duration::from_millis(200),
-        ) {
-            Ok(_) => out.push_str(&format!("- {proxy_addr}: online (ok)\n")),
-            Err(_) => out.push_str(&format!("- {proxy_addr}: offline\n")),
-        },
+        Ok(addr) => {
+            match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)) {
+                Ok(_) => out.push_str(&format!("- {proxy_addr}: online (ok)\n")),
+                Err(_) => out.push_str(&format!("- {proxy_addr}: offline\n")),
+            }
+        }
         Err(e) => out.push_str(&format!("- {proxy_addr}: error ({e})\n")),
     }
 

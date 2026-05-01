@@ -86,18 +86,12 @@ pub async fn post_resolve(
         tracing::error!("mark_resolved: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, "audit error").into_response();
     }
-    s.events.send(crate::PanelEvent::ApprovalResolved {
-        approval_id: id.clone(),
-        decision: decision.into(),
-    });
+    s.events.send(crate::PanelEvent::ApprovalResolved { approval_id: id.clone(), decision: decision.into() });
     if let Some(reason) = body.reason.as_deref() {
         tracing::info!(approval_id = %id, decision = decision, reason = reason, "approval resolved");
     } else {
         tracing::info!(approval_id = %id, decision = decision, "approval resolved");
     }
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({"id": id, "decision": decision, "resolved": true})),
-    )
+    (StatusCode::OK, Json(serde_json::json!({"id": id, "decision": decision, "resolved": true})))
         .into_response()
 }

@@ -33,15 +33,9 @@ async fn wire_run_brings_up_proxy_and_uds_listeners() {
     let result = run_for_test(dir.clone(), Duration::from_millis(600)).await;
     assert!(result.is_ok(), "wire::run failed: {result:?}");
     let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(3),
-        "wire::run took {elapsed:?} — shutdown likely wedged"
-    );
+    assert!(elapsed < Duration::from_secs(3), "wire::run took {elapsed:?} — shutdown likely wedged");
     // After teardown the UDS should be cleaned up by serve_uds.
-    assert!(
-        !dir.join("spendwall.sock").exists(),
-        "UDS socket not cleaned up on shutdown"
-    );
+    assert!(!dir.join("spendwall.sock").exists(), "UDS socket not cleaned up on shutdown");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

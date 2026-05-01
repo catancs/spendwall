@@ -65,10 +65,7 @@ async fn about_returns_version_and_api_list() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(!v["daemon_version"].as_str().unwrap().is_empty());
-    assert!(v["api_versions_supported"]
-        .as_array()
-        .unwrap()
-        .contains(&serde_json::json!("v1")));
+    assert!(v["api_versions_supported"].as_array().unwrap().contains(&serde_json::json!("v1")));
 }
 
 #[tokio::test]

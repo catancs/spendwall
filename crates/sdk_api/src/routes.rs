@@ -88,11 +88,9 @@ async fn policy_check(
         Allowed { alert_caps } => PolicyCheckResponse::Allowed {
             alert_caps: alert_caps.into_iter().map(|c| c.to_string()).collect(),
         },
-        Blocked { cap_id, projected_cents, limit_cents, .. } => PolicyCheckResponse::Blocked {
-            cap_id: cap_id.to_string(),
-            projected_cents,
-            limit_cents,
-        },
+        Blocked { cap_id, projected_cents, limit_cents, .. } => {
+            PolicyCheckResponse::Blocked { cap_id: cap_id.to_string(), projected_cents, limit_cents }
+        }
         ApprovalRequired { approval_caps, .. } => PolicyCheckResponse::ApprovalRequired {
             approval_caps: approval_caps.into_iter().map(|c| c.to_string()).collect(),
         },
@@ -139,8 +137,7 @@ async fn spend_observe(
         Some(Err(_)) => return (StatusCode::BAD_REQUEST, "invalid request_id").into_response(),
         None => RequestId::new(),
     };
-    let binding_caps: Result<Vec<CapId>, _> =
-        req.binding_caps.iter().map(|c| CapId::parse(c)).collect();
+    let binding_caps: Result<Vec<CapId>, _> = req.binding_caps.iter().map(|c| CapId::parse(c)).collect();
     let binding_caps = match binding_caps {
         Ok(v) => v,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid cap_id").into_response(),

@@ -62,11 +62,7 @@ async fn sdk_path__enforce_blocks_with_typed_response() {
         action: Action::Block,
         alert_channels: vec![],
     };
-    d.state
-        .policy
-        .replace_state(PolicyState { caps: vec![cap], kill_switch_global: false })
-        .await
-        .unwrap();
+    d.state.policy.replace_state(PolicyState { caps: vec![cap], kill_switch_global: false }).await.unwrap();
 
     let body = serde_json::json!({
         "agent_id":"a","provider":"openai","model":"gpt-4o",

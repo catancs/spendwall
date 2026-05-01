@@ -69,17 +69,7 @@ pub async fn insert_pending(pool: &SqlitePool, row: &ApprovalRow) -> Result<()> 
 //
 // Columns: id, created_at, expires_at, agent_id, requested_action,
 // estimated_cost_cents, justification, scope_predicate, ttl_seconds.
-type PendingRowTuple = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    Option<String>,
-    String,
-    i64,
-);
+type PendingRowTuple = (String, String, String, String, String, i64, Option<String>, String, i64);
 
 /// List all rows where `status = 'pending'`, oldest first.
 pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<ApprovalRow>> {
@@ -138,10 +128,8 @@ pub async fn expire_stale(pool: &SqlitePool) -> Result<u64> {
 
 /// Read the current status for an approval id, if it exists.
 pub async fn get_status(pool: &SqlitePool, id: &str) -> Result<Option<String>> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT status FROM approvals WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM approvals WHERE id = ?").bind(id).fetch_optional(pool).await?;
     Ok(row.map(|r| r.0))
 }
 

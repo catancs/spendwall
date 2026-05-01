@@ -23,9 +23,10 @@ async fn expirer_loop_clears_overdue_approvals() {
     let cancel = CancellationToken::new();
     let pool_for_task = pool.clone();
     let c = cancel.clone();
-    let task = tokio::spawn(async move {
-        expirer_loop(pool_for_task, std::time::Duration::from_millis(50), c).await
-    });
+    let task =
+        tokio::spawn(
+            async move { expirer_loop(pool_for_task, std::time::Duration::from_millis(50), c).await },
+        );
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     cancel.cancel();
     let _ = task.await;
@@ -40,9 +41,7 @@ async fn expirer_loop_returns_promptly_when_cancelled() {
     let cancel = CancellationToken::new();
     let c = cancel.clone();
     // Use a long tick so the only way out is via the cancel branch.
-    let task = tokio::spawn(async move {
-        expirer_loop(pool, std::time::Duration::from_secs(60), c).await
-    });
+    let task = tokio::spawn(async move { expirer_loop(pool, std::time::Duration::from_secs(60), c).await });
     // Give the loop a moment to enter `select!`, then cancel.
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let started = std::time::Instant::now();
@@ -77,9 +76,10 @@ async fn expirer_loop_leaves_unexpired_pending_alone() {
     let cancel = CancellationToken::new();
     let pool_for_task = pool.clone();
     let c = cancel.clone();
-    let task = tokio::spawn(async move {
-        expirer_loop(pool_for_task, std::time::Duration::from_millis(50), c).await
-    });
+    let task =
+        tokio::spawn(
+            async move { expirer_loop(pool_for_task, std::time::Duration::from_millis(50), c).await },
+        );
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     cancel.cancel();
     let _ = task.await;

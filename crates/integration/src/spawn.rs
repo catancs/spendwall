@@ -66,8 +66,7 @@ impl TestDaemon {
         let panel_app = build_router(state.clone());
         let panel_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = panel_listener.local_addr()?;
-        let panel_make_svc =
-            panel_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let panel_make_svc = panel_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
         let panel_server = tokio::spawn(async move {
             let _ = axum::serve(panel_listener, panel_make_svc).await;
         });
@@ -128,8 +127,7 @@ impl TestDaemon {
         let sdk_path_for_task = uds_path.clone();
         let sdk_cancel_for_task = sdk_cancel.clone();
         let sdk_server = tokio::spawn(async move {
-            let _ = spendwall_sdk_api::serve_uds(sdk_path_for_task, sdk_app, sdk_cancel_for_task)
-                .await;
+            let _ = spendwall_sdk_api::serve_uds(sdk_path_for_task, sdk_app, sdk_cancel_for_task).await;
         });
         // Wait briefly for the socket to appear.
         for _ in 0..50 {

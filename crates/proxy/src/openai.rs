@@ -13,18 +13,10 @@ pub async fn handle_chat_completions(
     serve(&s, "openai", headers, body, "/v1/chat/completions").await
 }
 
-pub async fn handle_responses(
-    State(s): State<ProxyState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+pub async fn handle_responses(State(s): State<ProxyState>, headers: HeaderMap, body: Bytes) -> Response {
     serve(&s, "openai", headers, body, "/v1/responses").await
 }
 
-pub async fn handle_completions(
-    State(s): State<ProxyState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+pub async fn handle_completions(State(s): State<ProxyState>, headers: HeaderMap, body: Bytes) -> Response {
     serve(&s, "openai", headers, body, "/v1/completions").await
 }

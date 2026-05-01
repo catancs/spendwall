@@ -58,8 +58,7 @@ async fn anthropic_messages_happy_path_forwards_to_upstream_and_returns_body() {
         .await;
 
     let app = build_router(proxy_state_with_upstream(upstream.uri()).await);
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -138,8 +137,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
     };
     let app = build_router(proxy_state);
 
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -149,10 +147,8 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), 402);
-    let v: serde_json::Value = serde_json::from_slice(
-        &resp.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(v["error"]["type"], "spendwall_blocked");
     assert_eq!(v["error"]["cap_id"], "tiny-cap");
 }
@@ -162,14 +158,12 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_delay(std::time::Duration::from_secs(2))
-                .set_body_json(serde_json::json!({
-                    "id":"msg_x",
-                    "usage":{"input_tokens":1,"output_tokens":1}
-                })),
-        )
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(2)).set_body_json(
+            serde_json::json!({
+                "id":"msg_x",
+                "usage":{"input_tokens":1,"output_tokens":1}
+            }),
+        ))
         .mount(&upstream)
         .await;
 
@@ -197,8 +191,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
     };
     let app = build_router(state);
 
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -218,10 +211,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
     let resp = app.oneshot(req).await.unwrap();
     let elapsed = started.elapsed();
     assert_eq!(resp.status(), 499); // client_cancelled, by convention
-    assert!(
-        elapsed < std::time::Duration::from_millis(500),
-        "expected fast cancel, took {elapsed:?}"
-    );
+    assert!(elapsed < std::time::Duration::from_millis(500), "expected fast cancel, took {elapsed:?}");
 }
 
 #[tokio::test]
@@ -325,8 +315,7 @@ async fn approval_required_grants_within_ttl_then_forwards() {
         panic!("no pending approval appeared within 4s");
     });
 
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -368,8 +357,7 @@ async fn approval_required_denied_returns_402() {
         panic!("no pending approval appeared within 4s");
     });
 
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -379,10 +367,8 @@ async fn approval_required_denied_returns_402() {
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::PAYMENT_REQUIRED);
-    let v: serde_json::Value = serde_json::from_slice(
-        &resp.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(v["error"]["type"], "spendwall_blocked");
 }
 
@@ -390,15 +376,11 @@ async fn approval_required_denied_returns_402() {
 async fn approval_required_times_out_returns_504() {
     let upstream = MockServer::start().await;
     // No grant/deny task — TTL elapses, proxy must return 504.
-    let (state, _pool) = approval_required_state_with_ttl(
-        upstream.uri(),
-        std::time::Duration::from_millis(300),
-    )
-    .await;
+    let (state, _pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_millis(300)).await;
     let app = build_router(state);
 
-    let body =
-        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let req = Request::builder()
         .method("POST")
         .uri("/v1/messages")
@@ -414,13 +396,8 @@ async fn approval_required_times_out_returns_504() {
         elapsed >= std::time::Duration::from_millis(200),
         "expected to wait ~TTL before timing out, took {elapsed:?}"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(2),
-        "timeout took longer than expected: {elapsed:?}"
-    );
-    let v: serde_json::Value = serde_json::from_slice(
-        &resp.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
+    assert!(elapsed < std::time::Duration::from_secs(2), "timeout took longer than expected: {elapsed:?}");
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(v["error"]["type"], "approval_timeout");
 }

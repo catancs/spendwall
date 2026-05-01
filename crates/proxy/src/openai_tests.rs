@@ -60,9 +60,7 @@ async fn openai_chat_completions_forwards_and_returns_upstream_body() {
         .uri("/v1/chat/completions")
         .header("content-type", "application/json")
         .header("authorization", "Bearer sk-stub")
-        .body(Body::from(
-            r#"{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}"#,
-        ))
+        .body(Body::from(r#"{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}"#))
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);

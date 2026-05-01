@@ -7,17 +7,11 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use spendwall_core::{
-    AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent,
-};
+use spendwall_core::{AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent};
 use spendwall_panel::PanelEvent;
 use spendwall_policy::evaluate::SpendRequest;
 
-pub async fn handle_messages(
-    State(s): State<ProxyState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+pub async fn handle_messages(State(s): State<ProxyState>, headers: HeaderMap, body: Bytes) -> Response {
     serve(&s, "anthropic", headers, body, "/v1/messages").await
 }
 
@@ -79,8 +73,7 @@ pub(crate) async fn serve(
     match &decision {
         PolicyDecision::Blocked { cap_id, projected_cents, limit_cents, .. } => {
             let appeal = format!("http://localhost/appeal/{cap_id}");
-            return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal)
-                .into_response();
+            return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal).into_response();
         }
         PolicyDecision::ApprovalRequired { approval_caps, .. } => {
             let scope_pred_json = serde_json::to_string(&serde_json::json!({
@@ -104,16 +97,15 @@ pub(crate) async fn serve(
                     // Forward to upstream below. Audit decision becomes
                     // `approval_granted` and outcome is `ApprovalGranted`
                     // unless the upstream call later supersedes it.
-                    approval_audit_override =
-                        Some(("approval_granted", Outcome::ApprovalGranted));
+                    approval_audit_override = Some(("approval_granted", Outcome::ApprovalGranted));
                 }
                 Ok(HoldOutcome::Denied) => {
-                    let cap = approval_caps.first().cloned().unwrap_or_else(|| {
-                        spendwall_core::CapId::parse("approval").unwrap()
-                    });
+                    let cap = approval_caps
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| spendwall_core::CapId::parse("approval").unwrap());
                     let appeal = format!("http://localhost/appeal/{cap}");
-                    let resp =
-                        blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
+                    let resp = blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
                     let elapsed_ms = elapsed_ms_i64(started_total);
                     let ev = AuditEvent {
                         spend: SpendEvent {
@@ -171,10 +163,7 @@ pub(crate) async fn serve(
                         .into_response();
                 }
                 Err(e) => {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!("approval flow: {e}"),
-                    )
+                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("approval flow: {e}"))
                         .into_response();
                 }
             }
@@ -192,10 +181,7 @@ pub(crate) async fn serve(
     let started = std::time::Instant::now();
     let request_id = RequestId::new();
 
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-    {
+    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build() {
         Ok(c) => c,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")).into_response(),
     };
@@ -312,9 +298,7 @@ fn elapsed_ms_i64(started: std::time::Instant) -> i64 {
 
 fn decision_str(d: &PolicyDecision) -> String {
     match d {
-        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => {
-            "allowed_with_alert".into()
-        }
+        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => "allowed_with_alert".into(),
         PolicyDecision::Allowed { .. } => "allowed".into(),
         PolicyDecision::Blocked { .. } => "blocked".into(),
         PolicyDecision::ApprovalRequired { .. } => "approval_required".into(),

@@ -221,8 +221,7 @@ impl PricingTable {
         }
         // Glob fallback — pattern with trailing '*' matches by prefix.
         self.models.iter().find(|m| {
-            m.provider == provider
-                && m.name.strip_suffix('*').is_some_and(|prefix| model.starts_with(prefix))
+            m.provider == provider && m.name.strip_suffix('*').is_some_and(|prefix| model.starts_with(prefix))
         })
     }
 }

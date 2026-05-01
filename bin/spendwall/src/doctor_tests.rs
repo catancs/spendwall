@@ -39,8 +39,5 @@ fn doctor_report_flags_auth_toml_0600_mode() {
     let path = dir.path().to_string_lossy().into_owned();
     commands::init(&path).unwrap();
     let report = commands::doctor_inner(&path).unwrap();
-    assert!(
-        report.contains("auth.toml mode: 0600"),
-        "doctor must report 0600 mode for auth.toml:\n{report}"
-    );
+    assert!(report.contains("auth.toml mode: 0600"), "doctor must report 0600 mode for auth.toml:\n{report}");
 }

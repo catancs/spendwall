@@ -1,6 +1,5 @@
 use crate::approvals::{
-    expire_stale, get_status, insert_pending, list_pending, mark_resolved, ApprovalRow,
-    ResolveAction,
+    expire_stale, get_status, insert_pending, list_pending, mark_resolved, ApprovalRow, ResolveAction,
 };
 use crate::migrations::run_migrations;
 use crate::open_pool;
@@ -39,18 +38,13 @@ async fn mark_resolved_grant_clears_from_pending_list() {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_pool(&dir.path().join("t.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    insert_pending(&pool, &row_with("swa_002", Utc::now() + Duration::seconds(60)))
-        .await
-        .unwrap();
+    insert_pending(&pool, &row_with("swa_002", Utc::now() + Duration::seconds(60))).await.unwrap();
     mark_resolved(&pool, "swa_002", ResolveAction::Granted).await.unwrap();
     assert!(
         list_pending(&pool).await.unwrap().is_empty(),
         "granted approvals should not appear in pending list"
     );
-    assert_eq!(
-        get_status(&pool, "swa_002").await.unwrap().as_deref(),
-        Some("granted")
-    );
+    assert_eq!(get_status(&pool, "swa_002").await.unwrap().as_deref(), Some("granted"));
 }
 
 #[tokio::test]
@@ -58,14 +52,9 @@ async fn mark_resolved_deny_records_denied_status() {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_pool(&dir.path().join("t.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    insert_pending(&pool, &row_with("swa_002b", Utc::now() + Duration::seconds(60)))
-        .await
-        .unwrap();
+    insert_pending(&pool, &row_with("swa_002b", Utc::now() + Duration::seconds(60))).await.unwrap();
     mark_resolved(&pool, "swa_002b", ResolveAction::Denied).await.unwrap();
-    assert_eq!(
-        get_status(&pool, "swa_002b").await.unwrap().as_deref(),
-        Some("denied")
-    );
+    assert_eq!(get_status(&pool, "swa_002b").await.unwrap().as_deref(), Some("denied"));
 }
 
 #[tokio::test]
@@ -73,16 +62,11 @@ async fn mark_resolved_is_no_op_on_already_resolved_row() {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_pool(&dir.path().join("t.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    insert_pending(&pool, &row_with("swa_002c", Utc::now() + Duration::seconds(60)))
-        .await
-        .unwrap();
+    insert_pending(&pool, &row_with("swa_002c", Utc::now() + Duration::seconds(60))).await.unwrap();
     mark_resolved(&pool, "swa_002c", ResolveAction::Granted).await.unwrap();
     // Second call must not overwrite "granted" with "denied".
     mark_resolved(&pool, "swa_002c", ResolveAction::Denied).await.unwrap();
-    assert_eq!(
-        get_status(&pool, "swa_002c").await.unwrap().as_deref(),
-        Some("granted")
-    );
+    assert_eq!(get_status(&pool, "swa_002c").await.unwrap().as_deref(), Some("granted"));
 }
 
 #[tokio::test]
@@ -102,10 +86,7 @@ async fn expire_stale_marks_overdue_pending_as_timeout() {
     let n = expire_stale(&pool).await.unwrap();
     assert_eq!(n, 1);
     assert!(list_pending(&pool).await.unwrap().is_empty());
-    assert_eq!(
-        get_status(&pool, "swa_003").await.unwrap().as_deref(),
-        Some("timeout")
-    );
+    assert_eq!(get_status(&pool, "swa_003").await.unwrap().as_deref(), Some("timeout"));
 }
 
 #[tokio::test]
@@ -113,9 +94,7 @@ async fn expire_stale_leaves_future_pending_alone() {
     let dir = tempfile::tempdir().unwrap();
     let pool = open_pool(&dir.path().join("t.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    insert_pending(&pool, &row_with("swa_004", Utc::now() + Duration::seconds(300)))
-        .await
-        .unwrap();
+    insert_pending(&pool, &row_with("swa_004", Utc::now() + Duration::seconds(300))).await.unwrap();
     let n = expire_stale(&pool).await.unwrap();
     assert_eq!(n, 0);
     assert_eq!(list_pending(&pool).await.unwrap().len(), 1);
