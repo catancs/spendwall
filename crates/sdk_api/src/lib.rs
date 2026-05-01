@@ -5,10 +5,14 @@
 
 pub mod auth;
 pub mod routes;
+pub mod uds;
 
 pub use routes::build_router;
+pub use uds::serve_uds;
 
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
 mod routes_tests;
+#[cfg(test)]
+mod uds_tests;
