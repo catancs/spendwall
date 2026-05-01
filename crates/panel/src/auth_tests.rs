@@ -21,7 +21,7 @@ async fn csrf_required_on_mutating_endpoint() {
     let server = axum_test::TestServer::new(app).unwrap();
     let resp = server
         .post("/api/kill_switch")
-        .json(&serde_json::json!({ "scope": "global", "reason": "test" }))
+        .json(&serde_json::json!({ "scope": "global", "on": true, "reason": "test" }))
         .await;
     assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
 }
@@ -37,7 +37,7 @@ async fn csrf_accepts_valid_token() {
     let resp = server
         .post("/api/kill_switch")
         .add_header("x-csrf-token", token)
-        .json(&serde_json::json!({ "scope": "global", "reason": "test" }))
+        .json(&serde_json::json!({ "scope": "global", "on": true, "reason": "test" }))
         .await;
     resp.assert_status_ok();
 }

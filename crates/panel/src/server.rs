@@ -12,7 +12,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/auth/check", get(auth_check))
-        .route("/api/kill_switch", post(kill_switch))
+        .route("/api/kill_switch", post(crate::routes::post_kill_switch))
         .route("/api/spend/period_total", get(crate::routes::period_total))
         .route("/api/spend/per_agent", get(crate::routes::per_agent))
         .route("/api/spend/recent", get(crate::routes::recent_non_allowed))
@@ -29,18 +29,4 @@ pub fn build_router(state: AppState) -> Router {
 async fn auth_check(State(s): State<AppState>) -> Json<serde_json::Value> {
     let token = s.csrf.issue();
     Json(json!({ "mode": "open", "user": serde_json::Value::Null, "csrf_token": token }))
-}
-
-#[derive(serde::Deserialize)]
-pub struct KillSwitchReq {
-    scope: String,
-    #[serde(default)]
-    reason: String,
-}
-
-async fn kill_switch(State(s): State<AppState>, Json(req): Json<KillSwitchReq>) -> Json<serde_json::Value> {
-    if req.scope == "global" {
-        let _ = s.policy.kill_switch_global(true, req.reason).await;
-    }
-    Json(json!({ "ok": true }))
 }

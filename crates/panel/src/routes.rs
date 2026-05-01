@@ -1,5 +1,7 @@
 use crate::AppState;
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{Duration, Utc};
 use serde::Deserialize;
@@ -30,4 +32,60 @@ pub async fn recent_non_allowed(State(s): State<AppState>, Query(q): Query<Since
     let limit = q.limit.unwrap_or(200);
     let rows = s.audit.recent_non_allowed(since_from(&q), limit).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
+}
+
+/// Body for `POST /api/kill_switch`.
+///
+/// `scope` is either `"global"` or `"agent:<agent_id>"`.
+#[derive(Debug, Deserialize)]
+pub struct KillSwitchBody {
+    pub scope: String,
+    pub on: bool,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Dispatch a kill-switch toggle on either the global policy actor or a single
+/// agent's cancellation token. CSRF is enforced by the `require_csrf`
+/// middleware applied in `server::build_router`, so requests without a valid
+/// `x-csrf-token` header never reach this handler.
+pub async fn post_kill_switch(State(s): State<AppState>, Json(body): Json<KillSwitchBody>) -> Response {
+    if body.scope == "global" {
+        if let Err(e) = s.policy.kill_switch_global(body.on, body.reason.clone()).await {
+            tracing::error!("kill_switch_global: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "policy actor error").into_response();
+        }
+        s.events.send(crate::PanelEvent::KillSwitchChanged { on: body.on, reason: body.reason });
+        return (StatusCode::OK, Json(json!({ "scope": "global", "on": body.on }))).into_response();
+    }
+
+    if let Some(agent_str) = body.scope.strip_prefix("agent:") {
+        let agent = match spendwall_core::AgentId::parse(agent_str) {
+            Ok(a) => a,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "invalid_agent_id", "detail": e.to_string() })),
+                )
+                    .into_response();
+            }
+        };
+        if body.on {
+            s.kill_switch.cancel(&agent, body.reason.clone());
+        } else {
+            s.kill_switch.release(&agent);
+        }
+        let scope_str = format!("agent:{agent_str}");
+        s.events.send(crate::PanelEvent::KillSwitchChanged {
+            on: body.on,
+            reason: format!("{scope_str} {}", body.reason),
+        });
+        return (StatusCode::OK, Json(json!({ "scope": scope_str, "on": body.on }))).into_response();
+    }
+
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": "invalid_scope", "detail": format!("unknown scope: {}", body.scope) })),
+    )
+        .into_response()
 }

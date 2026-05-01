@@ -1,5 +1,11 @@
+// Test names use a `domain__case` convention (double underscore) to make
+// nextest filtering on the domain prefix (e.g. `kill_switch`) unambiguous.
+#![allow(non_snake_case)]
+
 use crate::server::build_router;
+use crate::ws::PanelEvent;
 use crate::AppState;
+use axum::http::StatusCode;
 
 #[tokio::test]
 async fn period_total_returns_zero_on_empty_db() {
@@ -19,4 +25,169 @@ async fn per_agent_returns_empty_array_on_empty_db() {
     resp.assert_status_ok();
     let json = resp.json::<serde_json::Value>();
     assert!(json["rows"].as_array().unwrap().is_empty());
+}
+
+/// Helper: build a router + TestServer and return the issued CSRF token.
+async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let token = server.get("/api/auth/check").await.json::<serde_json::Value>()["csrf_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (server, token)
+}
+
+#[tokio::test]
+async fn kill_switch__global_scope_calls_policy_engine() {
+    let state = AppState::for_test().await;
+    let policy = state.policy.clone();
+    let (server, csrf) = with_csrf(state).await;
+
+    let resp = server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "global", "on": true, "reason": "emergency"}))
+        .await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["scope"], "global");
+    assert_eq!(resp.json::<serde_json::Value>()["on"], true);
+
+    // The global flag should be set on the policy actor; verify by calling
+    // evaluate which should now return Blocked regardless of caps.
+    let req = spendwall_policy::evaluate::SpendRequest {
+        agent_id: spendwall_core::AgentId::parse("any").unwrap(),
+        provider: "openai".into(),
+        model: "gpt-4o".into(),
+        tags: Default::default(),
+        estimated_cost_cents: 1,
+    };
+    let d = policy.evaluate(req).await.unwrap();
+    assert!(
+        matches!(d, spendwall_core::PolicyDecision::Blocked { .. }),
+        "expected Blocked after global kill-switch on, got {d:?}"
+    );
+}
+
+#[tokio::test]
+async fn kill_switch__agent_scope_on_cancels_token() {
+    let state = AppState::for_test().await;
+    let agent = spendwall_core::AgentId::parse("agent-x").unwrap();
+    let token = state.kill_switch.token_for(&agent);
+    assert!(!token.is_cancelled(), "token should start uncancelled");
+
+    let (server, csrf) = with_csrf(state).await;
+    let resp = server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "agent:agent-x", "on": true, "reason": "test"}))
+        .await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["scope"], "agent:agent-x");
+    assert_eq!(resp.json::<serde_json::Value>()["on"], true);
+
+    // The token snapshot taken before the call should now be cancelled.
+    assert!(token.is_cancelled(), "expected agent token cancelled after on=true");
+}
+
+#[tokio::test]
+async fn kill_switch__agent_scope_off_releases_token() {
+    let state = AppState::for_test().await;
+    let agent = spendwall_core::AgentId::parse("agent-y").unwrap();
+    // First cancel the token directly so we can verify release replaces it.
+    let pre = state.kill_switch.token_for(&agent);
+    state.kill_switch.cancel(&agent, "pre".into());
+    assert!(pre.is_cancelled());
+
+    let (server, csrf) = with_csrf(state.clone()).await;
+    let resp = server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "agent:agent-y", "on": false, "reason": "release"}))
+        .await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["on"], false);
+
+    // After release, a freshly fetched token should NOT be cancelled.
+    let post = state.kill_switch.token_for(&agent);
+    assert!(!post.is_cancelled(), "expected fresh token uncancelled after on=false");
+}
+
+#[tokio::test]
+async fn kill_switch__bad_scope_returns_400() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // Missing prefix.
+    let resp = server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({"scope": "everything", "on": true, "reason": "x"}))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json::<serde_json::Value>()["error"], "invalid_scope");
+
+    // Malformed agent id (illegal char).
+    let resp = server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "agent:bad id!", "on": true, "reason": "x"}))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json::<serde_json::Value>()["error"], "invalid_agent_id");
+}
+
+#[tokio::test]
+async fn kill_switch__missing_csrf_returns_403() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server
+        .post("/api/kill_switch")
+        .json(&serde_json::json!({"scope": "global", "on": true, "reason": "x"}))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn kill_switch__emits_changed_event_on_both_scopes() {
+    let state = AppState::for_test().await;
+    // Subscribe BEFORE issuing requests so we don't miss any broadcasts.
+    let mut rx = state.events.subscribe();
+    let (server, csrf) = with_csrf(state).await;
+
+    // Global scope event.
+    server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({"scope": "global", "on": true, "reason": "g"}))
+        .await
+        .assert_status_ok();
+    let ev = rx.recv().await.expect("global event");
+    match ev {
+        PanelEvent::KillSwitchChanged { on, ref reason } => {
+            assert!(on);
+            assert!(reason.contains('g'));
+        }
+        other => panic!("expected KillSwitchChanged, got {other:?}"),
+    }
+
+    // Agent scope event.
+    server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "agent:zeta", "on": true, "reason": "a"}))
+        .await
+        .assert_status_ok();
+    let ev = rx.recv().await.expect("agent event");
+    match ev {
+        PanelEvent::KillSwitchChanged { on, ref reason } => {
+            assert!(on);
+            assert!(
+                reason.contains("agent:zeta"),
+                "agent-scope event reason should encode scope, got: {reason:?}"
+            );
+        }
+        other => panic!("expected KillSwitchChanged, got {other:?}"),
+    }
 }
