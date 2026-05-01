@@ -86,3 +86,35 @@ fn alerts_accumulate_across_caps() {
     let d = evaluate(&req(50), &caps, &mut counters);
     assert_eq!(d.alert_caps().len(), 2);
 }
+
+proptest::proptest! {
+    #[test]
+    fn proptest_optimistic_increment_is_observable(amount in 1i64..1000, cap_limit in 1i64..1_000_000) {
+        let caps = vec![cap("c1", Action::Alert, cap_limit, 3600)];
+        let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+        let _ = evaluate(&req(amount), &caps, &mut counters);
+        let used = counters.get_mut(&caps[0].id).unwrap().sum_in_window(Duration::from_secs(3600));
+        proptest::prop_assert_eq!(used, amount);
+    }
+
+    #[test]
+    fn proptest_allow_when_strictly_under(used in 0i64..1000, req_amount in 1i64..1000, slack in 1i64..10_000) {
+        let limit = used + req_amount + slack;
+        let caps = vec![cap("c1", Action::Block, limit, 3600)];
+        let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+        if used > 0 { counters.entry(caps[0].id.clone()).or_default().push(used); }
+        let d = evaluate(&req(req_amount), &caps, &mut counters);
+        proptest::prop_assert!(d.is_allowed());
+    }
+
+    #[test]
+    fn proptest_block_when_strictly_over(used in 1i64..1000, req_amount in 1i64..1000) {
+        let limit = used;
+        if used + req_amount <= limit { return Ok(()); }
+        let caps = vec![cap("c1", Action::Block, limit, 3600)];
+        let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+        counters.entry(caps[0].id.clone()).or_default().push(used);
+        let d = evaluate(&req(req_amount), &caps, &mut counters);
+        proptest::prop_assert!(d.is_blocked());
+    }
+}
