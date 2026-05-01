@@ -1,0 +1,47 @@
+{
+  "name": "@spendwall/client",
+  "version": "0.0.2",
+  "description": "Spendwall SDK — local-first agent spend firewall",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    },
+    "./openai": {
+      "import": { "types": "./dist/openai.d.ts", "default": "./dist/openai.js" },
+      "require": { "types": "./dist/openai.d.cts", "default": "./dist/openai.cjs" }
+    },
+    "./anthropic": {
+      "import": { "types": "./dist/anthropic.d.ts", "default": "./dist/anthropic.js" },
+      "require": { "types": "./dist/anthropic.d.cts", "default": "./dist/anthropic.cjs" }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts src/openai.ts src/anthropic.ts --format esm,cjs --dts --out-dir dist --clean",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "openai": ">=4.0",
+    "@anthropic-ai/sdk": ">=0.20"
+  },
+  "peerDependenciesMeta": {
+    "openai": { "optional": true },
+    "@anthropic-ai/sdk": { "optional": true }
+  },
+  "devDependencies": {
+    "tsup": "^8.3.0",
+    "typescript": "^5.6.2",
+    "vitest": "^2.1.0",
+    "@types/node": "^22.5.0"
+  },
+  "engines": { "node": ">=18.17" }
+}
