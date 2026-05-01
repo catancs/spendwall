@@ -1,7 +1,6 @@
 use crate::counter::SpendWindowCounter;
 use crate::types::Cap;
-use spendwall_core::scope::ScopeAxes;
-use spendwall_core::{Action, AgentId, CapId, PolicyDecision};
+use spendwall_core::{Action, AgentId, CapId, PolicyDecision, ScopeAxes};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]

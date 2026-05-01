@@ -11,7 +11,7 @@ pub use decision::{Action, Outcome, PolicyDecision, Source};
 pub use error::SpendwallError;
 pub use event::{AuditEvent, SpendEvent};
 pub use ids::{AgentId, ApprovalId, CapId, RequestId};
-pub use scope::ScopePredicate;
+pub use scope::{ScopeAxes, ScopePredicate};
 
 #[cfg(test)]
 mod smoke_tests {
