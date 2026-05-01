@@ -2557,7 +2557,14 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "bytes",
  "chrono",
+ "data-encoding",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperlocal",
+ "rand 0.8.6",
  "reqwest",
  "serde",
  "serde_json",
@@ -2566,8 +2573,11 @@ dependencies = [
  "spendwall-core",
  "spendwall-panel",
  "spendwall-policy",
+ "spendwall-proxy",
+ "spendwall-sdk-api",
  "tempfile",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

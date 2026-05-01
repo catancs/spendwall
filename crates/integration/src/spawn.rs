@@ -1,7 +1,7 @@
 use anyhow::Result;
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
-use spendwall_config::schema::PricingTable;
+use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, KillSwitchMap, PanelEventSender};
 use spendwall_policy::{types::PolicyState, PolicyEngine};
@@ -75,7 +75,25 @@ impl TestDaemon {
         // Proxy.
         let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let proxy_addr = proxy_listener.local_addr()?;
-        let pricing = PricingHandle::new(PricingTable::default());
+        // Seed a non-empty pricing table so tests get non-zero estimated cost
+        // and the policy actor can actually exceed a tight cap. Empty pricing
+        // would yield 0 cents and Block(limit_cents=1) would not trigger.
+        let pricing = PricingHandle::new(PricingTable {
+            models: vec![
+                ModelPrice {
+                    provider: "anthropic".into(),
+                    name: "claude-3-5-sonnet-20241022".into(),
+                    input_cents_per_1k: 300,
+                    output_cents_per_1k: 1500,
+                },
+                ModelPrice {
+                    provider: "openai".into(),
+                    name: "gpt-4o".into(),
+                    input_cents_per_1k: 250,
+                    output_cents_per_1k: 1000,
+                },
+            ],
+        });
         let proxy_state = spendwall_proxy::server::ProxyState {
             policy: policy.clone(),
             audit_tx: Arc::new(audit_tx.clone()),
