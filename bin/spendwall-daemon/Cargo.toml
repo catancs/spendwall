@@ -1,0 +1,36 @@
+[package]
+name = "spendwall-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "spendwall-daemon"
+path = "src/main.rs"
+
+[lib]
+name = "spendwall_daemon"
+path = "src/lib.rs"
+
+[dependencies]
+spendwall-core   = { path = "../../crates/core" }
+spendwall-config = { path = "../../crates/config" }
+spendwall-policy = { path = "../../crates/policy" }
+spendwall-audit  = { path = "../../crates/audit" }
+spendwall-panel  = { path = "../../crates/panel" }
+
+tokio        = { workspace = true }
+tokio-util   = { workspace = true }
+axum         = { workspace = true }
+clap         = { workspace = true }
+anyhow       = { workspace = true }
+thiserror    = { workspace = true }
+tracing      = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-panic = { workspace = true }
+serde        = { workspace = true }
+shellexpand  = { workspace = true }
+
+[dev-dependencies]
+tempfile     = { workspace = true }
