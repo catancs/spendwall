@@ -55,3 +55,38 @@ async fn policy_check_rejects_missing_bearer() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn spend_observe_returns_204_and_enqueues_event() {
+    let s = test_state().await;
+    let app = build_router(s.clone());
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/spend/observe")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{
+            "agent_id":"a1",
+            "provider":"openai",
+            "model":"gpt-4o",
+            "source":"sdk_python",
+            "input_tokens":100,
+            "output_tokens":50,
+            "estimated_cost_cents":12,
+            "actual_cost_cents":11,
+            "decision":"allowed",
+            "binding_caps":[],
+            "tags":{},
+            "request_id":"swr_test",
+            "duration_ms":250,
+            "outcome":"success"
+        }"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    // Sleep briefly to let the writer drain.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // (Full DB-readback assertion happens in the integration test, not here.)
+}

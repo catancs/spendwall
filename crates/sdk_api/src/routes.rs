@@ -5,8 +5,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use spendwall_audit::AuditEventTx;
-use spendwall_core::AgentId;
+use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
+use spendwall_core::{AgentId, CapId, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
 use spendwall_policy::PolicyEngine;
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ pub enum PolicyCheckResponse {
 pub fn build_router(state: SdkApiState) -> Router {
     Router::new()
         .route("/v1/policy/check", post(policy_check))
-        .route("/v1/spend/observe", post(spend_observe_stub))
+        .route("/v1/spend/observe", post(spend_observe))
         .route("/v1/about", get(about_stub))
         .with_state(state)
 }
@@ -96,8 +96,74 @@ async fn policy_check(
     Json(resp).into_response()
 }
 
-async fn spend_observe_stub() -> StatusCode {
-    StatusCode::NO_CONTENT
+#[derive(Debug, Deserialize)]
+pub struct SpendObserveRequest {
+    pub agent_id: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub source: Source,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub estimated_cost_cents: i64,
+    #[serde(default)]
+    pub actual_cost_cents: Option<i64>,
+    pub decision: String,
+    #[serde(default)]
+    pub binding_caps: Vec<String>,
+    #[serde(default)]
+    pub tags: HashMap<String, String>,
+    pub request_id: Option<String>,
+    pub upstream_status: Option<i32>,
+    pub duration_ms: Option<i64>,
+    pub outcome: Outcome,
+}
+
+async fn spend_observe(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    Json(req): Json<SpendObserveRequest>,
+) -> Response {
+    if let Err(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    let agent_id = match AgentId::parse(&req.agent_id) {
+        Ok(a) => a,
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid agent_id").into_response(),
+    };
+    let request_id = match req.request_id.as_deref().map(RequestId::parse) {
+        Some(Ok(rid)) => rid,
+        Some(Err(_)) => return (StatusCode::BAD_REQUEST, "invalid request_id").into_response(),
+        None => RequestId::new(),
+    };
+    let binding_caps: Result<Vec<CapId>, _> =
+        req.binding_caps.iter().map(|c| CapId::parse(c)).collect();
+    let binding_caps = match binding_caps {
+        Ok(v) => v,
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid cap_id").into_response(),
+    };
+    let ev = AuditEvent {
+        spend: SpendEvent {
+            request_id,
+            ts: chrono::Utc::now(),
+            agent_id,
+            provider: req.provider,
+            model: req.model,
+            source: req.source,
+            input_tokens: req.input_tokens,
+            output_tokens: req.output_tokens,
+            estimated_cost_cents: req.estimated_cost_cents,
+            actual_cost_cents: req.actual_cost_cents,
+            tags: req.tags,
+        },
+        decision_str: req.decision,
+        binding_caps,
+        upstream_status: req.upstream_status,
+        duration_ms: req.duration_ms,
+        outcome: req.outcome,
+    };
+    // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
+    let _ = s.audit_tx.try_send(ev);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn about_stub() -> Json<serde_json::Value> {
