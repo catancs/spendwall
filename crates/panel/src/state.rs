@@ -1,7 +1,7 @@
 use crate::ws::PanelEventSender;
 use spendwall_audit::AuditQuery;
 use spendwall_config::ConfigHandle;
-use spendwall_policy::PolicyEngine;
+use spendwall_policy::{kill_switch::KillSwitchMap, PolicyEngine};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -11,6 +11,7 @@ pub struct AppState {
     pub audit: AuditQuery,
     pub events: PanelEventSender,
     pub csrf: Arc<crate::auth::CsrfStore>,
+    pub kill_switch: KillSwitchMap,
 }
 
 impl AppState {
@@ -28,6 +29,7 @@ impl AppState {
             audit: AuditQuery::new(pool),
             events: PanelEventSender::new(),
             csrf: Arc::new(crate::auth::CsrfStore::new(3600)),
+            kill_switch: KillSwitchMap::new(),
         }
     }
 }

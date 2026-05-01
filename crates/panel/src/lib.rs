@@ -8,6 +8,7 @@ pub mod ws;
 
 pub use auth::CsrfStore;
 pub use server::build_router;
+pub use spendwall_policy::kill_switch::KillSwitchMap;
 pub use state::AppState;
 pub use ws::{PanelEvent, PanelEventSender};
 
@@ -21,5 +22,7 @@ mod loopback_tests;
 mod routes_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod state_tests;
 #[cfg(test)]
 mod ws_tests;

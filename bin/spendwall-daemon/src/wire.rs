@@ -4,6 +4,7 @@ use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher};
 use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
+use spendwall_policy::kill_switch::KillSwitchMap;
 use spendwall_policy::{types::PolicyState, PolicyEngine};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ async fn run_until(
         audit: AuditQuery::new(pool.clone()),
         events: PanelEventSender::new(),
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
+        kill_switch: KillSwitchMap::new(),
     };
     let app = build_router(state);
     let addr: SocketAddr = format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
