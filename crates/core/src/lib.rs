@@ -23,3 +23,6 @@ mod smoke_tests {
 
 #[cfg(test)]
 mod ids_tests;
+
+#[cfg(test)]
+mod decision_tests;
