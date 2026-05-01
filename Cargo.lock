@@ -2081,6 +2081,7 @@ dependencies = [
  "chrono",
  "hex",
  "hyper",
+ "mime_guess",
  "parking_lot",
  "rand 0.8.6",
  "rust-embed",

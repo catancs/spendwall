@@ -16,3 +16,4 @@ pub use auth::CsrfStore;
 #[cfg(test)] mod auth_tests;
 #[cfg(test)] mod routes_tests;
 #[cfg(test)] mod ws_tests;
+#[cfg(test)] mod assets_tests;

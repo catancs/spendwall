@@ -13,6 +13,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/spend/per_agent",    get(crate::routes::per_agent))
         .route("/api/spend/recent",       get(crate::routes::recent_non_allowed))
         .route("/api/events",             get(crate::ws::ws_handler))
+        .fallback(crate::assets::spa_or_asset)
         .layer(middleware::from_fn(crate::auth::require_csrf))
         .layer(axum::Extension(csrf_arc))
         .layer(middleware::from_fn(crate::loopback::require_loopback))

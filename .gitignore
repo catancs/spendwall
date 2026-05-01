@@ -5,8 +5,11 @@ Cargo.lock.bak
 
 # Node / Vite
 node_modules
-ui/dist
+ui/dist/*
 ui/.vite
+# Plan-1 placeholder; Plan-2 Vite build output stays ignored
+!ui/dist/.gitkeep
+!ui/dist/index.html
 
 # Local dev
 .envrc
