@@ -38,6 +38,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         upstream_anthropic: upstream,
         events: PanelEventSender::new(),
         pool,
+        approval_ttl: std::time::Duration::from_secs(300),
     }
 }
 
@@ -133,6 +134,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         upstream_anthropic: upstream_url,
         events: PanelEventSender::new(),
         pool,
+        approval_ttl: std::time::Duration::from_secs(300),
     };
     let app = build_router(proxy_state);
 
@@ -191,6 +193,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         upstream_anthropic: upstream.uri(),
         events: PanelEventSender::new(),
         pool,
+        approval_ttl: std::time::Duration::from_secs(300),
     };
     let app = build_router(state);
 
@@ -231,4 +234,193 @@ async fn proxy_decision_fallback_is_allowed_when_evaluate_errs() {
     assert_eq!(s, "allowed");
     // Suppress unused import warning.
     let _ = std::any::type_name::<spendwall_policy::types::PolicyError>();
+}
+
+// --- Approval-hold tests (Phase 4 Task 26) ---------------------------------
+//
+// Build a `ProxyState` whose only cap forces `ApprovalRequired` for any
+// non-zero estimate. The shared `pool` is exposed so a parallel task can
+// flip the pending row.
+
+async fn approval_required_state_with_ttl(
+    upstream: String,
+    ttl: std::time::Duration,
+) -> (ProxyState, sqlx::SqlitePool) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let tx = handle.sender();
+    std::mem::forget(dir);
+    let pricing = PricingTable {
+        models: vec![ModelPrice {
+            provider: "anthropic".into(),
+            name: "claude-3-5-sonnet-*".into(),
+            input_cents_per_1k: 300,
+            output_cents_per_1k: 1500,
+        }],
+    };
+    let cap = Cap {
+        id: CapId::parse("approve-cap").unwrap(),
+        scope: ScopePredicate::default(),
+        period: Period(std::time::Duration::from_secs(3600)),
+        limit_cents: 1, // tiny limit → any non-zero estimate triggers RequireApproval
+        action: Action::RequireApproval,
+        alert_channels: vec![],
+    };
+    let policy = PolicyEngine::spawn(PolicyState { caps: vec![cap], kill_switch_global: false });
+    let state = ProxyState {
+        policy,
+        audit_tx: Arc::new(tx),
+        kill_switch: KillSwitchMap::new(),
+        pricing: PricingHandle::new(pricing),
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: upstream,
+        events: PanelEventSender::new(),
+        pool: pool.clone(),
+        approval_ttl: ttl,
+    };
+    (state, pool)
+}
+
+async fn first_pending_id(pool: &sqlx::SqlitePool) -> Option<String> {
+    spendwall_audit::approvals::list_pending(pool)
+        .await
+        .ok()
+        .and_then(|rows| rows.first().map(|r| r.id.clone()))
+}
+
+#[tokio::test]
+async fn approval_required_grants_within_ttl_then_forwards() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"msg_app",
+            "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&upstream)
+        .await;
+
+    let (state, pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_secs(5)).await;
+    let app = build_router(state);
+    let pool_for_grant = pool.clone();
+
+    // Parallel task: grant the first pending approval as soon as it appears.
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(id) = first_pending_id(&pool_for_grant).await {
+                spendwall_audit::approvals::mark_resolved(
+                    &pool_for_grant,
+                    &id,
+                    spendwall_audit::approvals::ResolveAction::Granted,
+                )
+                .await
+                .unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("no pending approval appeared within 4s");
+    });
+
+    let body =
+        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-app")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], "msg_app");
+}
+
+#[tokio::test]
+async fn approval_required_denied_returns_402() {
+    let upstream = MockServer::start().await;
+    // No mount: if the proxy wrongly forwards on Denied, wiremock returns 404
+    // and our 402 assertion would fail.
+    let (state, pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_secs(5)).await;
+    let app = build_router(state);
+    let pool_for_deny = pool.clone();
+
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(id) = first_pending_id(&pool_for_deny).await {
+                spendwall_audit::approvals::mark_resolved(
+                    &pool_for_deny,
+                    &id,
+                    spendwall_audit::approvals::ResolveAction::Denied,
+                )
+                .await
+                .unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("no pending approval appeared within 4s");
+    });
+
+    let body =
+        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-deny")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYMENT_REQUIRED);
+    let v: serde_json::Value = serde_json::from_slice(
+        &resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(v["error"]["type"], "spendwall_blocked");
+}
+
+#[tokio::test]
+async fn approval_required_times_out_returns_504() {
+    let upstream = MockServer::start().await;
+    // No grant/deny task — TTL elapses, proxy must return 504.
+    let (state, _pool) = approval_required_state_with_ttl(
+        upstream.uri(),
+        std::time::Duration::from_millis(300),
+    )
+    .await;
+    let app = build_router(state);
+
+    let body =
+        r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-tmo")
+        .body(Body::from(body))
+        .unwrap();
+    let started = std::time::Instant::now();
+    let resp = app.oneshot(req).await.unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(resp.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert!(
+        elapsed >= std::time::Duration::from_millis(200),
+        "expected to wait ~TTL before timing out, took {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "timeout took longer than expected: {elapsed:?}"
+    );
+    let v: serde_json::Value = serde_json::from_slice(
+        &resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(v["error"]["type"], "approval_timeout");
 }

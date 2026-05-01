@@ -1,3 +1,4 @@
+use crate::approval_hold::{create_and_wait, HoldOutcome};
 use crate::body::extract_model_from_anthropic;
 use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
 use crate::responses::blocked_402;
@@ -27,6 +28,7 @@ pub(crate) async fn serve(
     body: Bytes,
     upstream_path: &str,
 ) -> Response {
+    let started_total = std::time::Instant::now();
     let preview = if provider == "anthropic" {
         extract_model_from_anthropic(&body)
     } else {
@@ -70,6 +72,10 @@ pub(crate) async fn serve(
         }
     };
 
+    // Tracks the audit `decision_str` and `outcome` for the ApprovalRequired
+    // branch — overrides the default mapping derived from `decision` only.
+    let mut approval_audit_override: Option<(&'static str, Outcome)> = None;
+
     match &decision {
         PolicyDecision::Blocked { cap_id, projected_cents, limit_cents, .. } => {
             let appeal = format!("http://localhost/appeal/{cap_id}");
@@ -77,16 +83,101 @@ pub(crate) async fn serve(
                 .into_response();
         }
         PolicyDecision::ApprovalRequired { approval_caps, .. } => {
-            // Plan-2 Task 27 wires the hold-and-poll. For now, return 425 Too Early
-            // with the cap list so the integration test can be written before the
-            // hold path lands.
-            let body = serde_json::json!({
-                "error": {
-                    "type": "approval_required",
-                    "caps": approval_caps.iter().map(|c| c.to_string()).collect::<Vec<_>>()
+            let scope_pred_json = serde_json::to_string(&serde_json::json!({
+                "agent_id": agent_id.to_string(),
+                "provider": provider,
+                "model": preview.model,
+            }))
+            .unwrap_or_else(|_| "{}".into());
+            let outcome = create_and_wait(
+                &s.pool,
+                &agent_id,
+                &format!("{provider}/{}", preview.model),
+                estimated_cents,
+                scope_pred_json,
+                s.approval_ttl,
+                &s.events,
+            )
+            .await;
+            match outcome {
+                Ok(HoldOutcome::Granted) => {
+                    // Forward to upstream below. Audit decision becomes
+                    // `approval_granted` and outcome is `ApprovalGranted`
+                    // unless the upstream call later supersedes it.
+                    approval_audit_override =
+                        Some(("approval_granted", Outcome::ApprovalGranted));
                 }
-            });
-            return (StatusCode::from_u16(425).unwrap(), axum::Json(body)).into_response();
+                Ok(HoldOutcome::Denied) => {
+                    let cap = approval_caps.first().cloned().unwrap_or_else(|| {
+                        spendwall_core::CapId::parse("approval").unwrap()
+                    });
+                    let appeal = format!("http://localhost/appeal/{cap}");
+                    let resp =
+                        blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
+                    let elapsed_ms = elapsed_ms_i64(started_total);
+                    let ev = AuditEvent {
+                        spend: SpendEvent {
+                            request_id: RequestId::new(),
+                            ts: chrono::Utc::now(),
+                            agent_id: agent_id.clone(),
+                            provider: provider.to_string(),
+                            model: Some(preview.model.clone()),
+                            source: Source::Proxy,
+                            input_tokens: None,
+                            output_tokens: None,
+                            estimated_cost_cents: estimated_cents,
+                            actual_cost_cents: None,
+                            tags: meta.tags.clone(),
+                        },
+                        decision_str: "approval_denied".into(),
+                        binding_caps: vec![cap],
+                        upstream_status: None,
+                        duration_ms: Some(elapsed_ms),
+                        outcome: Outcome::ApprovalDenied,
+                    };
+                    let _ = s.audit_tx.try_send(ev);
+                    return resp;
+                }
+                Ok(HoldOutcome::Timeout) => {
+                    let cap = approval_caps.first().cloned();
+                    let elapsed_ms = elapsed_ms_i64(started_total);
+                    let ev = AuditEvent {
+                        spend: SpendEvent {
+                            request_id: RequestId::new(),
+                            ts: chrono::Utc::now(),
+                            agent_id: agent_id.clone(),
+                            provider: provider.to_string(),
+                            model: Some(preview.model.clone()),
+                            source: Source::Proxy,
+                            input_tokens: None,
+                            output_tokens: None,
+                            estimated_cost_cents: estimated_cents,
+                            actual_cost_cents: None,
+                            tags: meta.tags.clone(),
+                        },
+                        decision_str: "approval_timeout".into(),
+                        binding_caps: cap.map(|c| vec![c]).unwrap_or_default(),
+                        upstream_status: None,
+                        duration_ms: Some(elapsed_ms),
+                        outcome: Outcome::ApprovalTimeout,
+                    };
+                    let _ = s.audit_tx.try_send(ev);
+                    return (
+                        StatusCode::GATEWAY_TIMEOUT,
+                        axum::Json(serde_json::json!({
+                            "error": { "type": "approval_timeout" }
+                        })),
+                    )
+                        .into_response();
+                }
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("approval flow: {e}"),
+                    )
+                        .into_response();
+                }
+            }
         }
         PolicyDecision::Allowed { .. } => { /* fall through */ }
     }
@@ -136,7 +227,9 @@ pub(crate) async fn serve(
                     actual_cost_cents: None,
                     tags: meta.tags.clone(),
                 },
-                decision_str: decision_str(&decision),
+                decision_str: approval_audit_override
+                    .map(|(s, _)| s.to_string())
+                    .unwrap_or_else(|| decision_str(&decision)),
                 binding_caps: collect_binding_caps(&decision),
                 upstream_status: None,
                 duration_ms: Some(elapsed_ms),
@@ -167,7 +260,15 @@ pub(crate) async fn serve(
         None
     };
 
-    let outcome = if status.is_success() { Outcome::Success } else { Outcome::UpstreamError };
+    // For the approval-granted path: if the upstream call succeeded, the
+    // audit event records `approval_granted`/`ApprovalGranted` instead of the
+    // generic `allowed`/`Success`. If the upstream call failed, the upstream
+    // error wins (we still want to know what the upstream said).
+    let (decision_str_final, outcome) = match (status.is_success(), approval_audit_override) {
+        (true, Some((d, o))) => (d.to_string(), o),
+        (true, None) => (decision_str(&decision), Outcome::Success),
+        (false, _) => (decision_str(&decision), Outcome::UpstreamError),
+    };
     let elapsed_ms = elapsed_ms_i64(started);
     let ev = AuditEvent {
         spend: SpendEvent {
@@ -183,7 +284,7 @@ pub(crate) async fn serve(
             actual_cost_cents: actual_cents,
             tags: meta.tags.clone(),
         },
-        decision_str: decision_str(&decision),
+        decision_str: decision_str_final,
         binding_caps: collect_binding_caps(&decision),
         upstream_status: Some(upstream_status),
         duration_ms: Some(elapsed_ms),

@@ -19,6 +19,10 @@ pub struct ProxyState {
     /// Pool used by Phase 4 approval-hold path; included now to avoid changing
     /// the struct shape mid-phase.
     pub pool: SqlitePool,
+    /// How long the proxy holds a request waiting for human approval before
+    /// returning `HoldOutcome::Timeout`. Defaults to 300 seconds in production;
+    /// tests override this to validate the timeout branch quickly.
+    pub approval_ttl: std::time::Duration,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

@@ -65,16 +65,31 @@ pub async fn insert_pending(pool: &SqlitePool, row: &ApprovalRow) -> Result<()> 
     Ok(())
 }
 
+// Decoder shape for the `list_pending` projection.
+//
+// Columns: id, created_at, expires_at, agent_id, requested_action,
+// estimated_cost_cents, justification, scope_predicate, ttl_seconds.
+type PendingRowTuple = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    String,
+    i64,
+);
+
 /// List all rows where `status = 'pending'`, oldest first.
 pub async fn list_pending(pool: &SqlitePool) -> Result<Vec<ApprovalRow>> {
-    let rows: Vec<(String, String, String, String, String, i64, Option<String>, String, i64)> =
-        sqlx::query_as(
-            r#"SELECT id, created_at, expires_at, agent_id, requested_action, estimated_cost_cents,
-                      justification, scope_predicate, ttl_seconds
-               FROM approvals WHERE status = 'pending' ORDER BY created_at ASC"#,
-        )
-        .fetch_all(pool)
-        .await?;
+    let rows: Vec<PendingRowTuple> = sqlx::query_as(
+        r#"SELECT id, created_at, expires_at, agent_id, requested_action, estimated_cost_cents,
+                  justification, scope_predicate, ttl_seconds
+           FROM approvals WHERE status = 'pending' ORDER BY created_at ASC"#,
+    )
+    .fetch_all(pool)
+    .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         out.push(ApprovalRow {

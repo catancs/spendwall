@@ -1,6 +1,7 @@
 //! Spendwall HTTP-on-loopback reverse proxy for Anthropic + OpenAI.
 
 pub mod anthropic;
+pub mod approval_hold;
 pub mod body;
 pub mod header;
 pub mod openai;
