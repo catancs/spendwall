@@ -41,7 +41,7 @@ pub fn build_router(state: SdkApiState) -> Router {
     Router::new()
         .route("/v1/policy/check", post(policy_check))
         .route("/v1/spend/observe", post(spend_observe))
-        .route("/v1/about", get(about_stub))
+        .route("/v1/about", get(about))
         .with_state(state)
 }
 
@@ -166,6 +166,12 @@ async fn spend_observe(
     StatusCode::NO_CONTENT.into_response()
 }
 
-async fn about_stub() -> Json<serde_json::Value> {
-    Json(serde_json::json!({}))
+/// `/v1/about` is intentionally unauthenticated — SDKs need to negotiate
+/// daemon compatibility before they have a token.
+async fn about() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "daemon_version": env!("CARGO_PKG_VERSION"),
+        "api_versions_supported": ["v1"],
+        "deprecation": null,
+    }))
 }

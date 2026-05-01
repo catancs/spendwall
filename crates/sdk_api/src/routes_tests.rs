@@ -57,6 +57,21 @@ async fn policy_check_rejects_missing_bearer() {
 }
 
 #[tokio::test]
+async fn about_returns_version_and_api_list() {
+    let app = build_router(test_state().await);
+    let req = Request::builder().uri("/v1/about").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(!v["daemon_version"].as_str().unwrap().is_empty());
+    assert!(v["api_versions_supported"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("v1")));
+}
+
+#[tokio::test]
 async fn spend_observe_returns_204_and_enqueues_event() {
     let s = test_state().await;
     let app = build_router(s.clone());
