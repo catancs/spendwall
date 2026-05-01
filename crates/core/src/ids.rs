@@ -23,9 +23,10 @@ fn validate(input: &str) -> Result<(), IdError> {
 
 macro_rules! impl_string_id {
     ($name:ident, $prefix:literal) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub struct $name(pub String);
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+        pub struct $name(String);
 
+        #[allow(clippy::new_without_default)]
         impl $name {
             pub fn new() -> Self {
                 Self(format!("{}{}", $prefix, Uuid::now_v7()))
@@ -40,6 +41,16 @@ macro_rules! impl_string_id {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str(&self.0)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D>(d: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                let s = String::deserialize(d)?;
+                Self::parse(&s).map_err(serde::de::Error::custom)
             }
         }
     };

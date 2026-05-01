@@ -33,3 +33,13 @@ fn approval_id_is_unique_per_call() {
     assert_ne!(a, b);
     assert!(a.as_str().starts_with("swa_"));
 }
+
+#[test]
+fn agent_id_deserialize_rejects_invalid() {
+    // The custom Deserialize impl must route through `parse` so that JSON
+    // sources cannot smuggle invalid IDs across the boundary.
+    assert!(serde_json::from_str::<AgentId>("\"valid-id_1\"").is_ok());
+    assert!(serde_json::from_str::<AgentId>("\"\"").is_err());
+    assert!(serde_json::from_str::<AgentId>("\"white space\"").is_err());
+    assert!(serde_json::from_str::<AgentId>("\"slashes/banned\"").is_err());
+}
