@@ -23,6 +23,8 @@ shellexpand = { workspace = true }
 tokio       = { workspace = true }
 reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 spendwall-config = { path = "../../crates/config" }
+which       = "7"
+libc        = "0.2"
 
 [dev-dependencies]
 tempfile    = { workspace = true }
