@@ -2,7 +2,8 @@ use crate::shutdown::{wait_for_signal, ShutdownToken};
 use anyhow::{Context, Result};
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
-use spendwall_config::{Config, ConfigHandle, ConfigWatcher};
+use spendwall_config::watcher::PricingWatcher;
+use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
 use spendwall_policy::kill_switch::KillSwitchMap;
 use spendwall_policy::{types::PolicyState, PolicyEngine};
@@ -44,6 +45,15 @@ async fn run_until(
     }
     let cfg_handle = ConfigHandle::new(cfg.clone());
     let _watcher = ConfigWatcher::start(cfg_path, cfg_handle.clone()).ok();
+
+    let pricing_path = dir.join("pricing.toml");
+    let pricing_initial = if pricing_path.exists() {
+        spendwall_config::schema::PricingTable::load_from_path(&pricing_path).unwrap_or_default()
+    } else {
+        spendwall_config::schema::PricingTable::default()
+    };
+    let _pricing_handle = PricingHandle::new(pricing_initial);
+    let _pricing_watcher = PricingWatcher::start(pricing_path, _pricing_handle.clone()).ok();
 
     let db = dir.join("spendwall.db");
     let pool = open_pool(&db).await?;

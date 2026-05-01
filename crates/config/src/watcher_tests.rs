@@ -30,6 +30,55 @@ async fn watcher_swaps_handle_on_file_change() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pricing_watcher_swaps_handle_on_file_change() {
+    use crate::pricing_handle::PricingHandle;
+    use crate::schema::PricingTable;
+    use crate::watcher::PricingWatcher;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("pricing.toml");
+    atomic_write(
+        &path,
+        br#"[[model]]
+provider = "openai"
+name = "gpt-4o"
+input_cents_per_1k = 100
+output_cents_per_1k = 200
+"#,
+    )
+    .unwrap();
+
+    let initial = PricingTable::load_from_path(&path).unwrap();
+    let handle = PricingHandle::new(initial);
+    let _w = PricingWatcher::start(path.clone(), handle.clone()).unwrap();
+
+    let v1 = handle.snapshot();
+    assert_eq!(v1.lookup("openai", "gpt-4o").unwrap().input_cents_per_1k, 100);
+
+    // Modify on disk.
+    atomic_write(
+        &path,
+        br#"[[model]]
+provider = "openai"
+name = "gpt-4o"
+input_cents_per_1k = 999
+output_cents_per_1k = 1999
+"#,
+    )
+    .unwrap();
+
+    // Wait up to ~5s for the debounced reload.
+    for _ in 0..50 {
+        let v = handle.snapshot();
+        if v.lookup("openai", "gpt-4o").map(|p| p.input_cents_per_1k) == Some(999) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("pricing handle never swapped to new value");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn watcher_keeps_last_good_on_invalid_change() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("config.toml");
