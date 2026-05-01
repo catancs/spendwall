@@ -16,6 +16,8 @@ mod body_tests;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
+mod openai_tests;
+#[cfg(test)]
 mod responses_tests;
 #[cfg(test)]
 mod server_tests;
