@@ -2232,6 +2232,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "libc",
  "serde",
  "shellexpand",
  "spendwall-audit",
