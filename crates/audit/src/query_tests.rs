@@ -39,3 +39,42 @@ async fn per_agent_breakdown_returns_top_n_descending() {
     assert_eq!(rows[1].agent_id, "mid");
     assert_eq!(rows[2].agent_id, "small");
 }
+
+#[tokio::test]
+async fn recent_non_allowed_returns_blocked_only() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+    let mut blocked = wt::sample_event("a", 10);
+    blocked.decision_str = "blocked".into();
+    blocked.outcome = spendwall_core::Outcome::CapBlocked;
+    h.send(blocked);
+    h.send(wt::sample_event("a", 5)); // allowed
+    drop(h); w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].decision, "blocked");
+}
+
+#[tokio::test]
+async fn tag_filter_finds_matching_customer() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+    let mut acme = wt::sample_event("a", 10);
+    acme.spend.tags.insert("customer_id".into(), "acme".into());
+    h.send(acme);
+    let mut other = wt::sample_event("a", 10);
+    other.spend.tags.insert("customer_id".into(), "other".into());
+    h.send(other);
+    drop(h); w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.tag_filter("customer_id", "acme",
+        chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
+    assert_eq!(rows.len(), 1);
+}
