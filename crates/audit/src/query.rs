@@ -36,10 +36,15 @@ pub struct EventRow {
     pub actual_cost_cents: Option<i64>, pub outcome: String,
 }
 
+// Decoder shape for `SELECT id, ts, agent_id, provider, decision,
+// estimated_cost_cents, actual_cost_cents, outcome ...` — used twice
+// (recent_non_allowed, tag_filter). Aliased to satisfy clippy's
+// `type_complexity` lint and to give the column projection a name.
+type EventRowTuple = (String, String, String, String, String, i64, Option<i64>, String);
+
 impl AuditQuery {
-    #[allow(clippy::type_complexity)]
     pub async fn recent_non_allowed(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<EventRow>, sqlx::Error> {
-        let rows: Vec<(String, String, String, String, String, i64, Option<i64>, String)> = sqlx::query_as(
+        let rows: Vec<EventRowTuple> = sqlx::query_as(
             "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
              FROM spend_events WHERE decision != 'allowed' AND ts >= ?
              ORDER BY ts DESC LIMIT ?")
@@ -48,12 +53,11 @@ impl AuditQuery {
             EventRow { id, ts, agent_id, provider, decision, estimated_cost_cents: est, actual_cost_cents: act, outcome }).collect())
     }
 
-    #[allow(clippy::type_complexity)]
     pub async fn tag_filter(&self, key: &str, value: &str, since: DateTime<Utc>, limit: i64)
         -> Result<Vec<EventRow>, sqlx::Error>
     {
         let path = format!("$.{key}");
-        let rows: Vec<(String, String, String, String, String, i64, Option<i64>, String)> = sqlx::query_as(
+        let rows: Vec<EventRowTuple> = sqlx::query_as(
             "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
              FROM spend_events WHERE json_extract(tags, ?) = ? AND ts >= ?
              ORDER BY ts DESC LIMIT ?")
