@@ -1,0 +1,9 @@
+pub mod schema;
+pub mod handle;
+pub mod watcher;
+
+pub use schema::{AuthMode, Config, ConfigError};
+pub use handle::ConfigHandle;
+pub use watcher::ConfigWatcher;
+
+#[cfg(test)] mod schema_tests;

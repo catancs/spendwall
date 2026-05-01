@@ -1,0 +1,85 @@
+use super::schema::*;
+
+#[test]
+fn config_default_panel_port_is_4747() {
+    let c = Config::default();
+    assert_eq!(c.listeners.panel.port, 4747);
+    assert_eq!(c.listeners.panel.bind, "127.0.0.1");
+    assert_eq!(c.listeners.panel.auth_mode, AuthMode::Auto);
+}
+
+#[test]
+fn config_parses_minimal_toml() {
+    let toml_str = r#"
+[daemon]
+data_dir = "~/.spendwall"
+log_level = "info"
+
+[listeners.panel]
+port = 4747
+bind = "127.0.0.1"
+auth_mode = "auto"
+csrf_ttl_secs = 3600
+
+[listeners.proxy]
+port = 4748
+bind = "127.0.0.1"
+
+[listeners.sdk_uds]
+path = "~/.spendwall/spendwall.sock"
+mode = "0600"
+
+[listeners.mcp_stdio]
+enabled = true
+
+[listeners.mcp_http]
+enabled = false
+port = 4749
+bind = "127.0.0.1"
+
+[providers.openai]
+upstream_base = "https://api.openai.com"
+estimated_output_tokens_default = 512
+
+[providers.anthropic]
+upstream_base = "https://api.anthropic.com"
+estimated_output_tokens_default = 1024
+
+[providers.stripe]
+api_base = "https://api.stripe.com"
+webhook_path = "/webhooks/stripe"
+
+[fail_open]
+proxy_on_policy_unavailable = true
+proxy_on_audit_unavailable = true
+sdk_on_daemon_unavailable = true
+mcp_on_policy_unavailable = false
+stripe_webhook_on_policy_unavailable = false
+
+[reconciliation]
+interval_secs = 30
+estimate_drift_alert_pct = 15
+
+[retention]
+spend_events_keep_days = 365
+"#;
+    let c: Config = toml::from_str(toml_str).unwrap();
+    assert!(c.fail_open.proxy_on_policy_unavailable);
+    assert_eq!(c.providers.anthropic.estimated_output_tokens_default, 1024);
+    assert_eq!(c.retention.spend_events_keep_days, 365);
+}
+
+#[test]
+fn config_rejects_bad_port() {
+    // toml parse succeeds (it's just an int) but validate() rejects 0.
+    let mut c = Config::default();
+    c.listeners.panel.port = 0;
+    assert!(c.validate().is_err());
+}
+
+#[test]
+fn config_rejects_invalid_log_level() {
+    let mut c = Config::default();
+    c.daemon.log_level = "BARK".into();
+    assert!(c.validate().is_err());
+}
