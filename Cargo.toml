@@ -1,0 +1,91 @@
+[workspace]
+resolver = "2"
+members  = ["crates/*", "bin/*"]
+default-members = ["crates/core", "crates/config", "crates/audit", "crates/policy", "crates/panel", "bin/spendwall-daemon", "bin/spendwall"]
+exclude  = ["crates/integration"]
+
+[workspace.package]
+version      = "0.0.1"
+edition      = "2021"
+rust-version = "1.92"
+license      = "Apache-2.0"
+authors      = ["Spendwall contributors"]
+repository   = "https://github.com/spendwall/spendwall"
+
+[workspace.dependencies]
+# async + runtime
+tokio          = { version = "1.42", features = ["full", "tracing"] }
+tokio-util     = { version = "0.7", features = ["rt"] }
+futures        = "0.3"
+async-trait    = "0.1"
+
+# http + axum
+axum           = { version = "0.8", features = ["macros", "ws"] }
+axum-extra     = { version = "0.10", features = ["cookie"] }
+tower          = "0.5"
+tower-http     = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip"] }
+hyper          = { version = "1.5", features = ["full"] }
+
+# db
+sqlx           = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite", "json", "chrono", "uuid", "migrate"] }
+
+# serde
+serde          = { version = "1", features = ["derive"] }
+serde_json     = "1"
+toml           = "0.8"
+toml_edit      = "0.22"
+
+# state
+arc-swap       = "1.7"
+dashmap        = "6.1"
+parking_lot    = "0.12"
+
+# fs / config
+notify-debouncer-full = "0.5"
+shellexpand    = "3.1"
+
+# observability
+tracing                  = "0.1"
+tracing-subscriber       = { version = "0.3", features = ["env-filter", "json"] }
+tracing-panic            = "0.1"
+
+# errors + utilities
+thiserror      = "2"
+anyhow         = "1"
+uuid           = { version = "1.11", features = ["v7", "serde"] }
+chrono         = { version = "0.4", features = ["serde"] }
+bytes          = "1.8"
+hex            = "0.4"
+
+# embed + cli
+rust-embed     = { version = "8", features = ["interpolate-folder-path"] }
+clap           = { version = "4.5", features = ["derive", "env"] }
+
+# crypto
+sha2           = "0.10"
+hmac           = "0.12"
+subtle         = "2.6"
+rand           = "0.8"
+base64         = "0.22"
+
+# tests
+proptest       = "1.5"
+tempfile       = "3.13"
+wiremock       = "0.6"
+serial_test    = "3.2"
+
+[profile.release]
+opt-level     = 3
+lto           = false
+debug         = 1
+codegen-units = 1
+panic         = "abort"
+
+[profile.release-lto]
+inherits = "release"
+lto      = "thin"
+
+[profile.release-cli]
+inherits  = "release"
+opt-level = "s"
+strip     = true

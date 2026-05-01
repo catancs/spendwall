@@ -1,0 +1,29 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# Node / Vite
+node_modules
+ui/dist
+ui/.vite
+
+# Local dev
+.envrc
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Spendwall runtime
+~/.spendwall/
+spendwall.db*
+spendwall.sock
+spendwall.pid
+
+# IDE
+.idea
+.vscode
+*.swp
