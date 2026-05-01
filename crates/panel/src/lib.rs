@@ -15,3 +15,4 @@ pub use auth::CsrfStore;
 #[cfg(test)] mod loopback_tests;
 #[cfg(test)] mod auth_tests;
 #[cfg(test)] mod routes_tests;
+#[cfg(test)] mod ws_tests;
