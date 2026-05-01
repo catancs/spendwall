@@ -7,6 +7,7 @@ Cargo.lock.bak
 node_modules
 ui/dist/*
 ui/.vite
+*.tsbuildinfo
 # Plan-1 placeholder; Plan-2 Vite build output stays ignored
 !ui/dist/.gitkeep
 !ui/dist/index.html
