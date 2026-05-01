@@ -1,3 +1,4 @@
+pub mod approvals;
 pub mod assets;
 pub mod auth;
 pub mod loopback;
@@ -12,6 +13,8 @@ pub use spendwall_policy::kill_switch::KillSwitchMap;
 pub use state::AppState;
 pub use ws::{PanelEvent, PanelEventSender};
 
+#[cfg(test)]
+mod approvals_tests;
 #[cfg(test)]
 mod assets_tests;
 #[cfg(test)]
