@@ -18,6 +18,13 @@ impl AuditQuery {
         Self { pool }
     }
 
+    /// Borrow the underlying SQLite pool. Used by Phase-4 approval helpers
+    /// (panel routes, expirer, proxy hold-and-poll) that share the audit DB
+    /// without owning a copy of the pool handle.
+    pub fn pool(&self) -> &AuditPool {
+        &self.pool
+    }
+
     pub async fn period_total(&self, since: DateTime<Utc>) -> Result<i64, sqlx::Error> {
         let v: Option<i64> = sqlx::query_scalar(
             "SELECT COALESCE(SUM(actual_cost_cents),0) FROM spend_events

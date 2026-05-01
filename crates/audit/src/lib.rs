@@ -1,3 +1,4 @@
+pub mod approvals;
 pub mod migrations;
 pub mod pool;
 pub mod query;
@@ -18,6 +19,8 @@ pub use spendwall_core::{AuditEvent, Outcome, SpendEvent};
 /// `try_send` to push events without blocking.
 pub type AuditEventTx = tokio::sync::mpsc::Sender<spendwall_core::AuditEvent>;
 
+#[cfg(test)]
+mod approvals_tests;
 #[cfg(test)]
 mod migrations_tests;
 #[cfg(test)]
