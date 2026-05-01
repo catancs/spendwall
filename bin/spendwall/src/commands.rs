@@ -81,6 +81,38 @@ fn pid_alive(pid: u32) -> bool {
 }
 #[cfg(not(unix))]
 fn pid_alive(_pid: u32) -> bool { false }
-pub fn status(_dir: &str) -> Result<()> { unimplemented!("Task 41") }
+#[derive(Debug, serde::Serialize)]
+pub struct StatusReport { pub status: String, pub port: Option<u16>, pub pid: Option<u32> }
+
+pub fn status_inner(dir: &str) -> Result<StatusReport> {
+    let dir = expand(dir);
+    let cfg_path = dir.join("config.toml");
+    let port = if cfg_path.exists() {
+        Some(spendwall_config::Config::load_from_path(&cfg_path)
+            .map(|c| c.listeners.panel.port).unwrap_or(4747))
+    } else { None };
+
+    let pid_path = dir.join("spendwall.pid");
+    let pid = std::fs::read_to_string(&pid_path).ok()
+        .and_then(|s| s.trim().parse().ok())
+        .filter(|p: &u32| pid_alive(*p));
+
+    let online = if let Some(p) = port {
+        std::net::TcpStream::connect_timeout(
+            &format!("127.0.0.1:{p}").parse().unwrap(),
+            std::time::Duration::from_millis(200)).is_ok()
+    } else { false };
+
+    Ok(StatusReport {
+        status: if online { "online".into() } else { "offline".into() },
+        port, pid,
+    })
+}
+
+pub fn status(dir: &str) -> Result<()> {
+    let r = status_inner(dir)?;
+    println!("{}", serde_json::to_string_pretty(&r)?);
+    Ok(())
+}
 pub fn panel(_dir: &str, _no_open: bool) -> Result<()> { unimplemented!("Task 42") }
 pub fn doctor(_dir: &str) -> Result<()> { unimplemented!("Task 43") }
