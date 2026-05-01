@@ -15,6 +15,14 @@ impl AuditWriterHandle {
             warn!("audit mpsc full or closed: {e}");
         }
     }
+
+    /// Clone the underlying mpsc sender so cross-crate consumers (sdk_api,
+    /// proxy) can `try_send` directly. The handle wrapper kept its custom
+    /// `send` API for in-process callers; this exposes the raw sender for
+    /// fire-and-forget use behind an `Arc<AuditEventTx>`.
+    pub fn sender(&self) -> mpsc::Sender<AuditEvent> {
+        self.0.clone()
+    }
 }
 
 impl AuditWriter {

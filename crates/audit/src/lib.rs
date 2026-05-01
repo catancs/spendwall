@@ -10,6 +10,14 @@ pub use query::AuditQuery;
 pub use query::PerAgentRow;
 pub use writer::{AuditWriter, AuditWriterHandle};
 
+// Re-exports needed for cross-crate audit ingress (sdk_api / proxy in plan 2).
+pub use spendwall_core::{AuditEvent, Outcome, SpendEvent};
+
+/// Public alias for the audit-writer mailbox sender. Cross-crate consumers
+/// (e.g. `sdk_api::routes::SdkApiState`) hold `Arc<AuditEventTx>` and call
+/// `try_send` to push events without blocking.
+pub type AuditEventTx = tokio::sync::mpsc::Sender<spendwall_core::AuditEvent>;
+
 #[cfg(test)]
 mod migrations_tests;
 #[cfg(test)]

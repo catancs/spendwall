@@ -4,6 +4,11 @@
 //! starts empty so `cargo check` is green at the end of every Phase 0 task.
 
 pub mod auth;
+pub mod routes;
+
+pub use routes::build_router;
 
 #[cfg(test)]
 mod auth_tests;
+#[cfg(test)]
+mod routes_tests;
