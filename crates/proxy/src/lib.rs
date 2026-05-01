@@ -10,6 +10,8 @@ pub mod server;
 pub use server::{build_router, ProxyState};
 
 #[cfg(test)]
+mod anthropic_tests;
+#[cfg(test)]
 mod body_tests;
 #[cfg(test)]
 mod header_tests;

@@ -1,8 +1,215 @@
+use crate::body::extract_model_from_anthropic;
+use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
+use crate::responses::blocked_402;
 use crate::server::ProxyState;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use spendwall_core::{
+    AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent,
+};
+use spendwall_panel::PanelEvent;
+use spendwall_policy::evaluate::SpendRequest;
 
-pub async fn handle_messages(State(_s): State<ProxyState>) -> impl IntoResponse {
-    (StatusCode::NOT_IMPLEMENTED, "implemented in task 18")
+pub async fn handle_messages(
+    State(s): State<ProxyState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    serve(&s, "anthropic", headers, body, "/v1/messages").await
+}
+
+pub(crate) async fn serve(
+    s: &ProxyState,
+    provider: &str,
+    mut headers: HeaderMap,
+    body: Bytes,
+    upstream_path: &str,
+) -> Response {
+    let preview = if provider == "anthropic" {
+        extract_model_from_anthropic(&body)
+    } else {
+        crate::body::extract_model_from_openai(&body)
+    };
+    let preview = match preview {
+        Ok(p) => p,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("{e}")).into_response(),
+    };
+
+    let meta = extract_spendwall_metadata(&headers);
+    let agent_id_str = meta.agent_id.clone().unwrap_or_else(|| "anonymous".into());
+    let agent_id = match AgentId::parse(&agent_id_str) {
+        Ok(a) => a,
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid Spendwall-Agent").into_response(),
+    };
+
+    // Pre-flight cost estimate.
+    let pricing = s.pricing.snapshot();
+    let estimated_input = preview.estimated_input_tokens;
+    let provider_default_output: i64 = if provider == "anthropic" { 1024 } else { 512 };
+    let estimated_cents = pricing
+        .lookup(provider, &preview.model)
+        .map(|p| p.estimate_cents(estimated_input, provider_default_output))
+        .unwrap_or(0);
+
+    let sr = SpendRequest {
+        agent_id: agent_id.clone(),
+        provider: provider.to_string(),
+        model: preview.model.clone(),
+        tags: meta.tags.clone(),
+        estimated_cost_cents: estimated_cents,
+    };
+
+    let decision = match s.policy.evaluate(sr).await {
+        Ok(d) => d,
+        Err(_) => {
+            // Fail-open: policy unavailable → allow with empty alerts.
+            tracing::warn!("policy unavailable; failing open");
+            PolicyDecision::default()
+        }
+    };
+
+    match &decision {
+        PolicyDecision::Blocked { cap_id, projected_cents, limit_cents, .. } => {
+            let appeal = format!("http://localhost/appeal/{cap_id}");
+            return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal)
+                .into_response();
+        }
+        PolicyDecision::ApprovalRequired { approval_caps, .. } => {
+            // Plan-2 Task 27 wires the hold-and-poll. For now, return 425 Too Early
+            // with the cap list so the integration test can be written before the
+            // hold path lands.
+            let body = serde_json::json!({
+                "error": {
+                    "type": "approval_required",
+                    "caps": approval_caps.iter().map(|c| c.to_string()).collect::<Vec<_>>()
+                }
+            });
+            return (StatusCode::from_u16(425).unwrap(), axum::Json(body)).into_response();
+        }
+        PolicyDecision::Allowed { .. } => { /* fall through */ }
+    }
+
+    // Strip Spendwall headers before forwarding.
+    strip_spendwall_headers(&mut headers);
+
+    let url = format!(
+        "{}{upstream_path}",
+        if provider == "anthropic" { &s.upstream_anthropic } else { &s.upstream_openai }
+    );
+    let started = std::time::Instant::now();
+    let request_id = RequestId::new();
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")).into_response(),
+    };
+    let mut req = client.post(&url).body(body.to_vec());
+    for (k, v) in headers.iter() {
+        if let Ok(vs) = v.to_str() {
+            req = req.header(k.as_str(), vs);
+        }
+    }
+
+    let upstream_resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_GATEWAY, format!("upstream: {e}")).into_response(),
+    };
+
+    let status = upstream_resp.status();
+    let upstream_status = status.as_u16() as i32;
+    let resp_bytes = upstream_resp.bytes().await.unwrap_or_default();
+
+    // Post-flight: parse usage if present, compute actual cost, audit.
+    let (input_tok, output_tok) = parse_usage(provider, &resp_bytes);
+    let actual_cents = if status.is_success() {
+        pricing
+            .lookup(provider, &preview.model)
+            .map(|p| p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0)))
+    } else {
+        None
+    };
+
+    let outcome = if status.is_success() { Outcome::Success } else { Outcome::UpstreamError };
+    let elapsed_ms = elapsed_ms_i64(started);
+    let ev = AuditEvent {
+        spend: SpendEvent {
+            request_id: request_id.clone(),
+            ts: chrono::Utc::now(),
+            agent_id: agent_id.clone(),
+            provider: provider.to_string(),
+            model: Some(preview.model.clone()),
+            source: Source::Proxy,
+            input_tokens: input_tok,
+            output_tokens: output_tok,
+            estimated_cost_cents: estimated_cents,
+            actual_cost_cents: actual_cents,
+            tags: meta.tags.clone(),
+        },
+        decision_str: decision_str(&decision),
+        binding_caps: collect_binding_caps(&decision),
+        upstream_status: Some(upstream_status),
+        duration_ms: Some(elapsed_ms),
+        outcome,
+    };
+    let _ = s.audit_tx.try_send(ev);
+    s.events.send(PanelEvent::SpendObserved {
+        agent_id: agent_id.to_string(),
+        cost_cents: actual_cents.unwrap_or(estimated_cents),
+    });
+
+    let mut resp = Response::new(Body::from(resp_bytes));
+    *resp.status_mut() = status;
+    resp
+}
+
+fn elapsed_ms_i64(started: std::time::Instant) -> i64 {
+    let m = started.elapsed().as_millis();
+    if m > i64::MAX as u128 {
+        i64::MAX
+    } else {
+        m as i64
+    }
+}
+
+fn decision_str(d: &PolicyDecision) -> String {
+    match d {
+        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => {
+            "allowed_with_alert".into()
+        }
+        PolicyDecision::Allowed { .. } => "allowed".into(),
+        PolicyDecision::Blocked { .. } => "blocked".into(),
+        PolicyDecision::ApprovalRequired { .. } => "approval_required".into(),
+    }
+}
+
+fn collect_binding_caps(d: &PolicyDecision) -> Vec<CapId> {
+    match d {
+        PolicyDecision::Allowed { alert_caps } => alert_caps.clone(),
+        PolicyDecision::Blocked { cap_id, .. } => vec![cap_id.clone()],
+        PolicyDecision::ApprovalRequired { approval_caps, .. } => approval_caps.clone(),
+    }
+}
+
+fn parse_usage(provider: &str, body: &[u8]) -> (Option<i64>, Option<i64>) {
+    let v: serde_json::Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return (None, None),
+    };
+    match provider {
+        "anthropic" => (v["usage"]["input_tokens"].as_i64(), v["usage"]["output_tokens"].as_i64()),
+        _ => (
+            v["usage"]["prompt_tokens"].as_i64().or_else(|| v["usage"]["input_tokens"].as_i64()),
+            v["usage"]["completion_tokens"].as_i64().or_else(|| v["usage"]["output_tokens"].as_i64()),
+        ),
+    }
+}
+
+#[cfg(test)]
+pub fn __test_decision_str(d: &PolicyDecision) -> String {
+    decision_str(d)
 }
