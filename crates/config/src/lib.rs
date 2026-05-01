@@ -1,4 +1,5 @@
 pub mod schema;
+pub mod paths;
 pub mod handle;
 pub mod watcher;
 
@@ -7,3 +8,4 @@ pub use handle::ConfigHandle;
 pub use watcher::ConfigWatcher;
 
 #[cfg(test)] mod schema_tests;
+#[cfg(test)] mod paths_tests;

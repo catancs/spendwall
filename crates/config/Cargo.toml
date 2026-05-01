@@ -15,3 +15,6 @@ shellexpand = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }
 # tokio is added back in Task 12 when the watcher needs `tokio::sync::watch`.
+
+[dev-dependencies]
+tempfile = { workspace = true }
