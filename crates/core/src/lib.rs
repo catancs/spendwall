@@ -20,3 +20,6 @@ mod smoke_tests {
         assert_eq!(2 + 2, 4);
     }
 }
+
+#[cfg(test)]
+mod ids_tests;
