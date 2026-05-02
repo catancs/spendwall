@@ -72,6 +72,18 @@ pub(crate) async fn serve(
 
     match &decision {
         PolicyDecision::Blocked { cap_id, projected_cents, limit_cents, .. } => {
+            crate::audit_emit::emit_blocked_audit(
+                &s.audit_tx,
+                &agent_id,
+                provider,
+                Some(preview.model.clone()),
+                cap_id.clone(),
+                estimated_cents,
+                *limit_cents,
+                meta.tags.clone(),
+                started_total.elapsed(),
+            )
+            .await;
             let appeal = format!("http://localhost/appeal/{cap_id}");
             return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal).into_response();
         }
@@ -227,7 +239,25 @@ pub(crate) async fn serve(
         res = upstream_fut => {
             match res {
                 Ok(r) => r,
-                Err(e) => return (StatusCode::BAD_GATEWAY, format!("upstream: {e}")).into_response(),
+                Err(e) => {
+                    crate::audit_emit::emit_unreachable_audit(
+                        &s.audit_tx,
+                        &agent_id,
+                        provider,
+                        Some(preview.model.clone()),
+                        estimated_cents,
+                        meta.tags.clone(),
+                        started_total.elapsed(),
+                    )
+                    .await;
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        axum::Json(serde_json::json!({
+                            "error": {"type": "upstream_unreachable", "detail": e.to_string()}
+                        })),
+                    )
+                        .into_response();
+                }
             }
         }
     };

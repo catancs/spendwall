@@ -14,6 +14,59 @@ use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// Build a `ProxyState` backed by a real SQLite pool, returning both.
+/// The tempdir is leaked intentionally (same pattern as existing helpers).
+async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let tx = handle.sender();
+    std::mem::forget(dir);
+    let pricing = PricingTable {
+        models: vec![ModelPrice {
+            provider: "anthropic".into(),
+            name: "claude-3-5-sonnet-*".into(),
+            input_cents_per_1k: 300,
+            output_cents_per_1k: 1500,
+        }],
+    };
+    let state = ProxyState {
+        policy: PolicyEngine::spawn(PolicyState::default()),
+        audit_tx: Arc::new(tx),
+        kill_switch: KillSwitchMap::new(),
+        pricing: PricingHandle::new(pricing),
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: upstream,
+        events: PanelEventSender::new(),
+        pool: pool.clone(),
+        approval_ttl: std::time::Duration::from_secs(300),
+    };
+    (state, pool)
+}
+
+/// Poll the pool for a spend_events row matching `outcome`, up to `deadline`.
+async fn wait_for_outcome(pool: &sqlx::SqlitePool, outcome: &str, deadline: std::time::Duration) -> Option<(String, String, String)> {
+    let start = std::time::Instant::now();
+    loop {
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT outcome, decision, binding_caps FROM spend_events WHERE outcome = ? LIMIT 1",
+        )
+        .bind(outcome)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        if row.is_some() {
+            return row;
+        }
+        if start.elapsed() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
     let dir = tempfile::tempdir().unwrap();
     let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
@@ -400,4 +453,70 @@ async fn approval_required_times_out_returns_504() {
     let v: serde_json::Value =
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(v["error"]["type"], "approval_timeout");
+}
+
+// --- Plan-3 Phase 1: audit-drop gap tests ----------------------------------
+
+#[tokio::test]
+async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
+    let upstream = MockServer::start().await;
+    let upstream_url = upstream.uri();
+
+    let cap = Cap {
+        id: CapId::parse("test-cap").unwrap(),
+        action: Action::Block,
+        scope: ScopePredicate::default(),
+        period: Period(std::time::Duration::from_secs(3600)),
+        limit_cents: 1,
+        alert_channels: vec![],
+    };
+    let state_val = PolicyState { caps: vec![cap], kill_switch_global: false };
+
+    let (mut proxy_state, pool) = proxy_state_with_pool(upstream_url).await;
+    proxy_state.policy = PolicyEngine::spawn(state_val);
+    let app = build_router(proxy_state);
+
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}],"max_tokens":10}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-blocked-audit")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), 402);
+
+    let row = wait_for_outcome(&pool, "cap_blocked", std::time::Duration::from_millis(300)).await
+        .expect("cap_blocked audit row should be written after blocked decision");
+    let (outcome, decision, binding_caps) = row;
+    assert_eq!(outcome, "cap_blocked");
+    assert_eq!(decision, "blocked");
+    // binding_caps is stored as JSON array: ["test-cap"]
+    let caps: Vec<String> = serde_json::from_str(&binding_caps).unwrap();
+    assert_eq!(caps, vec!["test-cap"]);
+}
+
+#[tokio::test]
+async fn anthropic__upstream_unreachable_emits_audit_row() {
+    // upstream_anthropic points at 127.0.0.1:1 — connection refused → BAD_GATEWAY
+    let (proxy_state, pool) = proxy_state_with_pool("http://127.0.0.1:1".into()).await;
+    let app = build_router(proxy_state);
+
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}],"max_tokens":10}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-unreachable-audit")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), 502);
+
+    let row = wait_for_outcome(&pool, "upstream_unreachable", std::time::Duration::from_millis(300)).await
+        .expect("upstream_unreachable audit row should be written after 502");
+    let (outcome, decision, _binding_caps) = row;
+    assert_eq!(outcome, "upstream_unreachable");
+    assert_eq!(decision, "allowed");
 }

@@ -31,3 +31,4 @@ http-body-util = { workspace = true }
 bytes          = { workspace = true }
 rand           = { workspace = true }
 data-encoding  = { workspace = true }
+sqlx           = { workspace = true }
