@@ -87,6 +87,14 @@ rand           = "0.8"
 base64         = "0.22"
 data-encoding  = "2"
 
+# plan-3 streaming + mcp + tokenizer
+tiktoken-rs         = "0.6"
+tokenizers          = { version = "0.20", default-features = false, features = ["onig"] }
+eventsource-stream  = "0.2"
+rmcp                = "0.1"
+async-stream        = "0.3"
+pin-project         = "1"
+
 # tests
 proptest       = "1.5"
 tempfile       = "3.13"
