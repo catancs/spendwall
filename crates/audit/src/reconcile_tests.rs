@@ -120,6 +120,39 @@ async fn reconcile__updates_actual_cost_for_pending_rows_via_fake_provider() {
 }
 
 #[tokio::test]
+async fn reconcile_openai__compares_daemon_total_to_usage_api_and_alerts_on_drift() {
+    use crate::reconcile_openai::OpenAIReconciler;
+    use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
+    let upstream = MockServer::start().await;
+    Mock::given(matchers::method("GET"))
+        .and(matchers::path("/v1/usage"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{"aggregation_timestamp": 1714600000, "total_cost_cents_estimate": 200}]
+        })))
+        .mount(&upstream)
+        .await;
+
+    let pool = open_in_memory().await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO spend_events (id,request_id,ts,agent_id,provider,model,source,input_tokens,output_tokens,estimated_cost_cents,actual_cost_cents,tags,decision,binding_caps,upstream_status,duration_ms,outcome) VALUES ('rid','rid',?,?,'openai','gpt-4o','proxy',100,50,150,150,'{}','allowed','[]',200,100,'success')",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .bind("agent-o")
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let r = OpenAIReconciler::new(upstream.uri(), "sk-fake".into(), 15);
+    let outcome = r
+        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(2))
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows_updated, 0);
+    assert!(outcome.drift_alerts >= 1, "150 daemon vs 200 upstream = 33% drift, alerts");
+}
+
+#[tokio::test]
 async fn reconcile_anthropic__flags_rows_older_than_grace_with_null_actual() {
     use crate::reconcile_anthropic::AnthropicReconciler;
     let pool = open_in_memory().await.unwrap();
