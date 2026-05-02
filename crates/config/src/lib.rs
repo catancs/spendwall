@@ -6,7 +6,7 @@ pub mod watcher;
 
 pub use handle::ConfigHandle;
 pub use pricing_handle::PricingHandle;
-pub use schema::{AuthMode, Config, ConfigError};
+pub use schema::{AuthMode, Config, ConfigError, ProviderCfg, TokenizerSection};
 pub use watcher::ConfigWatcher;
 
 #[cfg(test)]

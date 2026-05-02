@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -19,6 +21,8 @@ pub struct Config {
     pub fail_open: FailOpen,
     pub reconciliation: Reconciliation,
     pub retention: Retention,
+    #[serde(default)]
+    pub tokenizer: TokenizerSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -91,12 +95,25 @@ pub struct Providers {
 pub struct ProviderCfg {
     pub upstream_base: String,
     pub estimated_output_tokens_default: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_base: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StripeCfg {
     pub api_base: String,
     pub webhook_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TokenizerSection {
+    pub cache_dir: PathBuf,
+}
+
+impl Default for TokenizerSection {
+    fn default() -> Self {
+        Self { cache_dir: PathBuf::from("~/.spendwall/tokenizers") }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -139,10 +156,12 @@ impl Default for Config {
                 openai: ProviderCfg {
                     upstream_base: "https://api.openai.com".into(),
                     estimated_output_tokens_default: 512,
+                    usage_base: Some("https://api.openai.com".into()),
                 },
                 anthropic: ProviderCfg {
                     upstream_base: "https://api.anthropic.com".into(),
                     estimated_output_tokens_default: 1024,
+                    usage_base: Some("https://api.anthropic.com".into()),
                 },
                 stripe: StripeCfg {
                     api_base: "https://api.stripe.com".into(),
@@ -158,6 +177,9 @@ impl Default for Config {
             },
             reconciliation: Reconciliation { interval_secs: 30, estimate_drift_alert_pct: 15 },
             retention: Retention { spend_events_keep_days: 365 },
+            tokenizer: TokenizerSection {
+                cache_dir: PathBuf::from("~/.spendwall/tokenizers"),
+            },
         }
     }
 }

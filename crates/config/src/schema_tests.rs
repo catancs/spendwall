@@ -1,6 +1,26 @@
 use super::schema::*;
 
 #[test]
+fn config_default_tokenizer_cache_dir_is_under_data_dir() {
+    let cfg = Config::default();
+    assert!(cfg.tokenizer.cache_dir.ends_with("tokenizers"));
+}
+
+#[test]
+fn config_reconciliation_defaults_30s_15pct() {
+    let cfg = Config::default();
+    assert_eq!(cfg.reconciliation.interval_secs, 30);
+    assert_eq!(cfg.reconciliation.estimate_drift_alert_pct, 15);
+}
+
+#[test]
+fn config_provider_usage_bases_default_to_apis() {
+    let cfg = Config::default();
+    assert_eq!(cfg.providers.anthropic.usage_base.as_deref(), Some("https://api.anthropic.com"));
+    assert_eq!(cfg.providers.openai.usage_base.as_deref(), Some("https://api.openai.com"));
+}
+
+#[test]
 fn config_default_panel_port_is_4747() {
     let c = Config::default();
     assert_eq!(c.listeners.panel.port, 4747);
