@@ -1,0 +1,29 @@
+[package]
+name = "spendwall-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+spendwall-core   = { path = "../core" }
+spendwall-policy = { path = "../policy" }
+
+tokio        = { workspace = true, features = ["rt-multi-thread", "macros", "io-std", "io-util", "net"] }
+tracing      = { workspace = true }
+serde        = { workspace = true }
+serde_json   = { workspace = true }
+anyhow       = { workspace = true }
+thiserror    = { workspace = true }
+rmcp         = { version = "0.1", features = ["server", "transport-io"] }
+arc-swap     = { workspace = true }
+hyperlocal   = { workspace = true }
+hyper        = { workspace = true, features = ["client", "http1"] }
+hyper-util   = { workspace = true, features = ["client", "client-legacy", "http1"] }
+http-body-util = { workspace = true }
+bytes        = { workspace = true }
+
+[dev-dependencies]
+tempfile     = { workspace = true }
+tokio        = { workspace = true, features = ["test-util"] }

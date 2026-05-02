@@ -1,0 +1,19 @@
+[package]
+name = "spendwall-mcp-bin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "spendwall-mcp"
+path = "src/main.rs"
+
+[dependencies]
+spendwall-mcp = { path = "../../crates/mcp" }
+spendwall-config = { path = "../../crates/config" }
+tokio   = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow  = { workspace = true }
