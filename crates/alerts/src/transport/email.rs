@@ -76,7 +76,7 @@ impl Transport for EmailTransport {
             .from(self.cfg.from.parse().map_err(|e| TransportError::Permanent(format!("from: {e}")))?)
             .to(first.parse().map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
         for rcpt in to_iter {
-            builder = builder.cc(rcpt.parse().map_err(|e| TransportError::Permanent(format!("cc: {e}")))?);
+            builder = builder.to(rcpt.parse().map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
         }
         let email = builder
             .subject(subject)
