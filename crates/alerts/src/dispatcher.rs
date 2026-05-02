@@ -81,7 +81,7 @@ impl AlertDispatcher {
             error = %err,
             "alert delivery failed; landing in DLQ"
         );
-        let _ = sqlx::query(
+        if let Err(e) = sqlx::query(
             r#"INSERT INTO alert_deadletter (ts, alert_kind, severity, transport, attempts, payload_json, last_error)
                VALUES (?, ?, ?, ?, ?, ?, ?)"#,
         )
@@ -93,6 +93,13 @@ impl AlertDispatcher {
         .bind(serde_json::to_string(&alert.payload).unwrap_or_default())
         .bind(err)
         .execute(&self.pool)
-        .await;
+        .await
+        {
+            warn!(
+                transport = t.name(),
+                error = %e,
+                "failed to persist alert_deadletter row — alert lost"
+            );
+        }
     }
 }
