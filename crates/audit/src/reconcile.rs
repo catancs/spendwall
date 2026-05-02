@@ -155,26 +155,24 @@ pub(crate) fn drift_exceeds(estimated: i64, actual: i64, drift_pct: u32) -> bool
 }
 
 /// Background scheduler. Wakes every `interval`, runs each reconciler over
-/// a look-back window of `2 * interval`, and exits promptly on cancel.
+/// a 24-hour look-back window, and exits promptly on cancel.
 ///
-/// `drift_pct` is forwarded to per-call helpers that need it; the loop
-/// itself doesn't interpret it.
+/// Each reconciler carries its own drift threshold; the loop does not
+/// interpret it. Per-tick cost is bounded by per-provider SQL query LIMITs
+/// and reconciler-side filters.
 pub async fn reconcile_loop(
     pool: AuditPool,
     providers: Vec<Arc<dyn Reconciler + Send + Sync>>,
     interval: Duration,
-    drift_pct: u32,
     cancel: CancellationToken,
 ) {
-    let _ = drift_pct; // currently informational; reconcilers carry their own threshold.
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return,
             _ = tokio::time::sleep(interval) => {
-                // Look back 2x the tick to give per-request lookups time to
-                // settle while keeping pass cost bounded.
-                let since = Utc::now() - chrono::Duration::from_std(interval * 2)
-                    .unwrap_or_else(|_| chrono::Duration::seconds(60));
+                // Look back 24h per spec; per-tick cost is bounded by
+                // per-provider SQL query LIMITs and reconciler-side filters.
+                let since = Utc::now() - chrono::Duration::hours(24);
                 for p in providers.iter() {
                     tokio::select! {
                         _ = cancel.cancelled() => return,

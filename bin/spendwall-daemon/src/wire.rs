@@ -106,7 +106,6 @@ async fn run_until(
         let mut providers: Vec<Arc<dyn Reconciler + Send + Sync>> = Vec::new();
         providers.push(Arc::new(AnthropicReconciler::new(
             std::time::Duration::from_secs(300),
-            drift_pct,
         )));
         if let Ok(api_key) = std::env::var("OPENAI_API_KEY") {
             if !api_key.is_empty() {
@@ -120,7 +119,7 @@ async fn run_until(
             }
         }
         tokio::spawn(async move {
-            reconcile_loop(pool, providers, interval, drift_pct, c).await;
+            reconcile_loop(pool, providers, interval, c).await;
         })
     };
 

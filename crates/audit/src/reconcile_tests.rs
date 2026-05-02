@@ -177,13 +177,48 @@ async fn reconcile_anthropic__flags_rows_older_than_grace_with_null_actual() {
     .await
     .unwrap();
 
-    let r = AnthropicReconciler::new(std::time::Duration::from_secs(300), 15);
+    let r = AnthropicReconciler::new(std::time::Duration::from_secs(300));
     let outcome = r
         .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
         .await
         .unwrap();
     assert_eq!(outcome.rows_updated, 0);
     assert_eq!(outcome.drift_alerts, 1, "old null actual triggers drift alert");
+}
+
+#[tokio::test]
+async fn reconcile_anthropic__does_not_alert_on_blocked_outcome() {
+    use crate::reconcile_anthropic::AnthropicReconciler;
+    let pool = open_in_memory().await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    // Row with outcome = 'cap_blocked' past the grace period and null actual:
+    // should NOT be alerted on because no upstream bytes flowed.
+    let old_ts = Utc::now() - chrono::Duration::minutes(10);
+    sqlx::query(
+        r#"INSERT INTO spend_events
+            (id, request_id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, tags, decision, binding_caps,
+             upstream_status, duration_ms, outcome)
+            VALUES (?, ?, ?, ?, 'anthropic','claude-3-5-sonnet-20241022','proxy',?,?,?,NULL,'{}','allowed','[]',200,100,'cap_blocked')"#,
+    )
+    .bind("blocked-row")
+    .bind("blocked-row")
+    .bind(old_ts.to_rfc3339())
+    .bind("agent-a")
+    .bind(50i64)
+    .bind(20i64)
+    .bind(30i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let r = AnthropicReconciler::new(std::time::Duration::from_secs(300));
+    let outcome = r
+        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(outcome.drift_alerts, 0, "cap_blocked rows must not fire a drift alert");
 }
 
 #[tokio::test]
@@ -195,7 +230,7 @@ async fn reconcile__loop_cancels_on_token_cancel_within_50ms() {
     let cancel2 = cancel.clone();
     let handle = tokio::spawn(async move {
         let providers: Vec<Arc<dyn Reconciler + Send + Sync>> = vec![];
-        reconcile_loop(pool, providers, std::time::Duration::from_millis(20), 15, cancel2).await
+        reconcile_loop(pool, providers, std::time::Duration::from_millis(20), cancel2).await
     });
 
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;

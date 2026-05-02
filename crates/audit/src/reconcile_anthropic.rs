@@ -21,15 +21,11 @@ use tracing::warn;
 
 pub struct AnthropicReconciler {
     grace_period: Duration,
-    /// Drift threshold in percent. Stored for symmetry with the OpenAI
-    /// reconciler; not currently used because Anthropic has no truth
-    /// source to compare against.
-    _drift_pct: u32,
 }
 
 impl AnthropicReconciler {
-    pub fn new(grace_period: Duration, drift_pct: u32) -> Self {
-        Self { grace_period, _drift_pct: drift_pct }
+    pub fn new(grace_period: Duration) -> Self {
+        Self { grace_period }
     }
 }
 
@@ -52,6 +48,7 @@ impl Reconciler for AnthropicReconciler {
             r#"SELECT request_id FROM spend_events
                 WHERE provider = 'anthropic'
                   AND actual_cost_cents IS NULL
+                  AND outcome IN ('success', 'kill_switched', 'client_cancelled')
                   AND ts >= ?
                   AND ts < ?"#,
         )
