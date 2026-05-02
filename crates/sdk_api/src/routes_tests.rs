@@ -159,6 +159,17 @@ async fn pricing_lookup_returns_404_for_unknown_model() {
 }
 
 #[tokio::test]
+async fn pricing_lookup_rejects_missing_bearer() {
+    let app = build_router(test_state().await);
+    let req = Request::builder()
+        .uri("/v1/pricing/lookup?provider=anthropic&model=claude-3-5-sonnet-20241022")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn spend_observe_returns_204_and_enqueues_event() {
     let s = test_state().await;
     let app = build_router(s.clone());
