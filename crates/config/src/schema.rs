@@ -215,6 +215,12 @@ impl Config {
         let s = shellexpand::tilde(&self.daemon.data_dir);
         Ok(std::path::PathBuf::from(s.into_owned()))
     }
+
+    pub fn tokenizer_cache_dir_expanded(&self) -> Result<std::path::PathBuf, ConfigError> {
+        let cow = self.tokenizer.cache_dir.to_string_lossy();
+        let s = shellexpand::tilde(&cow);
+        Ok(std::path::PathBuf::from(s.into_owned()))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

@@ -109,6 +109,14 @@ fn config_rejects_invalid_log_level() {
 }
 
 #[test]
+fn config_tokenizer_cache_dir_expanded__expands_tilde() {
+    let cfg = Config::default();
+    let expanded = cfg.tokenizer_cache_dir_expanded().unwrap();
+    assert!(!expanded.to_string_lossy().contains('~'));
+    assert!(expanded.ends_with("tokenizers"));
+}
+
+#[test]
 fn config_rejects_mcp_http_zero_port_when_enabled() {
     // mcp_http port validation is gated on `enabled`: a disabled listener
     // with port 0 is fine (never binds), but an enabled listener with port 0

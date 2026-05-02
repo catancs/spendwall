@@ -14,6 +14,8 @@ notify-debouncer-full = { workspace = true }
 shellexpand = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }
+tiktoken-rs = { workspace = true }
+parking_lot = { workspace = true }
 # tokio is added back in Task 12 when the watcher needs `tokio::sync::watch`.
 
 [dev-dependencies]

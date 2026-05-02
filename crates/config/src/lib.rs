@@ -2,11 +2,13 @@ pub mod handle;
 pub mod paths;
 pub mod pricing_handle;
 pub mod schema;
+pub mod tokenizer;
 pub mod watcher;
 
 pub use handle::ConfigHandle;
 pub use pricing_handle::PricingHandle;
 pub use schema::{AuthMode, Config, ConfigError, ProviderCfg, TokenizerSection};
+pub use tokenizer::{ProviderTokenizer, TokenizerError, TokenizerHandle};
 pub use watcher::ConfigWatcher;
 
 #[cfg(test)]
@@ -17,5 +19,7 @@ mod paths_tests;
 mod pricing_tests;
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod tokenizer_tests;
 #[cfg(test)]
 mod watcher_tests;
