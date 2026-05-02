@@ -1,8 +1,9 @@
 //! Email transport via `lettre` over STARTTLS.
 //!
 //! Renders a plaintext subject/body from the typed `Alert` and submits via
-//! an authenticated SMTP relay. Network/STARTTLS errors map to `Retryable`;
-//! malformed config (bad addresses, no recipients) maps to `Permanent`.
+//! an authenticated SMTP relay. Empty `to` is rejected at construction
+//! (`EmailConfigError::NoRecipients`); network/STARTTLS errors map to
+//! `Retryable`; malformed addresses encountered at send time map to `Permanent`.
 //!
 //! Note: full SMTP delivery is integration-level and out of unit scope —
 //! the unit suite exercises the rendering path via `render_for_test`.
