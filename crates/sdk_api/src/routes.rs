@@ -1,11 +1,12 @@
 use crate::auth::{verify_bearer, BearerStore};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
+use spendwall_config::PricingHandle;
 use spendwall_core::{AgentId, CapId, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
 use spendwall_policy::PolicyEngine;
@@ -17,6 +18,8 @@ pub struct SdkApiState {
     pub policy: PolicyEngine,
     pub audit_tx: Arc<AuditEventTx>,
     pub bearer: BearerStore,
+    /// Hot-reloadable pricing table backing `/v1/pricing/lookup`.
+    pub pricing: PricingHandle,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +43,8 @@ pub enum PolicyCheckResponse {
 pub fn build_router(state: SdkApiState) -> Router {
     Router::new()
         .route("/v1/policy/check", post(policy_check))
+        .route("/v1/policy/snapshot", get(policy_snapshot))
+        .route("/v1/pricing/lookup", get(pricing_lookup))
         .route("/v1/spend/observe", post(spend_observe))
         .route("/v1/about", get(about))
         .with_state(state)
@@ -165,6 +170,60 @@ async fn spend_observe(
     // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
     let _ = s.audit_tx.try_send(ev);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `/v1/policy/snapshot` returns the current cap configuration plus the
+/// running window totals. Read-only; backs the MCP `get_remaining_budget`
+/// tool. Bearer-authed like the other SDK routes.
+async fn policy_snapshot(State(s): State<SdkApiState>, headers: HeaderMap) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.policy.snapshot().await {
+        Ok(snap) => Json(snap).into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({"error":"policy_unavailable"})),
+        )
+            .into_response(),
+    }
+}
+
+/// `/v1/pricing/lookup?provider=...&model=...` returns the per-1k token
+/// pricing for a given (provider, model) pair, or 404 if unknown. Backs the
+/// MCP `estimate_cost` tool's pre-flight cost calculation.
+async fn pricing_lookup(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    let provider = q.get("provider").map(String::as_str).unwrap_or_default();
+    let model = q.get("model").map(String::as_str).unwrap_or_default();
+    if provider.is_empty() || model.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":"missing_provider_or_model"})),
+        )
+            .into_response();
+    }
+    let pricing = s.pricing.snapshot();
+    match pricing.lookup(provider, model) {
+        Some(p) => Json(serde_json::json!({
+            "provider": p.provider,
+            "model": p.name,
+            "input_cents_per_1k": p.input_cents_per_1k,
+            "output_cents_per_1k": p.output_cents_per_1k,
+        }))
+        .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error":"unknown_model"})),
+        )
+            .into_response(),
+    }
 }
 
 /// `/v1/about` is intentionally unauthenticated — SDKs need to negotiate

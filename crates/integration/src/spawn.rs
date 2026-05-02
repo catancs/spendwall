@@ -77,6 +77,8 @@ impl TestDaemon {
         // Seed a non-empty pricing table so tests get non-zero estimated cost
         // and the policy actor can actually exceed a tight cap. Empty pricing
         // would yield 0 cents and Block(limit_cents=1) would not trigger.
+        // Shared between proxy state and SDK state so the MCP `estimate_cost`
+        // tool sees the same prices the proxy uses.
         let pricing = PricingHandle::new(PricingTable {
             models: vec![
                 ModelPrice {
@@ -97,7 +99,7 @@ impl TestDaemon {
             policy: policy.clone(),
             audit_tx: Arc::new(audit_tx.clone()),
             kill_switch: kill_switch.clone(),
-            pricing,
+            pricing: pricing.clone(),
             // Unreachable upstreams by default — tests that don't override caps
             // will get connection-refused 502s. Tests injecting Block caps short
             // circuit before reaching upstream.
@@ -128,6 +130,7 @@ impl TestDaemon {
             policy: policy.clone(),
             audit_tx: Arc::new(audit_tx),
             bearer: spendwall_sdk_api::auth::BearerStore::from_iter([bearer.clone()]),
+            pricing: pricing.clone(),
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();
