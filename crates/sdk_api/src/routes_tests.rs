@@ -19,6 +19,7 @@ async fn test_state() -> SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(audit_tx),
         bearer: BearerStore::from_iter(["swk_test".to_string()]),
+        pricing: spendwall_config::PricingHandle::default(),
     }
 }
 
@@ -66,6 +67,95 @@ async fn about_returns_version_and_api_list() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(!v["daemon_version"].as_str().unwrap().is_empty());
     assert!(v["api_versions_supported"].as_array().unwrap().contains(&serde_json::json!("v1")));
+}
+
+#[tokio::test]
+async fn snapshot_returns_caps_and_running_totals() {
+    use spendwall_core::{Action, CapId, ScopePredicate};
+    use spendwall_policy::types::Cap;
+
+    let s = test_state().await;
+    s.policy
+        .replace_state(PolicyState {
+            caps: vec![Cap {
+                id: CapId::parse("daily").unwrap(),
+                action: Action::Block,
+                scope: ScopePredicate::default(),
+                period: spendwall_policy::types::Period(std::time::Duration::from_secs(86_400)),
+                limit_cents: 10_000,
+                alert_channels: vec![],
+            }],
+            kill_switch_global: false,
+        })
+        .await
+        .unwrap();
+
+    let app = build_router(s);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/v1/policy/snapshot")
+        .header("authorization", "Bearer swk_test")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["caps"][0]["id"], "daily");
+    assert_eq!(v["caps"][0]["limit_cents"], 10_000);
+    assert_eq!(v["caps"][0]["used_cents"], 0);
+    assert_eq!(v["caps"][0]["remaining_cents"], 10_000);
+    assert_eq!(v["caps"][0]["period"], "1d");
+    assert_eq!(v["caps"][0]["action"], "block");
+}
+
+#[tokio::test]
+async fn snapshot_rejects_missing_bearer() {
+    let app = build_router(test_state().await);
+    let req = Request::builder().uri("/v1/policy/snapshot").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn pricing_lookup_returns_cents_for_known_model() {
+    use spendwall_config::schema::{ModelPrice, PricingTable};
+
+    let mut s = test_state().await;
+    s.pricing = spendwall_config::PricingHandle::new(PricingTable {
+        models: vec![ModelPrice {
+            provider: "anthropic".into(),
+            name: "claude-3-5-sonnet-20241022".into(),
+            input_cents_per_1k: 300,
+            output_cents_per_1k: 1500,
+        }],
+    });
+    let app = build_router(s);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/v1/pricing/lookup?provider=anthropic&model=claude-3-5-sonnet-20241022")
+        .header("authorization", "Bearer swk_test")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["input_cents_per_1k"], 300);
+    assert_eq!(v["output_cents_per_1k"], 1500);
+}
+
+#[tokio::test]
+async fn pricing_lookup_returns_404_for_unknown_model() {
+    let app = build_router(test_state().await);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/v1/pricing/lookup?provider=anthropic&model=claude-future-9000")
+        .header("authorization", "Bearer swk_test")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

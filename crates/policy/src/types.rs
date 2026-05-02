@@ -67,3 +67,26 @@ pub struct PolicyState {
     pub caps: Vec<Cap>,
     pub kill_switch_global: bool,
 }
+
+/// Read-only projection of `PolicyState` plus running counters, suitable for
+/// serialisation to MCP / panel clients. Built by the policy actor in response
+/// to `PolicyCommand::Snapshot`. Field names are stable wire contract — they
+/// are consumed by the MCP `get_remaining_budget` tool and by the panel UI.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SerializableSnapshot {
+    pub caps: Vec<SerializableCap>,
+    pub kill_switch_global: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SerializableCap {
+    pub id: String,
+    /// Human-readable period (e.g. `"1d"`, `"1h"`). Mirrors the on-disk
+    /// representation used by `Period`'s humantime serde implementation.
+    pub period: String,
+    pub limit_cents: i64,
+    pub used_cents: i64,
+    pub remaining_cents: i64,
+    /// Lower-snake-case action — `alert` / `block` / `require_approval`.
+    pub action: String,
+}

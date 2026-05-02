@@ -7,7 +7,7 @@ pub mod types;
 pub use actor::{PolicyCommand, PolicyEngine};
 pub use evaluate::{evaluate, SpendRequest};
 pub use kill_switch::KillSwitchMap;
-pub use types::{Cap, Period, PolicyError, PolicyState};
+pub use types::{Cap, Period, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
 
 #[cfg(test)]
 mod actor_tests;

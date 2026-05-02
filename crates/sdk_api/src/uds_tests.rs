@@ -18,6 +18,7 @@ async fn uds_listener_creates_socket_with_0600_mode() {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
         bearer: BearerStore::from_iter(["swk_test".to_string()]),
+        pricing: spendwall_config::PricingHandle::default(),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -51,6 +52,7 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
         bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
+        pricing: spendwall_config::PricingHandle::default(),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();

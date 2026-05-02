@@ -172,6 +172,7 @@ async fn run_until(
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),
         bearer: spendwall_sdk_api::auth::BearerStore::from_iter(bearers),
+        pricing: pricing_handle.clone(),
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();

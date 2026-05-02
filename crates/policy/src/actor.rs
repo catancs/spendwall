@@ -1,7 +1,7 @@
 use crate::counter::SpendWindowCounter;
 use crate::evaluate::{evaluate, SpendRequest};
-use crate::types::{PolicyError, PolicyState};
-use spendwall_core::{CapId, PolicyDecision};
+use crate::types::{PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
+use spendwall_core::{Action, CapId, PolicyDecision};
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 
@@ -10,6 +10,8 @@ pub enum PolicyCommand {
     ReplaceState { state: PolicyState, reply: oneshot::Sender<()> },
     KillSwitchGlobal { on: bool, reason: String, reply: oneshot::Sender<()> },
     Reconcile { cap_id: CapId, key: crate::counter::EntryKey, actual_cents: i64 },
+    /// Read-only projection of state + counters for MCP/panel callers.
+    Snapshot { reply: oneshot::Sender<SerializableSnapshot> },
 }
 
 #[derive(Clone)]
@@ -54,6 +56,32 @@ impl PolicyEngine {
                             c.reconcile(key, actual_cents);
                         }
                     }
+                    PolicyCommand::Snapshot { reply } => {
+                        let caps: Vec<SerializableCap> = state
+                            .caps
+                            .iter()
+                            .map(|cap| {
+                                let used = counters
+                                    .get_mut(&cap.id)
+                                    .map(|c| c.sum_in_window(cap.period.0))
+                                    .unwrap_or(0);
+                                let remaining = cap.limit_cents.saturating_sub(used);
+                                SerializableCap {
+                                    id: cap.id.to_string(),
+                                    period: format_period(cap.period.0),
+                                    limit_cents: cap.limit_cents,
+                                    used_cents: used,
+                                    remaining_cents: remaining,
+                                    action: action_to_str(cap.action).to_string(),
+                                }
+                            })
+                            .collect();
+                        let snapshot = SerializableSnapshot {
+                            caps,
+                            kill_switch_global: state.kill_switch_global,
+                        };
+                        let _ = reply.send(snapshot);
+                    }
                 }
             }
         });
@@ -82,5 +110,38 @@ impl PolicyEngine {
             .await
             .map_err(|_| PolicyError::MailboxClosed)?;
         rx.await.map_err(|_| PolicyError::MailboxClosed)
+    }
+
+    /// Read-only projection of caps + running window totals. Used by the
+    /// SDK API `/v1/policy/snapshot` route which backs the MCP
+    /// `get_remaining_budget` tool.
+    pub async fn snapshot(&self) -> Result<SerializableSnapshot, PolicyError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(PolicyCommand::Snapshot { reply })
+            .await
+            .map_err(|_| PolicyError::MailboxClosed)?;
+        rx.await.map_err(|_| PolicyError::MailboxClosed)
+    }
+}
+
+fn action_to_str(a: Action) -> &'static str {
+    match a {
+        Action::Alert => "alert",
+        Action::Block => "block",
+        Action::RequireApproval => "require_approval",
+    }
+}
+
+fn format_period(d: std::time::Duration) -> String {
+    let secs = d.as_secs();
+    if secs.is_multiple_of(86_400) && secs > 0 {
+        format!("{}d", secs / 86_400)
+    } else if secs.is_multiple_of(3600) && secs > 0 {
+        format!("{}h", secs / 3600)
+    } else if secs.is_multiple_of(60) && secs > 0 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
     }
 }
