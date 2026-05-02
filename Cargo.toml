@@ -91,7 +91,7 @@ data-encoding  = "2"
 tiktoken-rs         = "0.6"
 tokenizers          = { version = "0.20", default-features = false, features = ["onig"] }
 eventsource-stream  = "0.2"
-rmcp                = "0.1"
+rmcp                = { version = "0.1", features = ["server", "transport-io"] }
 async-stream        = "0.3"
 pin-project         = "1"
 

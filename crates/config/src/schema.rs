@@ -107,6 +107,7 @@ pub struct StripeCfg {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TokenizerSection {
+    #[serde(default)]
     pub cache_dir: PathBuf,
 }
 

@@ -3,6 +3,10 @@ use super::schema::*;
 #[test]
 fn config_default_tokenizer_cache_dir_is_under_data_dir() {
     let cfg = Config::default();
+    // cache_dir is stored in tilde-form (matching daemon.data_dir convention);
+    // expansion happens at the use site via Config::data_dir_expanded() and the
+    // analogous tokenizer_cache_dir_expanded() helper landed alongside Phase 2.
+    assert!(cfg.tokenizer.cache_dir.starts_with("~"));
     assert!(cfg.tokenizer.cache_dir.ends_with("tokenizers"));
 }
 
