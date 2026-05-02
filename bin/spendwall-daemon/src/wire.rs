@@ -1,7 +1,10 @@
 use crate::shutdown::{wait_for_signal, ShutdownToken};
 use anyhow::{Context, Result};
 use spendwall_audit::migrations::run_migrations;
-use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
+use spendwall_audit::{
+    open_pool, reconcile_loop, AnthropicReconciler, AuditQuery, AuditWriter, OpenAIReconciler,
+    Reconciler,
+};
 use spendwall_config::watcher::PricingWatcher;
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
@@ -86,6 +89,38 @@ async fn run_until(
         let c = expirer_cancel.clone();
         tokio::spawn(async move {
             crate::expirer::expirer_loop(pool, std::time::Duration::from_secs(30), c).await;
+        })
+    };
+
+    // Reconciliation loop: every `cfg.reconciliation.interval_secs`, query
+    // each provider for cost truth and tally drift. AnthropicReconciler
+    // always runs (it's a stale-row sanity check). OpenAIReconciler only
+    // runs when `OPENAI_API_KEY` is in the env — without a key we'd just
+    // 401 every tick and spam logs.
+    let reconcile_cancel = tokio_util::sync::CancellationToken::new();
+    let reconcile_handle = {
+        let pool = pool.clone();
+        let c = reconcile_cancel.clone();
+        let interval = std::time::Duration::from_secs(cfg.reconciliation.interval_secs);
+        let drift_pct = cfg.reconciliation.estimate_drift_alert_pct;
+        let mut providers: Vec<Arc<dyn Reconciler + Send + Sync>> = Vec::new();
+        providers.push(Arc::new(AnthropicReconciler::new(
+            std::time::Duration::from_secs(300),
+            drift_pct,
+        )));
+        if let Ok(api_key) = std::env::var("OPENAI_API_KEY") {
+            if !api_key.is_empty() {
+                let usage_base = cfg
+                    .providers
+                    .openai
+                    .usage_base
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com".into());
+                providers.push(Arc::new(OpenAIReconciler::new(usage_base, api_key, drift_pct)));
+            }
+        }
+        tokio::spawn(async move {
+            reconcile_loop(pool, providers, interval, drift_pct, c).await;
         })
     };
 
@@ -225,6 +260,8 @@ async fn run_until(
     let _ = sdk_handle.await;
     expirer_cancel.cancel();
     let _ = expirer_handle.await;
+    reconcile_cancel.cancel();
+    let _ = reconcile_handle.await;
     server_handle.abort();
     let _ = server_handle.await;
     drop(audit_tx);
