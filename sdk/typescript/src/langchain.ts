@@ -54,16 +54,21 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
 
   private swClient: SpendwallClient;
   private agentId: string;
-  private mode: Mode;
+  private configuredMode?: Mode;
   private tags: Record<string, string>;
   private estimatedCostCents: number;
   private inFlight = new Map<string, InFlight>();
 
   constructor(opts: SpendwallCallbackOptions) {
-    super();
+    // `raiseError: true` is required so the LangChain runtime propagates
+    // throws from `handleLLMStart` (enforce mode) instead of swallowing
+    // them with `console.warn`. This also auto-promotes `awaitHandlers`
+    // to true, ensuring the runtime awaits our async hooks before the
+    // LLM call proceeds.
+    super({ raiseError: true });
     this.swClient = opts.swClient;
     this.agentId = opts.agentId;
-    this.mode = resolveMode(undefined, opts.mode);
+    this.configuredMode = opts.mode;
     this.tags = opts.tags ?? {};
     this.estimatedCostCents = opts.estimatedCostCents ?? 0;
   }
@@ -93,7 +98,12 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
 
     this.inFlight.set(runId, { startedAt: Date.now(), provider, model });
 
-    if (this.mode === "enforce") {
+    // Re-resolve per call so SPENDWALL_MODE env changes apply to
+    // long-lived handlers without re-instantiation, matching the
+    // pattern used by openai.ts / anthropic.ts / vercel.ts wrappers.
+    const mode = resolveMode(undefined, this.configuredMode);
+
+    if (mode === "enforce") {
       await this.swClient.policyCheckStrict({
         agentId: this.agentId,
         provider,
@@ -101,7 +111,7 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
         estimatedCostCents: this.estimatedCostCents,
         tags: this.tags,
       });
-    } else if (this.mode === "advisory") {
+    } else if (mode === "advisory") {
       try {
         await this.swClient.policyCheck({
           agentId: this.agentId,
