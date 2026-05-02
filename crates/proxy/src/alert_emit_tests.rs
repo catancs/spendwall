@@ -117,3 +117,46 @@ async fn fire_alert_with_non_object_extra_falls_back_to_base_payload() {
     assert_eq!(alerts[0].agent_id(), Some("agent-2"));
     assert_eq!(alerts[0].message(), Some("approaching cap"));
 }
+
+#[tokio::test]
+async fn fire_alert_base_keys_win_against_extra_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+
+    let received: Arc<Mutex<Vec<Alert>>> = Arc::new(Mutex::new(Vec::new()));
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let notify: Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>> = Arc::new(Mutex::new(Some(tx)));
+
+    let transport: Arc<dyn Transport> =
+        Arc::new(CapturingTransport { received: received.clone(), notify: notify.clone() });
+    let dispatcher =
+        Arc::new(AlertDispatcher::new(vec![transport], pool.clone(), DispatcherConfig::default()));
+
+    // Caller passes `agent_id` and `message` redundantly inside `extra`; the
+    // base parameters are authoritative and must win the merge — pinning the
+    // invariant the doc-comment promises.
+    fire_alert(
+        dispatcher,
+        AlertKind::CapAlert,
+        Severity::Warning,
+        "real-agent".into(),
+        "real-message".into(),
+        serde_json::json!({
+            "agent_id": "spoofed",
+            "message": "spoofed",
+            "cap_id": "daily",
+        }),
+    );
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+        .await
+        .expect("timed out waiting for delivery")
+        .expect("notify dropped");
+
+    let alerts = received.lock().await;
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].agent_id(), Some("real-agent"));
+    assert_eq!(alerts[0].message(), Some("real-message"));
+    assert_eq!(alerts[0].payload.get("cap_id").and_then(|v| v.as_str()), Some("daily"));
+}

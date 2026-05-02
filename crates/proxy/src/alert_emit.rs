@@ -26,7 +26,9 @@ pub(crate) fn fire_alert(
     let mut payload = serde_json::json!({ "agent_id": agent_id, "message": message });
     if let serde_json::Value::Object(extra_map) = extra {
         if let serde_json::Value::Object(payload_map) = &mut payload {
-            payload_map.extend(extra_map);
+            for (k, v) in extra_map {
+                payload_map.entry(k).or_insert(v);
+            }
         }
     }
     let alert = Alert { ts: chrono::Utc::now(), kind, severity, payload };
