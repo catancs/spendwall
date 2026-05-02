@@ -26,3 +26,13 @@ async fn migrations_idempotent_on_rerun() {
     run_migrations(&pool).await.unwrap();
     run_migrations(&pool).await.unwrap();
 }
+
+#[tokio::test]
+async fn alert_deadletter_table_exists_after_migrations() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("t.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM alert_deadletter").fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 0);
+}
