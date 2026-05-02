@@ -10,6 +10,7 @@ pub mod responses;
 pub mod server;
 
 pub(crate) mod audit_emit;
+pub(crate) mod cancellation;
 pub(crate) mod streaming;
 
 pub use anthropic_count::CountConfig;
@@ -31,5 +32,7 @@ mod openai_tests;
 mod responses_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod cancellation_tests;
 #[cfg(test)]
 mod streaming_tests;
