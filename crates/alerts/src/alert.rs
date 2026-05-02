@@ -49,9 +49,7 @@ mod tests {
     #[test]
     fn alert_round_trip_json() {
         let a = Alert {
-            ts: DateTime::parse_from_rfc3339("2026-05-02T12:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            ts: DateTime::parse_from_rfc3339("2026-05-02T12:00:00Z").unwrap().with_timezone(&Utc),
             kind: AlertKind::CapBlocked,
             severity: Severity::Critical,
             payload: json!({ "agent_id": "a1", "message": "daily cap exceeded" }),

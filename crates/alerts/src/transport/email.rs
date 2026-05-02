@@ -73,19 +73,10 @@ impl Transport for EmailTransport {
             .next()
             .ok_or_else(|| TransportError::Permanent("email: no recipients configured".into()))?;
         let mut builder = Message::builder()
-            .from(
-                self.cfg
-                    .from
-                    .parse()
-                    .map_err(|e| TransportError::Permanent(format!("from: {e}")))?,
-            )
-            .to(first
-                .parse()
-                .map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
+            .from(self.cfg.from.parse().map_err(|e| TransportError::Permanent(format!("from: {e}")))?)
+            .to(first.parse().map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
         for rcpt in to_iter {
-            builder = builder.cc(rcpt
-                .parse()
-                .map_err(|e| TransportError::Permanent(format!("cc: {e}")))?);
+            builder = builder.cc(rcpt.parse().map_err(|e| TransportError::Permanent(format!("cc: {e}")))?);
         }
         let email = builder
             .subject(subject)
@@ -93,18 +84,14 @@ impl Transport for EmailTransport {
             .body(body)
             .map_err(|e| TransportError::Permanent(format!("build: {e}")))?;
 
-        let mut tx_builder =
-            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.cfg.smtp_host)
-                .map_err(|e| TransportError::Retryable(format!("smtp setup: {e}")))?
-                .port(self.cfg.smtp_port);
+        let mut tx_builder = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.cfg.smtp_host)
+            .map_err(|e| TransportError::Retryable(format!("smtp setup: {e}")))?
+            .port(self.cfg.smtp_port);
         if let (Some(u), Some(p)) = (self.cfg.smtp_user.as_ref(), self.cfg.smtp_pass.as_ref()) {
             tx_builder = tx_builder.credentials(Credentials::new(u.clone(), p.clone()));
         }
         let mailer = tx_builder.build();
-        mailer
-            .send(email)
-            .await
-            .map_err(|e| TransportError::Retryable(format!("smtp send: {e}")))?;
+        mailer.send(email).await.map_err(|e| TransportError::Retryable(format!("smtp send: {e}")))?;
         Ok(())
     }
 }

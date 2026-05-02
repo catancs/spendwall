@@ -31,10 +31,7 @@ async fn slack_post_renders_warning_attachment_and_returns_ok_on_2xx() {
 #[tokio::test]
 async fn slack_4xx_is_permanent() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(404))
-        .mount(&server)
-        .await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
     let t = SlackTransport::new(format!("{}/x", server.uri()));
     let err = t.deliver(&sample_alert()).await.unwrap_err();
     assert!(matches!(err, TransportError::Permanent(_)), "got {err:?}");
@@ -43,10 +40,7 @@ async fn slack_4xx_is_permanent() {
 #[tokio::test]
 async fn slack_5xx_is_retryable() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(503))
-        .mount(&server)
-        .await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
     let t = SlackTransport::new(format!("{}/x", server.uri()));
     let err = t.deliver(&sample_alert()).await.unwrap_err();
     assert!(matches!(err, TransportError::Retryable(_)), "got {err:?}");

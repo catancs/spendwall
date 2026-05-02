@@ -20,14 +20,9 @@ pub struct SlackTransport {
 
 impl SlackTransport {
     pub fn new(webhook_url: impl Into<String>) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("reqwest client");
-        Self {
-            webhook_url: webhook_url.into(),
-            client,
-        }
+        let client =
+            reqwest::Client::builder().timeout(Duration::from_secs(10)).build().expect("reqwest client");
+        Self { webhook_url: webhook_url.into(), client }
     }
 
     fn render_payload(alert: &Alert) -> serde_json::Value {
@@ -72,9 +67,7 @@ impl Transport for SlackTransport {
         }
         let body = resp.text().await.unwrap_or_default();
         if status.as_u16() >= 500 || status.as_u16() == 429 {
-            return Err(TransportError::Retryable(format!(
-                "slack {status} {body}"
-            )));
+            return Err(TransportError::Retryable(format!("slack {status} {body}")));
         }
         Err(TransportError::Permanent(format!("slack {status} {body}")))
     }

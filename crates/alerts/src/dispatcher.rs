@@ -21,11 +21,7 @@ pub struct DispatcherConfig {
 
 impl Default for DispatcherConfig {
     fn default() -> Self {
-        Self {
-            max_attempts: 5,
-            base: Duration::from_millis(500),
-            max: Duration::from_secs(30),
-        }
+        Self { max_attempts: 5, base: Duration::from_millis(500), max: Duration::from_secs(30) }
     }
 }
 
@@ -50,11 +46,7 @@ pub struct AlertDispatcher {
 
 impl AlertDispatcher {
     pub fn new(transports: Vec<Arc<dyn Transport>>, pool: AuditPool, cfg: DispatcherConfig) -> Self {
-        Self {
-            transports,
-            pool,
-            cfg,
-        }
+        Self { transports, pool, cfg }
     }
 
     /// Deliver an alert across all transports. Each transport retries
