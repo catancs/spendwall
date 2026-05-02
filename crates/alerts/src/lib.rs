@@ -12,10 +12,14 @@
 //! dead-letter table (`alert_deadletter` rows) for human triage.
 
 pub mod alert;
+pub mod dispatcher;
 pub mod transport;
 
+#[cfg(test)]
+mod dispatcher_tests;
 #[cfg(test)]
 mod transport_tests;
 
 pub use alert::{Alert, AlertKind, Severity};
+pub use dispatcher::{AlertDispatcher, DispatcherConfig};
 pub use transport::{EmailTransport, SlackTransport, Transport, TransportError};
