@@ -18,4 +18,4 @@ pub mod transport;
 mod transport_tests;
 
 pub use alert::{Alert, AlertKind, Severity};
-pub use transport::{SlackTransport, Transport, TransportError};
+pub use transport::{EmailTransport, SlackTransport, Transport, TransportError};

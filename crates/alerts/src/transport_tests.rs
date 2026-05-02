@@ -51,3 +51,21 @@ async fn slack_5xx_is_retryable() {
     let err = t.deliver(&sample_alert()).await.unwrap_err();
     assert!(matches!(err, TransportError::Retryable(_)), "got {err:?}");
 }
+
+#[tokio::test]
+async fn email_renders_subject_and_body_from_alert() {
+    use crate::transport::email::{EmailConfig, EmailTransport};
+    let cfg = EmailConfig {
+        from: "spendwall@example.test".into(),
+        to: vec!["ops@example.test".into()],
+        smtp_host: "127.0.0.1".into(),
+        smtp_port: 1, // unreachable on purpose — we only test rendering
+        smtp_user: None,
+        smtp_pass: None,
+    };
+    let t = EmailTransport::new(cfg);
+    let rendered = t.render_for_test(&sample_alert());
+    assert!(rendered.subject.contains("CapAlert"), "{}", rendered.subject);
+    assert!(rendered.body.contains("approaching daily cap"));
+    assert!(rendered.body.contains("agent_id: a1"));
+}

@@ -25,6 +25,8 @@ pub trait Transport: Send + Sync {
     async fn deliver(&self, alert: &Alert) -> Result<(), TransportError>;
 }
 
+pub mod email;
 mod slack;
 
+pub use email::EmailTransport;
 pub use slack::SlackTransport;
