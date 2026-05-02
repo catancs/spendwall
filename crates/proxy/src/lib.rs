@@ -8,10 +8,14 @@ pub mod openai;
 pub mod responses;
 pub mod server;
 
+pub(crate) mod audit_emit;
+
 pub use server::{build_router, ProxyState};
 
 #[cfg(test)]
 mod anthropic_tests;
+#[cfg(test)]
+mod audit_emit_tests;
 #[cfg(test)]
 mod body_tests;
 #[cfg(test)]
