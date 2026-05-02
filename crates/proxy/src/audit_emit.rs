@@ -1,3 +1,4 @@
+use crate::cancellation::CancelOutcome;
 use crate::streaming::{AnthropicUsage, OpenAIUsage};
 use spendwall_audit::AuditEventTx;
 use spendwall_config::schema::PricingTable;
@@ -104,13 +105,19 @@ pub(crate) struct StreamingAuditCtx {
     pub started: std::time::Instant,
     pub estimated_cents: i64,
     pub upstream_status: http::StatusCode,
+    /// How the stream ended — completed naturally, kill-switched, or client
+    /// dropped the connection. Drives `outcome` and `decision_str` in the
+    /// audit row; also used to compute a partial cost estimate when we don't
+    /// have full usage token counts (the reconciler will correct later).
+    pub cancel_outcome: CancelOutcome,
 }
 
 /// Emit the post-stream audit row given a context and a normalized
 /// `(input_tokens, output_tokens)` pair. Drives panel notification and
 /// the audit channel; mirrors the buffered branch's outcome mapping
 /// (Success on 2xx, UpstreamError on non-2xx) so streaming/buffered are
-/// observably equivalent.
+/// observably equivalent. For cancelled streams the `cancel_outcome` on
+/// the context takes precedence over the status-based mapping.
 async fn emit_streaming_audit_inner(
     audit_tx: &AuditEventTx,
     events: &PanelEventSender,
@@ -119,18 +126,43 @@ async fn emit_streaming_audit_inner(
     output_tok: Option<i64>,
 ) {
     let success = ctx.upstream_status.is_success();
-    let actual_cents = if success {
-        ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
-            p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0))
-        })
-    } else {
-        None
-    };
 
-    let (decision_str, outcome) = match (success, ctx.approval_audit_override) {
-        (true, Some((d, o))) => (d.to_string(), o),
-        (true, None) => (ctx.default_decision_str, Outcome::Success),
-        (false, _) => (ctx.default_decision_str, Outcome::UpstreamError),
+    let (decision_str, outcome, actual_cents) = match ctx.cancel_outcome {
+        CancelOutcome::KillSwitched { bytes_seen } => {
+            // Partial cost estimate: bytes_seen / 4 is a rough output-token
+            // proxy. The reconciler will correct this later once the real
+            // token counts are available. This estimate matters more for
+            // audit visibility than for precise billing.
+            let partial_output_tokens = (bytes_seen / 4) as i64;
+            let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
+                p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
+            });
+            ("kill_switched".to_string(), Outcome::KillSwitched, partial_cents)
+        }
+        CancelOutcome::ClientDropped { bytes_seen } => {
+            // Same partial estimate approach as KillSwitched.
+            let partial_output_tokens = (bytes_seen / 4) as i64;
+            let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
+                p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
+            });
+            ("client_cancelled".to_string(), Outcome::ClientCancelled, partial_cents)
+        }
+        CancelOutcome::Completed { .. } => {
+            // Normal completion: use existing success/upstream-error mapping.
+            let cents = if success {
+                ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
+                    p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0))
+                })
+            } else {
+                None
+            };
+            let (d, o) = match (success, ctx.approval_audit_override) {
+                (true, Some((d, o))) => (d.to_string(), o),
+                (true, None) => (ctx.default_decision_str, Outcome::Success),
+                (false, _) => (ctx.default_decision_str, Outcome::UpstreamError),
+            };
+            (d, o, cents)
+        }
     };
 
     let ev = AuditEvent {

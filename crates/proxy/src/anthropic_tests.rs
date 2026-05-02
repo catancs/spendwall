@@ -713,3 +713,98 @@ async fn anthropic__upstream_unreachable_emits_audit_row() {
     assert_eq!(outcome, "upstream_unreachable");
     assert_eq!(decision, "allowed");
 }
+
+// --- Phase 5: mid-stream kill-switch cancellation ---------------------------
+
+/// Spin up a minimal axum server that emits `chunk_count` SSE chunks, each
+/// separated by `delay`, so the stream takes much longer than our kill-switch
+/// fire time. Returns the bound address as a `http://...` URL.
+async fn spawn_slow_sse_upstream(
+    chunk_count: usize,
+    delay: std::time::Duration,
+) -> String {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use axum::routing::post;
+    use futures_util::stream;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let app = axum::Router::new().route(
+        "/v1/messages",
+        post(move || async move {
+            let events = stream::unfold(0usize, move |i| async move {
+                if i >= chunk_count {
+                    return None;
+                }
+                tokio::time::sleep(delay).await;
+                let data = format!("data: {{\"type\":\"content_block_delta\",\"index\":{i},\"delta\":{{\"type\":\"text_delta\",\"text\":\"x\"}}}}\n\n");
+                Some((Ok::<Event, std::convert::Infallible>(Event::default().data(data)), i + 1))
+            });
+            Sse::new(events).keep_alive(KeepAlive::default())
+        }),
+    );
+
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    format!("http://127.0.0.1:{}", addr.port())
+}
+
+#[tokio::test]
+async fn anthropic__streaming_kill_switch_aborts_within_250ms_and_audits_kill_switched() {
+    // 100 chunks at 50ms each = 5s total; the kill-switch fires after 100ms,
+    // so the stream should abort after ~2 chunks and well within 250ms+margin.
+    let upstream_url = spawn_slow_sse_upstream(100, std::time::Duration::from_millis(50)).await;
+
+    let (proxy_state, pool) = proxy_state_with_pool(upstream_url).await;
+    let kill_switch = proxy_state.kill_switch.clone();
+
+    let agent_id = spendwall_core::AgentId::parse("agent-stream-kill").unwrap();
+    // Pre-register the token so cancel() finds it.
+    let _token = kill_switch.token_for(&agent_id);
+
+    let app = build_router(proxy_state);
+
+    let body = serde_json::json!({
+        "model": "claude-3-5-sonnet-20241022",
+        "stream": true,
+        "max_tokens": 100,
+        "messages": [{"role":"user","content":"hi"}]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-stream-kill")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+
+    // Cancel after 100ms.
+    let ks = kill_switch.clone();
+    let aid = agent_id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        ks.cancel(&aid, "test-kill".into());
+    });
+
+    let started = std::time::Instant::now();
+    let resp = app.oneshot(req).await.unwrap();
+    let _ = resp.into_body().collect().await.unwrap().to_bytes();
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < std::time::Duration::from_millis(350),
+        "p99 mid-stream cancel target: {elapsed:?}"
+    );
+
+    // Wait for the post-stream audit row with outcome = kill_switched.
+    let row = wait_for_outcome(&pool, "kill_switched", std::time::Duration::from_millis(500))
+        .await
+        .expect("kill_switched audit row should appear after mid-stream cancel");
+    let (outcome, decision, _binding_caps) = row;
+    assert_eq!(outcome, "kill_switched");
+    assert_eq!(decision, "kill_switched");
+}

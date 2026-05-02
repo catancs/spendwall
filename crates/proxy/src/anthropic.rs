@@ -294,22 +294,28 @@ pub(crate) async fn serve(
         let upstream_headers = upstream_resp.headers().clone();
         let bytes_stream = upstream_resp.bytes_stream();
 
+        // Wrap the upstream bytes stream in the cancel-aware passthrough so
+        // a kill-switch or client disconnect is detected and recorded.
+        let kill_token = s.kill_switch.token_for(&agent_id);
+        let (cancellable, outcome_rx) =
+            crate::cancellation::cancel_aware_passthrough(bytes_stream, kill_token);
+
         let audit_tx = s.audit_tx.clone();
         let events = s.events.clone();
-        let ctx = crate::audit_emit::StreamingAuditCtx {
-            agent_id: agent_id.clone(),
-            request_id: request_id.clone(),
-            provider: provider.to_string(),
-            model: preview.model.clone(),
-            tags: meta.tags.clone(),
-            pricing: pricing.clone(),
-            default_decision_str: decision_str(&decision),
-            binding_caps: collect_binding_caps(&decision),
-            approval_audit_override,
-            started,
-            estimated_cents,
-            upstream_status: status,
-        };
+        // Capture all ctx fields now; `cancel_outcome` is received inside the
+        // spawned finalizer from `outcome_rx` after the stream drains.
+        let ctx_agent_id = agent_id.clone();
+        let ctx_request_id = request_id.clone();
+        let ctx_provider = provider.to_string();
+        let ctx_model = preview.model.clone();
+        let ctx_tags = meta.tags.clone();
+        let ctx_pricing = pricing.clone();
+        let ctx_default_decision_str = decision_str(&decision);
+        let ctx_binding_caps = collect_binding_caps(&decision);
+        let ctx_approval_audit_override = approval_audit_override;
+        let ctx_started = started;
+        let ctx_estimated_cents = estimated_cents;
+        let ctx_upstream_status = status;
 
         // 120s is an upper bound on the post-stream finalizer's wait. The
         // reqwest client at the top of this fn already enforces a 60s
@@ -325,12 +331,32 @@ pub(crate) async fn serve(
         let response_body = match provider {
             "anthropic" => {
                 let (passthrough, mut usage_rx) =
-                    crate::streaming::passthrough_anthropic(bytes_stream);
+                    crate::streaming::passthrough_anthropic(cancellable);
+                let mut outcome_rx = outcome_rx;
                 tokio::spawn(async move {
                     let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
                         .await
                         .ok()
                         .flatten();
+                    let cancel_outcome = outcome_rx
+                        .recv()
+                        .await
+                        .unwrap_or(crate::cancellation::CancelOutcome::Completed { bytes_seen: 0 });
+                    let ctx = crate::audit_emit::StreamingAuditCtx {
+                        agent_id: ctx_agent_id,
+                        request_id: ctx_request_id,
+                        provider: ctx_provider,
+                        model: ctx_model,
+                        tags: ctx_tags,
+                        pricing: ctx_pricing,
+                        default_decision_str: ctx_default_decision_str,
+                        binding_caps: ctx_binding_caps,
+                        approval_audit_override: ctx_approval_audit_override,
+                        started: ctx_started,
+                        estimated_cents: ctx_estimated_cents,
+                        upstream_status: ctx_upstream_status,
+                        cancel_outcome,
+                    };
                     crate::audit_emit::emit_streaming_audit(&audit_tx, &events, ctx, usage_opt)
                         .await;
                 });
@@ -338,12 +364,32 @@ pub(crate) async fn serve(
             }
             "openai" => {
                 let (passthrough, mut usage_rx) =
-                    crate::streaming::passthrough_openai(bytes_stream);
+                    crate::streaming::passthrough_openai(cancellable);
+                let mut outcome_rx = outcome_rx;
                 tokio::spawn(async move {
                     let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
                         .await
                         .ok()
                         .flatten();
+                    let cancel_outcome = outcome_rx
+                        .recv()
+                        .await
+                        .unwrap_or(crate::cancellation::CancelOutcome::Completed { bytes_seen: 0 });
+                    let ctx = crate::audit_emit::StreamingAuditCtx {
+                        agent_id: ctx_agent_id,
+                        request_id: ctx_request_id,
+                        provider: ctx_provider,
+                        model: ctx_model,
+                        tags: ctx_tags,
+                        pricing: ctx_pricing,
+                        default_decision_str: ctx_default_decision_str,
+                        binding_caps: ctx_binding_caps,
+                        approval_audit_override: ctx_approval_audit_override,
+                        started: ctx_started,
+                        estimated_cents: ctx_estimated_cents,
+                        upstream_status: ctx_upstream_status,
+                        cancel_outcome,
+                    };
                     crate::audit_emit::emit_streaming_audit_openai(
                         &audit_tx, &events, ctx, usage_opt,
                     )
