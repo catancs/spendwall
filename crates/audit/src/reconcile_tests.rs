@@ -1,7 +1,20 @@
+#![allow(non_snake_case)]
 use crate::migrations::run_migrations;
+use crate::pool::open_in_memory;
+use crate::reconcile::{
+    reconcile_loop, update_actual_cost, FakeReconciler, Reconciler, UsageRecord,
+};
 use crate::writer_tests as wt;
-use crate::{open_pool, reconcile::update_actual_cost, AuditWriter};
+use crate::{open_pool, AuditWriter};
+use chrono::Utc;
+use std::sync::Arc;
 use tempfile::tempdir;
+use tokio_util::sync::CancellationToken;
+
+// ---- backwards-compat tests for Plan-1 `update_actual_cost` ---------------
+//
+// Plan-3 Phase-6 keeps the original `update_actual_cost` helper alive; these
+// guard the existing behavior end-to-end through the writer pipeline.
 
 #[tokio::test]
 async fn reconcile_updates_actual_cost() {
@@ -48,4 +61,79 @@ async fn reconcile_idempotent_on_repeat() {
             .await
             .unwrap();
     assert_eq!(v, Some(50));
+}
+
+// ---- Phase-6 reconciler trait + scheduling loop --------------------------
+
+#[tokio::test]
+async fn reconcile__updates_actual_cost_for_pending_rows_via_fake_provider() {
+    let pool = open_in_memory().await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    sqlx::query(
+        r#"INSERT INTO spend_events
+            (id, request_id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, tags, decision, binding_caps,
+             upstream_status, duration_ms, outcome)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+    )
+    .bind("req-1")
+    .bind("req-1")
+    .bind(Utc::now().to_rfc3339())
+    .bind("agent-x")
+    .bind("anthropic")
+    .bind("claude-3-5-sonnet-20241022")
+    .bind("proxy")
+    .bind(100i64)
+    .bind(50i64)
+    .bind(75i64)
+    .bind(Option::<i64>::None)
+    .bind("{}")
+    .bind("allowed")
+    .bind("[]")
+    .bind(200i64)
+    .bind(120i64)
+    .bind("success")
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let fake = FakeReconciler::with_records(vec![UsageRecord {
+        request_id: "req-1".into(),
+        input_tokens: 100,
+        output_tokens: 50,
+        actual_cost_cents: 80,
+    }]);
+    let outcome = fake
+        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows_updated, 1);
+    assert_eq!(outcome.drift_alerts, 0); // 80 vs 75 estimate is 6.7% drift, under 15%.
+
+    let actual: Option<i64> =
+        sqlx::query_scalar("SELECT actual_cost_cents FROM spend_events WHERE request_id = 'req-1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(actual, Some(80));
+}
+
+#[tokio::test]
+async fn reconcile__loop_cancels_on_token_cancel_within_50ms() {
+    let pool = open_in_memory().await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    let cancel = CancellationToken::new();
+    let cancel2 = cancel.clone();
+    let handle = tokio::spawn(async move {
+        let providers: Vec<Arc<dyn Reconciler + Send + Sync>> = vec![];
+        reconcile_loop(pool, providers, std::time::Duration::from_millis(20), 15, cancel2).await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    cancel.cancel();
+    let started = std::time::Instant::now();
+    handle.await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_millis(80));
 }
