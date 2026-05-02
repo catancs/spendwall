@@ -43,11 +43,7 @@ pub struct UdsSnapshotClient {
 
 impl UdsSnapshotClient {
     pub fn new(uds_path: PathBuf, bearer: String) -> Self {
-        Self {
-            uds_path,
-            bearer,
-            client: hyper_util::client::legacy::Client::unix(),
-        }
+        Self { uds_path, bearer, client: hyper_util::client::legacy::Client::unix() }
     }
 
     async fn get(&self, path_and_query: &str) -> Result<(http::StatusCode, bytes::Bytes)> {
@@ -58,18 +54,10 @@ impl UdsSnapshotClient {
             .header("authorization", format!("Bearer {}", self.bearer))
             .body(Full::new(bytes::Bytes::new()))
             .with_context(|| "build GET request")?;
-        let resp = self
-            .client
-            .request(req)
-            .await
-            .with_context(|| format!("daemon UDS call to {path_and_query}"))?;
+        let resp =
+            self.client.request(req).await.with_context(|| format!("daemon UDS call to {path_and_query}"))?;
         let status = resp.status();
-        let body = resp
-            .into_body()
-            .collect()
-            .await
-            .with_context(|| "read response body")?
-            .to_bytes();
+        let body = resp.into_body().collect().await.with_context(|| "read response body")?.to_bytes();
         Ok((status, body))
     }
 }
@@ -84,8 +72,8 @@ impl SnapshotClient for UdsSnapshotClient {
                 String::from_utf8_lossy(&body)
             ));
         }
-        let v: serde_json::Value = serde_json::from_slice(&body)
-            .with_context(|| "parse /v1/policy/snapshot JSON")?;
+        let v: serde_json::Value =
+            serde_json::from_slice(&body).with_context(|| "parse /v1/policy/snapshot JSON")?;
         Ok(v)
     }
 
@@ -93,20 +81,13 @@ impl SnapshotClient for UdsSnapshotClient {
         // Query string is constructed manually rather than via `url::Url` to
         // avoid pulling in a transitive dep just for percent-encoding two
         // short identifiers (provider + model are ASCII tokens).
-        let q = format!(
-            "/v1/pricing/lookup?provider={}&model={}",
-            urlencode(provider),
-            urlencode(model)
-        );
+        let q = format!("/v1/pricing/lookup?provider={}&model={}", urlencode(provider), urlencode(model));
         let (status, body) = self.get(&q).await?;
         if status == http::StatusCode::NOT_FOUND {
             return Ok(None);
         }
         if !status.is_success() {
-            return Err(anyhow!(
-                "daemon returned {status} for {q}: {}",
-                String::from_utf8_lossy(&body)
-            ));
+            return Err(anyhow!("daemon returned {status} for {q}: {}", String::from_utf8_lossy(&body)));
         }
         #[derive(serde::Deserialize)]
         struct Resp {
@@ -183,9 +164,10 @@ impl SnapshotClient for FakeSnapshotClient {
         if let Some(m) = &self.fail_with {
             return Err(anyhow!(m.clone()));
         }
-        Ok(self.snapshot.clone().unwrap_or_else(|| {
-            serde_json::json!({"caps": [], "kill_switch_global": false})
-        }))
+        Ok(self
+            .snapshot
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({"caps": [], "kill_switch_global": false})))
     }
 
     async fn lookup_price(&self, provider: &str, model: &str) -> Result<Option<PriceRow>> {

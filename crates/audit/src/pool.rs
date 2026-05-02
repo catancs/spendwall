@@ -22,8 +22,6 @@ pub async fn open_pool(path: &Path) -> Result<SqlitePool, sqlx::Error> {
 /// a fresh database. The pool is capped at 1 connection so all queries see
 /// the same in-memory state.
 pub async fn open_in_memory() -> Result<SqlitePool, sqlx::Error> {
-    let opts = SqliteConnectOptions::from_str("sqlite::memory:")?
-        .create_if_missing(true)
-        .foreign_keys(true);
+    let opts = SqliteConnectOptions::from_str("sqlite::memory:")?.create_if_missing(true).foreign_keys(true);
     SqlitePoolOptions::new().max_connections(1).connect_with(opts).await
 }

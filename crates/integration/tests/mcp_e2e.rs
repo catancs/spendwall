@@ -18,9 +18,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 fn mcp_binary_path() -> std::path::PathBuf {
     let exe_name = if cfg!(windows) { "spendwall-mcp.exe" } else { "spendwall-mcp" };
     // Honor CARGO_TARGET_DIR if set; otherwise default to <workspace>/target.
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
+    let target_dir =
+        std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| {
             let mut p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             p.pop(); // crates/integration → crates
             p.pop(); // crates → workspace root
@@ -42,7 +41,10 @@ struct McpProc {
 impl McpProc {
     async fn spawn(uds_path: &std::path::Path, bearer: &str) -> Self {
         let bin = mcp_binary_path();
-        assert!(bin.exists(), "spendwall-mcp binary not built at {bin:?} — run `cargo build --bin spendwall-mcp` first");
+        assert!(
+            bin.exists(),
+            "spendwall-mcp binary not built at {bin:?} — run `cargo build --bin spendwall-mcp` first"
+        );
         let mut cmd = tokio::process::Command::new(&bin);
         cmd.env("SPENDWALL_UDS_PATH", uds_path)
             .env("SPENDWALL_BEARER", bearer)
@@ -204,16 +206,9 @@ async fn mcp_e2e__get_remaining_budget_round_trip_via_daemon() {
     let mut p = McpProc::spawn(&d.uds_path, &d.bearer).await;
     initialize(&mut p).await;
 
-    let id = p
-        .send(
-            "tools/call",
-            json!({"name": "get_remaining_budget", "arguments": {}}),
-        )
-        .await;
+    let id = p.send("tools/call", json!({"name": "get_remaining_budget", "arguments": {}})).await;
     let resp = p.recv_response(id).await;
-    let text = resp["result"]["content"][0]["text"]
-        .as_str()
-        .expect("text content");
+    let text = resp["result"]["content"][0]["text"].as_str().expect("text content");
     let parsed: Value = serde_json::from_str(text).expect("snapshot result is JSON");
     assert_eq!(parsed["caps"][0]["id"], "daily");
     assert_eq!(parsed["caps"][0]["remaining_cents"], 10_000);

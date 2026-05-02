@@ -1,9 +1,7 @@
 #![allow(non_snake_case)]
 use crate::migrations::run_migrations;
 use crate::pool::open_in_memory;
-use crate::reconcile::{
-    reconcile_loop, update_actual_cost, FakeReconciler, Reconciler, UsageRecord,
-};
+use crate::reconcile::{reconcile_loop, update_actual_cost, FakeReconciler, Reconciler, UsageRecord};
 use crate::writer_tests as wt;
 use crate::{open_pool, AuditWriter};
 use chrono::Utc;
@@ -104,10 +102,7 @@ async fn reconcile__updates_actual_cost_for_pending_rows_via_fake_provider() {
         output_tokens: 50,
         actual_cost_cents: 80,
     }]);
-    let outcome = fake
-        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
-        .await
-        .unwrap();
+    let outcome = fake.reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1)).await.unwrap();
     assert_eq!(outcome.rows_updated, 1);
     assert_eq!(outcome.drift_alerts, 0); // 80 vs 75 estimate is 6.7% drift, under 15%.
 
@@ -144,10 +139,7 @@ async fn reconcile_openai__compares_daemon_total_to_usage_api_and_alerts_on_drif
     .unwrap();
 
     let r = OpenAIReconciler::new(upstream.uri(), "sk-fake".into(), 15);
-    let outcome = r
-        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(2))
-        .await
-        .unwrap();
+    let outcome = r.reconcile_window(&pool, Utc::now() - chrono::Duration::hours(2)).await.unwrap();
     assert_eq!(outcome.rows_updated, 0);
     assert!(outcome.drift_alerts >= 1, "150 daemon vs 200 upstream = 33% drift, alerts");
 }
@@ -178,10 +170,7 @@ async fn reconcile_anthropic__flags_rows_older_than_grace_with_null_actual() {
     .unwrap();
 
     let r = AnthropicReconciler::new(std::time::Duration::from_secs(300));
-    let outcome = r
-        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
-        .await
-        .unwrap();
+    let outcome = r.reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1)).await.unwrap();
     assert_eq!(outcome.rows_updated, 0);
     assert_eq!(outcome.drift_alerts, 1, "old null actual triggers drift alert");
 }
@@ -214,10 +203,7 @@ async fn reconcile_anthropic__does_not_alert_on_blocked_outcome() {
     .unwrap();
 
     let r = AnthropicReconciler::new(std::time::Duration::from_secs(300));
-    let outcome = r
-        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
-        .await
-        .unwrap();
+    let outcome = r.reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1)).await.unwrap();
     assert_eq!(outcome.drift_alerts, 0, "cap_blocked rows must not fire a drift alert");
 }
 

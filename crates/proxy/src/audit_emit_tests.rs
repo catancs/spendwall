@@ -1,5 +1,7 @@
 #![allow(non_snake_case)]
-use super::audit_emit::{emit_blocked_audit, emit_streaming_audit, emit_unreachable_audit, StreamingAuditCtx};
+use super::audit_emit::{
+    emit_blocked_audit, emit_streaming_audit, emit_unreachable_audit, StreamingAuditCtx,
+};
 use crate::cancellation::CancelOutcome;
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_core::{ids::AgentId, ids::CapId, Outcome, Source};
@@ -114,10 +116,8 @@ async fn emit_streaming_audit__kill_switched_uses_partial_cost_estimate() {
     let ctx = make_streaming_ctx(CancelOutcome::KillSwitched { bytes_seen: 400 }, 0);
     let pricing = test_pricing();
     let expected_output_tok: i64 = 100;
-    let expected_cents = pricing
-        .lookup("anthropic", "claude-test")
-        .unwrap()
-        .estimate_cents(0, expected_output_tok);
+    let expected_cents =
+        pricing.lookup("anthropic", "claude-test").unwrap().estimate_cents(0, expected_output_tok);
 
     emit_streaming_audit(&tx, &events, ctx, None).await;
 
@@ -136,10 +136,8 @@ async fn emit_streaming_audit__client_dropped_maps_to_outcome_and_decision() {
     let ctx = make_streaming_ctx(CancelOutcome::ClientDropped { bytes_seen: 200 }, 0);
     let pricing = test_pricing();
     let expected_output_tok: i64 = 50;
-    let expected_cents = pricing
-        .lookup("anthropic", "claude-test")
-        .unwrap()
-        .estimate_cents(0, expected_output_tok);
+    let expected_cents =
+        pricing.lookup("anthropic", "claude-test").unwrap().estimate_cents(0, expected_output_tok);
 
     emit_streaming_audit(&tx, &events, ctx, None).await;
 

@@ -2,8 +2,7 @@ use crate::shutdown::{wait_for_signal, ShutdownToken};
 use anyhow::{Context, Result};
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{
-    open_pool, reconcile_loop, AnthropicReconciler, AuditQuery, AuditWriter, OpenAIReconciler,
-    Reconciler,
+    open_pool, reconcile_loop, AnthropicReconciler, AuditQuery, AuditWriter, OpenAIReconciler, Reconciler,
 };
 use spendwall_config::watcher::PricingWatcher;
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
@@ -104,9 +103,7 @@ async fn run_until(
         let interval = std::time::Duration::from_secs(cfg.reconciliation.interval_secs);
         let drift_pct = cfg.reconciliation.estimate_drift_alert_pct;
         let mut providers: Vec<Arc<dyn Reconciler + Send + Sync>> = Vec::new();
-        providers.push(Arc::new(AnthropicReconciler::new(
-            std::time::Duration::from_secs(300),
-        )));
+        providers.push(Arc::new(AnthropicReconciler::new(std::time::Duration::from_secs(300))));
         if let Ok(api_key) = std::env::var("OPENAI_API_KEY") {
             if !api_key.is_empty() {
                 let usage_base = cfg

@@ -89,10 +89,7 @@ where
             if let Ok(parsed) = serde_json::from_str::<Wire>(&ev.data) {
                 if let Some(u) = parsed.usage {
                     let _ = usage_tx
-                        .send(AnthropicUsage {
-                            input_tokens: u.input_tokens,
-                            output_tokens: u.output_tokens,
-                        })
+                        .send(AnthropicUsage { input_tokens: u.input_tokens, output_tokens: u.output_tokens })
                         .await;
                     return;
                 }

@@ -33,12 +33,7 @@ async fn handle_estimate_cost__returns_cents_using_pricing_table() {
     // 1000 input -> ceil(1000*300/1000) = 300c.
     // 500 output -> ceil(500*1500/1000) = 750c.
     // Total = 1050c. (Plan-3 sample assertion was looser; keep ours exact.)
-    let client = FakeSnapshotClient::with_pricing_for(
-        "anthropic",
-        "claude-3-5-sonnet-20241022",
-        300,
-        1500,
-    );
+    let client = FakeSnapshotClient::with_pricing_for("anthropic", "claude-3-5-sonnet-20241022", 300, 1500);
     let out = handle_estimate_cost(&client, "anthropic", "claude-3-5-sonnet-20241022", 1000, Some(500))
         .await
         .unwrap();

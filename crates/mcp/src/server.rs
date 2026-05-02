@@ -21,8 +21,8 @@ use anyhow::{anyhow, Context, Result};
 use rmcp::{
     handler::server::tool::{cached_schema_for_type, parse_json_object},
     model::{
-        CallToolRequestParam, CallToolResult, Content, Implementation, JsonObject,
-        ListToolsResult, PaginatedRequestParam, ServerCapabilities, ServerInfo, Tool,
+        CallToolRequestParam, CallToolResult, Content, Implementation, JsonObject, ListToolsResult,
+        PaginatedRequestParam, ServerCapabilities, ServerInfo, Tool,
     },
     service::{RequestContext, RoleServer},
     transport::stdio,
@@ -88,11 +88,7 @@ impl SpendwallMcpService {
         ]
     }
 
-    async fn dispatch_tool(
-        &self,
-        name: &str,
-        args: Option<JsonObject>,
-    ) -> Result<CallToolResult, McpError> {
+    async fn dispatch_tool(&self, name: &str, args: Option<JsonObject>) -> Result<CallToolResult, McpError> {
         match name {
             "get_remaining_budget" => {
                 // agent_id is currently ignored, but we still parse so
@@ -107,9 +103,8 @@ impl SpendwallMcpService {
                 }
             }
             "estimate_cost" => {
-                let args = args.ok_or_else(|| {
-                    McpError::invalid_params("estimate_cost requires arguments", None)
-                })?;
+                let args =
+                    args.ok_or_else(|| McpError::invalid_params("estimate_cost requires arguments", None))?;
                 let parsed: EstimateCostArgs = parse_json_object(args)?;
                 match handle_estimate_cost(
                     &*self.client,
@@ -127,10 +122,7 @@ impl SpendwallMcpService {
                     Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
                 }
             }
-            other => Err(McpError::invalid_params(
-                format!("unknown tool: {other}"),
-                None,
-            )),
+            other => Err(McpError::invalid_params(format!("unknown tool: {other}"), None)),
         }
     }
 }
@@ -180,20 +172,11 @@ impl ServerHandler for SpendwallMcpService {
 /// as `anyhow::Error` so the binary `main` can print a helpful diagnostic.
 pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String) -> Result<()> {
     if !uds_path.exists() {
-        return Err(anyhow!(
-            "SDK UDS not found at {} — is `spendwall daemon` running?",
-            uds_path.display()
-        ));
+        return Err(anyhow!("SDK UDS not found at {} — is `spendwall daemon` running?", uds_path.display()));
     }
     let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
     let service = SpendwallMcpService::new(client);
-    let running = service
-        .serve(stdio())
-        .await
-        .with_context(|| "rmcp serve over stdio")?;
-    running
-        .waiting()
-        .await
-        .with_context(|| "rmcp service join")?;
+    let running = service.serve(stdio()).await.with_context(|| "rmcp serve over stdio")?;
+    running.waiting().await.with_context(|| "rmcp service join")?;
     Ok(())
 }

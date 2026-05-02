@@ -77,10 +77,7 @@ impl Reconciler for OpenAIReconciler {
         // Per-tick client build is acceptable here — the loop ticks every
         // 30s by default, not per request. Hoisting into a struct field
         // would just cost a `Mutex<Client>` for no measurable win.
-        let client = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-        {
+        let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
             Ok(c) => c,
             Err(e) => {
                 warn!(error = %e, "openai reconcile: reqwest build failed");
@@ -89,12 +86,7 @@ impl Reconciler for OpenAIReconciler {
         };
 
         let url = format!("{}/v1/usage", self.usage_base.trim_end_matches('/'));
-        let resp = match client
-            .get(&url)
-            .bearer_auth(&self.api_key)
-            .send()
-            .await
-        {
+        let resp = match client.get(&url).bearer_auth(&self.api_key).send().await {
             Ok(r) => r,
             Err(e) => {
                 warn!(error = %e, "openai reconcile: GET /v1/usage failed");
@@ -122,18 +114,9 @@ impl Reconciler for OpenAIReconciler {
             }
         };
 
-        let upstream_total: i64 = body
-            .data
-            .iter()
-            .filter_map(|b| b.total_cost_cents_estimate)
-            .sum();
+        let upstream_total: i64 = body.data.iter().filter_map(|b| b.total_cost_cents_estimate).sum();
 
-        debug!(
-            daemon_total,
-            upstream_total,
-            buckets = body.data.len(),
-            "openai reconcile: tallies"
-        );
+        debug!(daemon_total, upstream_total, buckets = body.data.len(), "openai reconcile: tallies");
 
         if upstream_total == 0 {
             // Upstream has nothing to compare against (e.g. test acct, or
@@ -152,10 +135,7 @@ impl Reconciler for OpenAIReconciler {
             outcome.drift_alerts += 1;
         }
 
-        let _ = body
-            .data
-            .first()
-            .and_then(|b| b.aggregation_timestamp); // touch to keep field used.
+        let _ = body.data.first().and_then(|b| b.aggregation_timestamp); // touch to keep field used.
         Ok(outcome)
     }
 }

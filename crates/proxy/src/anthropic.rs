@@ -210,7 +210,10 @@ pub(crate) async fn serve(
     // body on any JSON-parse error so we never block a request the buffered
     // path would have served.
     let upstream_body: Vec<u8> = if preview.stream && provider == "openai" {
-        crate::body::inject_openai_include_usage(&body).unwrap_or_else(|e| { tracing::warn!(error = %e, "inject_openai_include_usage failed; forwarding original body"); body.to_vec() })
+        crate::body::inject_openai_include_usage(&body).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "inject_openai_include_usage failed; forwarding original body");
+            body.to_vec()
+        })
     } else {
         body.to_vec()
     };
@@ -330,14 +333,11 @@ pub(crate) async fn serve(
 
         let response_body = match provider {
             "anthropic" => {
-                let (passthrough, mut usage_rx) =
-                    crate::streaming::passthrough_anthropic(cancellable);
+                let (passthrough, mut usage_rx) = crate::streaming::passthrough_anthropic(cancellable);
                 let mut outcome_rx = outcome_rx;
                 tokio::spawn(async move {
-                    let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
-                        .await
-                        .ok()
-                        .flatten();
+                    let usage_opt =
+                        tokio::time::timeout(finalize_timeout, usage_rx.recv()).await.ok().flatten();
                     let cancel_outcome = outcome_rx
                         .recv()
                         .await
@@ -357,20 +357,16 @@ pub(crate) async fn serve(
                         upstream_status: ctx_upstream_status,
                         cancel_outcome,
                     };
-                    crate::audit_emit::emit_streaming_audit(&audit_tx, &events, ctx, usage_opt)
-                        .await;
+                    crate::audit_emit::emit_streaming_audit(&audit_tx, &events, ctx, usage_opt).await;
                 });
                 Body::from_stream(passthrough)
             }
             "openai" => {
-                let (passthrough, mut usage_rx) =
-                    crate::streaming::passthrough_openai(cancellable);
+                let (passthrough, mut usage_rx) = crate::streaming::passthrough_openai(cancellable);
                 let mut outcome_rx = outcome_rx;
                 tokio::spawn(async move {
-                    let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
-                        .await
-                        .ok()
-                        .flatten();
+                    let usage_opt =
+                        tokio::time::timeout(finalize_timeout, usage_rx.recv()).await.ok().flatten();
                     let cancel_outcome = outcome_rx
                         .recv()
                         .await
@@ -390,10 +386,7 @@ pub(crate) async fn serve(
                         upstream_status: ctx_upstream_status,
                         cancel_outcome,
                     };
-                    crate::audit_emit::emit_streaming_audit_openai(
-                        &audit_tx, &events, ctx, usage_opt,
-                    )
-                    .await;
+                    crate::audit_emit::emit_streaming_audit_openai(&audit_tx, &events, ctx, usage_opt).await;
                 });
                 Body::from_stream(passthrough)
             }

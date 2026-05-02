@@ -136,9 +136,10 @@ async fn emit_streaming_audit_inner(
             // Set output_tokens to match the cents estimate so the row is internally consistent
             // (output_tokens=NULL ↔ actual_cost_cents=NULL). The reconciler will overwrite both later.
             let partial_output_tokens = (bytes_seen / 4) as i64;
-            let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
-                p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
-            });
+            let partial_cents = ctx
+                .pricing
+                .lookup(&ctx.provider, &ctx.model)
+                .map(|p| p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens));
             ("kill_switched".to_string(), Outcome::KillSwitched, partial_cents, Some(partial_output_tokens))
         }
         CancelOutcome::ClientDropped { bytes_seen } => {
@@ -146,17 +147,23 @@ async fn emit_streaming_audit_inner(
             // Set output_tokens to match the cents estimate so the row is internally consistent
             // (output_tokens=NULL ↔ actual_cost_cents=NULL). The reconciler will overwrite both later.
             let partial_output_tokens = (bytes_seen / 4) as i64;
-            let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
-                p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
-            });
-            ("client_cancelled".to_string(), Outcome::ClientCancelled, partial_cents, Some(partial_output_tokens))
+            let partial_cents = ctx
+                .pricing
+                .lookup(&ctx.provider, &ctx.model)
+                .map(|p| p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens));
+            (
+                "client_cancelled".to_string(),
+                Outcome::ClientCancelled,
+                partial_cents,
+                Some(partial_output_tokens),
+            )
         }
         CancelOutcome::Completed { .. } => {
             // Normal completion: use existing success/upstream-error mapping.
             let cents = if success {
-                ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
-                    p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0))
-                })
+                ctx.pricing
+                    .lookup(&ctx.provider, &ctx.model)
+                    .map(|p| p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0)))
             } else {
                 None
             };

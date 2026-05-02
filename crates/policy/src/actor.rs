@@ -6,12 +6,28 @@ use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 
 pub enum PolicyCommand {
-    Evaluate { req: SpendRequest, reply: oneshot::Sender<PolicyDecision> },
-    ReplaceState { state: PolicyState, reply: oneshot::Sender<()> },
-    KillSwitchGlobal { on: bool, reason: String, reply: oneshot::Sender<()> },
-    Reconcile { cap_id: CapId, key: crate::counter::EntryKey, actual_cents: i64 },
+    Evaluate {
+        req: SpendRequest,
+        reply: oneshot::Sender<PolicyDecision>,
+    },
+    ReplaceState {
+        state: PolicyState,
+        reply: oneshot::Sender<()>,
+    },
+    KillSwitchGlobal {
+        on: bool,
+        reason: String,
+        reply: oneshot::Sender<()>,
+    },
+    Reconcile {
+        cap_id: CapId,
+        key: crate::counter::EntryKey,
+        actual_cents: i64,
+    },
     /// Read-only projection of state + counters for MCP/panel callers.
-    Snapshot { reply: oneshot::Sender<SerializableSnapshot> },
+    Snapshot {
+        reply: oneshot::Sender<SerializableSnapshot>,
+    },
 }
 
 #[derive(Clone)]
@@ -76,10 +92,8 @@ impl PolicyEngine {
                                 }
                             })
                             .collect();
-                        let snapshot = SerializableSnapshot {
-                            caps,
-                            kill_switch_global: state.kill_switch_global,
-                        };
+                        let snapshot =
+                            SerializableSnapshot { caps, kill_switch_global: state.kill_switch_global };
                         let _ = reply.send(snapshot);
                     }
                 }
@@ -117,10 +131,7 @@ impl PolicyEngine {
     /// `get_remaining_budget` tool.
     pub async fn snapshot(&self) -> Result<SerializableSnapshot, PolicyError> {
         let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(PolicyCommand::Snapshot { reply })
-            .await
-            .map_err(|_| PolicyError::MailboxClosed)?;
+        self.tx.send(PolicyCommand::Snapshot { reply }).await.map_err(|_| PolicyError::MailboxClosed)?;
         rx.await.map_err(|_| PolicyError::MailboxClosed)
     }
 }

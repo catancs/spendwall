@@ -206,10 +206,7 @@ async fn openai__streaming_passes_bytes_and_audits_usage() {
 
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(
-        resp.headers().get("content-type").unwrap().to_str().unwrap(),
-        "text/event-stream"
-    );
+    assert_eq!(resp.headers().get("content-type").unwrap().to_str().unwrap(), "text/event-stream");
 
     // SHA256 byte-fidelity check — the proxy must not modify SSE bytes.
     let collected = resp.into_body().collect().await.unwrap().to_bytes();

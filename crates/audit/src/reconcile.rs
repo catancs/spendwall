@@ -73,11 +73,7 @@ pub trait Reconciler {
 /// shipped this as the public reconciliation surface; Plan-3 keeps it for
 /// backwards compatibility and as the canonical write path inside
 /// `FakeReconciler` and other per-request reconcilers.
-pub async fn update_actual_cost(
-    pool: &AuditPool,
-    request_id: &str,
-    cents: i64,
-) -> Result<(), sqlx::Error> {
+pub async fn update_actual_cost(pool: &AuditPool, request_id: &str, cents: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE spend_events SET actual_cost_cents = ? WHERE request_id = ?")
         .bind(cents)
         .bind(request_id)
@@ -122,12 +118,11 @@ impl Reconciler for FakeReconciler {
         let mut outcome = ReconcileOutcome::default();
         for r in records {
             // Pull the original estimate so we can compute drift.
-            let estimated: Option<i64> = sqlx::query_scalar(
-                "SELECT estimated_cost_cents FROM spend_events WHERE request_id = ?",
-            )
-            .bind(&r.request_id)
-            .fetch_optional(pool)
-            .await?;
+            let estimated: Option<i64> =
+                sqlx::query_scalar("SELECT estimated_cost_cents FROM spend_events WHERE request_id = ?")
+                    .bind(&r.request_id)
+                    .fetch_optional(pool)
+                    .await?;
             let Some(estimated) = estimated else { continue };
 
             update_actual_cost(pool, &r.request_id, r.actual_cost_cents).await?;

@@ -1,7 +1,6 @@
 #![allow(non_snake_case)]
 use super::body::{
-    extract_model_from_anthropic, extract_model_from_openai, extract_openai_text,
-    inject_openai_include_usage,
+    extract_model_from_anthropic, extract_model_from_openai, extract_openai_text, inject_openai_include_usage,
 };
 
 #[test]

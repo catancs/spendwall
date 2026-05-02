@@ -25,6 +25,8 @@ mod audit_emit_tests;
 #[cfg(test)]
 mod body_tests;
 #[cfg(test)]
+mod cancellation_tests;
+#[cfg(test)]
 mod header_tests;
 #[cfg(test)]
 mod openai_tests;
@@ -32,7 +34,5 @@ mod openai_tests;
 mod responses_tests;
 #[cfg(test)]
 mod server_tests;
-#[cfg(test)]
-mod cancellation_tests;
 #[cfg(test)]
 mod streaming_tests;

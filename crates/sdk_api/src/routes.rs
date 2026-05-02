@@ -181,10 +181,7 @@ async fn policy_snapshot(State(s): State<SdkApiState>, headers: HeaderMap) -> Re
     }
     match s.policy.snapshot().await {
         Ok(snap) => Json(snap).into_response(),
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"policy_unavailable"})),
-        )
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error":"policy_unavailable"})))
             .into_response(),
     }
 }
@@ -203,10 +200,7 @@ async fn pricing_lookup(
     let provider = q.get("provider").map(String::as_str).unwrap_or_default();
     let model = q.get("model").map(String::as_str).unwrap_or_default();
     if provider.is_empty() || model.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"missing_provider_or_model"})),
-        )
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":"missing_provider_or_model"})))
             .into_response();
     }
     let pricing = s.pricing.snapshot();
@@ -218,11 +212,7 @@ async fn pricing_lookup(
             "output_cents_per_1k": p.output_cents_per_1k,
         }))
         .into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error":"unknown_model"})),
-        )
-            .into_response(),
+        None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"unknown_model"}))).into_response(),
     }
 }
 

@@ -24,9 +24,8 @@ async fn main() -> anyhow::Result<()> {
         "SPENDWALL_UDS_PATH not set — point this at the daemon's SDK UDS \
         (e.g. ~/.spendwall/spendwall.sock)",
     )?;
-    let bearer = std::env::var("SPENDWALL_BEARER").context(
-        "SPENDWALL_BEARER not set — copy the token from ~/.spendwall/auth.toml",
-    )?;
+    let bearer = std::env::var("SPENDWALL_BEARER")
+        .context("SPENDWALL_BEARER not set — copy the token from ~/.spendwall/auth.toml")?;
 
     let uds_path = PathBuf::from(shellexpand::tilde(&uds_path).into_owned());
     spendwall_mcp::server::run_stdio(uds_path, bearer).await

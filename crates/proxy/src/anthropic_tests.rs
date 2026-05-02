@@ -582,10 +582,7 @@ async fn anthropic__streaming_response_passes_through_bytes_and_audits_usage() {
 
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(
-        resp.headers().get("content-type").unwrap().to_str().unwrap(),
-        "text/event-stream"
-    );
+    assert_eq!(resp.headers().get("content-type").unwrap().to_str().unwrap(), "text/event-stream");
 
     let collected = resp.into_body().collect().await.unwrap().to_bytes();
     let mut h = Sha256::new();
@@ -719,10 +716,7 @@ async fn anthropic__upstream_unreachable_emits_audit_row() {
 /// Spin up a minimal axum server that emits `chunk_count` SSE chunks, each
 /// separated by `delay`, so the stream takes much longer than our kill-switch
 /// fire time. Returns the bound address as a `http://...` URL.
-async fn spawn_slow_sse_upstream(
-    chunk_count: usize,
-    delay: std::time::Duration,
-) -> String {
+async fn spawn_slow_sse_upstream(chunk_count: usize, delay: std::time::Duration) -> String {
     use axum::response::sse::{Event, KeepAlive, Sse};
     use axum::routing::post;
     use futures_util::stream;
@@ -795,10 +789,7 @@ async fn anthropic__streaming_kill_switch_aborts_within_250ms_and_audits_kill_sw
     let _ = resp.into_body().collect().await.unwrap().to_bytes();
     let elapsed = started.elapsed();
 
-    assert!(
-        elapsed < std::time::Duration::from_millis(350),
-        "p99 mid-stream cancel target: {elapsed:?}"
-    );
+    assert!(elapsed < std::time::Duration::from_millis(350), "p99 mid-stream cancel target: {elapsed:?}");
 
     // Wait for the post-stream audit row with outcome = kill_switched.
     let row = wait_for_outcome(&pool, "kill_switched", std::time::Duration::from_millis(500))

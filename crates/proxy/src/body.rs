@@ -99,12 +99,9 @@ pub fn inject_openai_include_usage(body: &[u8]) -> Result<Vec<u8>, BodyError> {
         return Ok(body.to_vec());
     }
     if let Some(obj) = v.as_object_mut() {
-        let opts = obj
-            .entry("stream_options".to_string())
-            .or_insert_with(|| serde_json::json!({}));
+        let opts = obj.entry("stream_options".to_string()).or_insert_with(|| serde_json::json!({}));
         if let Some(opts) = opts.as_object_mut() {
-            opts.entry("include_usage".to_string())
-                .or_insert(serde_json::Value::Bool(true));
+            opts.entry("include_usage".to_string()).or_insert(serde_json::Value::Bool(true));
         }
     }
     Ok(serde_json::to_vec(&v)?)
