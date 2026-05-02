@@ -10,3 +10,7 @@
 //! Reliability model: best-effort with persisted DLQ. A transport failure
 //! retries up to N times with exponential backoff, then commits to the
 //! dead-letter table (`alert_deadletter` rows) for human triage.
+
+pub mod alert;
+
+pub use alert::{Alert, AlertKind, Severity};
