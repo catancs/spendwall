@@ -1,5 +1,5 @@
 #![allow(non_snake_case)]
-use super::streaming::{passthrough_anthropic, AnthropicUsage};
+use super::streaming::{passthrough_anthropic, passthrough_openai, AnthropicUsage, OpenAIUsage};
 use bytes::Bytes;
 use futures_util::StreamExt;
 
@@ -44,4 +44,36 @@ async fn streaming__anthropic_partial_stream_aborted_yields_no_usage() {
         matches!(result, Ok(None)),
         "expected Ok(None) (parser cleanly observed EOF without message_delta), got {result:?}",
     );
+}
+
+#[tokio::test]
+async fn streaming__openai_passthrough_yields_input_bytes_and_emits_usage() {
+    let chunks = vec![
+        Bytes::from_static(b"data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"),
+        Bytes::from_static(b"data: {\"id\":\"c1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"),
+        Bytes::from_static(b"data: {\"id\":\"c1\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3,\"total_tokens\":14}}\n\n"),
+        Bytes::from_static(b"data: [DONE]\n\n"),
+    ];
+    let upstream = futures_util::stream::iter(chunks.clone().into_iter().map(Ok::<_, std::io::Error>));
+
+    let (passthrough, mut usage_rx) = passthrough_openai(upstream);
+    let collected: Vec<Bytes> = passthrough.map(|r| r.unwrap()).collect().await;
+    assert_eq!(collected, chunks);
+
+    let u = usage_rx.recv().await.expect("usage in last chunk");
+    assert_eq!(u, OpenAIUsage { prompt_tokens: 11, completion_tokens: 3 });
+}
+
+#[tokio::test]
+async fn streaming__openai_done_without_usage_yields_no_usage() {
+    let chunks = vec![
+        Bytes::from_static(b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"),
+        Bytes::from_static(b"data: [DONE]\n\n"),
+    ];
+    let upstream = futures_util::stream::iter(chunks.into_iter().map(Ok::<_, std::io::Error>));
+
+    let (passthrough, mut usage_rx) = passthrough_openai(upstream);
+    let _ = passthrough.collect::<Vec<_>>().await;
+    let result = tokio::time::timeout(std::time::Duration::from_millis(500), usage_rx.recv()).await;
+    assert!(matches!(result, Ok(None)), "expected Ok(None), got {result:?}");
 }

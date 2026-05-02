@@ -201,7 +201,20 @@ pub(crate) async fn serve(
         Ok(c) => c,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")).into_response(),
     };
-    let mut req = client.post(&url).body(body.to_vec());
+    // OpenAI streaming requests need `stream_options.include_usage: true` so
+    // the upstream emits a terminal usage chunk that our side-channel parser
+    // can read for post-stream audit accounting. The injection is transparent
+    // (no-op when `stream` is missing/false; honors caller-set values) and
+    // touches only the upstream wire body — the original `body` bytes are
+    // still used downstream for tokenization. Falls back to the unmodified
+    // body on any JSON-parse error so we never block a request the buffered
+    // path would have served.
+    let upstream_body: Vec<u8> = if preview.stream && provider == "openai" {
+        crate::body::inject_openai_include_usage(&body).unwrap_or_else(|_| body.to_vec())
+    } else {
+        body.to_vec()
+    };
+    let mut req = client.post(&url).body(upstream_body);
     for (k, v) in headers.iter() {
         if let Ok(vs) = v.to_str() {
             req = req.header(k.as_str(), vs);
@@ -270,69 +283,78 @@ pub(crate) async fn serve(
     let upstream_status = status.as_u16() as i32;
 
     // Streaming branch: when the request body set `"stream": true` AND the
-    // upstream is Anthropic (whose SSE wire format the side-channel parser
-    // recognizes), return an SSE passthrough body and emit the audit row
-    // from a spawned finalizer once the stream closes. The buffered logic
-    // below is intentionally skipped (audit double-emission would otherwise
-    // occur). OpenAI streaming requests fall through to the buffered path
-    // until Phase 4 lands an OpenAI-shaped passthrough; their byte fidelity
-    // is not violated (passthrough_anthropic is never invoked) and accounting
-    // degrades to the buffered-with-empty-usage shape.
-    if preview.stream && provider == "anthropic" {
+    // upstream wire format is one we recognize (Anthropic SSE or OpenAI SSE),
+    // return a byte-fidelity passthrough body and emit the audit row from a
+    // spawned finalizer once the stream closes. The buffered logic below is
+    // intentionally skipped (audit double-emission would otherwise occur).
+    // Other provider strings fall through to the buffered path; byte fidelity
+    // is not violated and accounting degrades to the buffered-with-empty-usage
+    // shape.
+    if preview.stream && (provider == "anthropic" || provider == "openai") {
         let upstream_headers = upstream_resp.headers().clone();
         let bytes_stream = upstream_resp.bytes_stream();
-        let (passthrough, mut usage_rx) = crate::streaming::passthrough_anthropic(bytes_stream);
 
         let audit_tx = s.audit_tx.clone();
         let events = s.events.clone();
-        let agent_id_for_task = agent_id.clone();
-        let request_id_for_task = request_id.clone();
-        let provider_for_task = provider.to_string();
-        let model_for_task = preview.model.clone();
-        let tags_for_task = meta.tags.clone();
-        let pricing_for_task = pricing.clone();
-        let approval_override_for_task = approval_audit_override;
-        let default_decision_str = decision_str(&decision);
-        let binding_caps_for_task = collect_binding_caps(&decision);
-        let started_for_task = started;
-        tokio::spawn(async move {
-            // 120s is an upper bound on the post-stream finalizer's wait.
-            // The reqwest client at line 200 already enforces a 60s
-            // request timeout, so any stalled upstream surfaces as a
-            // `bytes_stream` error well before this fires; the spawned
-            // parser task sees `side_tx` drop and exits, `usage_rx`
-            // resolves to `None` promptly. The 2x headroom covers the
-            // case where the stream completes successfully near the
-            // 60s mark and the parser still needs a few ticks to drain
-            // the side channel and emit the final `message_delta`.
-            let usage_opt = tokio::time::timeout(
-                std::time::Duration::from_secs(120),
-                usage_rx.recv(),
-            )
-            .await
-            .ok()
-            .flatten();
-            crate::audit_emit::emit_streaming_audit(
-                &audit_tx,
-                &events,
-                &agent_id_for_task,
-                request_id_for_task,
-                &provider_for_task,
-                &model_for_task,
-                tags_for_task,
-                pricing_for_task,
-                default_decision_str,
-                binding_caps_for_task,
-                approval_override_for_task,
-                started_for_task,
-                estimated_cents,
-                usage_opt,
-                status,
-            )
-            .await;
-        });
+        let ctx = crate::audit_emit::StreamingAuditCtx {
+            agent_id: agent_id.clone(),
+            request_id: request_id.clone(),
+            provider: provider.to_string(),
+            model: preview.model.clone(),
+            tags: meta.tags.clone(),
+            pricing: pricing.clone(),
+            default_decision_str: decision_str(&decision),
+            binding_caps: collect_binding_caps(&decision),
+            approval_audit_override,
+            started,
+            estimated_cents,
+            upstream_status: status,
+        };
 
-        let mut response = Response::new(Body::from_stream(passthrough));
+        // 120s is an upper bound on the post-stream finalizer's wait. The
+        // reqwest client at the top of this fn already enforces a 60s
+        // request timeout, so any stalled upstream surfaces as a
+        // `bytes_stream` error well before this fires; the spawned parser
+        // task sees `side_tx` drop and exits, `usage_rx` resolves to `None`
+        // promptly. The 2x headroom covers the case where the stream
+        // completes successfully near the 60s mark and the parser still
+        // needs a few ticks to drain the side channel and emit the final
+        // usage event.
+        let finalize_timeout = std::time::Duration::from_secs(120);
+
+        let response_body = match provider {
+            "anthropic" => {
+                let (passthrough, mut usage_rx) =
+                    crate::streaming::passthrough_anthropic(bytes_stream);
+                tokio::spawn(async move {
+                    let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
+                        .await
+                        .ok()
+                        .flatten();
+                    crate::audit_emit::emit_streaming_audit(&audit_tx, &events, ctx, usage_opt)
+                        .await;
+                });
+                Body::from_stream(passthrough)
+            }
+            "openai" => {
+                let (passthrough, mut usage_rx) =
+                    crate::streaming::passthrough_openai(bytes_stream);
+                tokio::spawn(async move {
+                    let usage_opt = tokio::time::timeout(finalize_timeout, usage_rx.recv())
+                        .await
+                        .ok()
+                        .flatten();
+                    crate::audit_emit::emit_streaming_audit_openai(
+                        &audit_tx, &events, ctx, usage_opt,
+                    )
+                    .await;
+                });
+                Body::from_stream(passthrough)
+            }
+            _ => unreachable!("provider gate above restricts to anthropic | openai"),
+        };
+
+        let mut response = Response::new(response_body);
         *response.status_mut() = status;
         *response.headers_mut() = upstream_headers;
         return response;

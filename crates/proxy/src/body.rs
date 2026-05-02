@@ -77,6 +77,39 @@ pub fn estimate_input_tokens_openai(tk: &spendwall_config::TokenizerHandle, mode
     }
 }
 
+/// Inject `stream_options.include_usage: true` into an OpenAI chat-completions
+/// request body when `stream` is `true` and the caller hasn't already set an
+/// explicit `stream_options.include_usage` value. The injection is required
+/// for the SSE side-channel parser to receive a terminal usage chunk; without
+/// it, OpenAI omits the chunk and post-stream audit accounting degrades to
+/// `None` (same shape as a buffered request with no usage).
+///
+/// Returns the original body bytes unchanged when:
+///   - `stream` is missing or `false` (no injection needed; buffered branch
+///     handles usage parsing from the JSON response body),
+///   - the request already specifies `stream_options.include_usage` (caller
+///     opt-out is honored — we never overwrite an explicit value).
+///
+/// Errors only when the body is malformed JSON. Callers that prefer to
+/// degrade silently can `.unwrap_or_else(|_| body.to_vec())`.
+pub fn inject_openai_include_usage(body: &[u8]) -> Result<Vec<u8>, BodyError> {
+    let mut v: serde_json::Value = serde_json::from_slice(body)?;
+    let streaming = v.get("stream").and_then(|s| s.as_bool()).unwrap_or(false);
+    if !streaming {
+        return Ok(body.to_vec());
+    }
+    if let Some(obj) = v.as_object_mut() {
+        let opts = obj
+            .entry("stream_options".to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(opts) = opts.as_object_mut() {
+            opts.entry("include_usage".to_string())
+                .or_insert(serde_json::Value::Bool(true));
+        }
+    }
+    Ok(serde_json::to_vec(&v)?)
+}
+
 /// Walk an OpenAI chat-completions / completions / responses request body and
 /// concatenate the user-visible text contents for tokenization. Returns the
 /// empty string on any structural surprise (caller's bytes/4 fallback covers).

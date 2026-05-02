@@ -1,4 +1,4 @@
-use crate::streaming::AnthropicUsage;
+use crate::streaming::{AnthropicUsage, OpenAIUsage};
 use spendwall_audit::AuditEventTx;
 use spendwall_config::schema::PricingTable;
 use spendwall_core::{
@@ -84,6 +84,84 @@ pub(crate) async fn emit_unreachable_audit(
     }
 }
 
+/// Provider-agnostic context for the post-stream audit row. Both the
+/// Anthropic and OpenAI streaming branches construct this once at the top
+/// of the spawned finalizer; the only per-provider variation is which
+/// Usage type the side-channel parser reports, which is normalized to
+/// `(Option<i64>, Option<i64>)` before we get here.
+///
+/// Lifetime-free (`'static`) so it can be moved into the spawned task.
+pub(crate) struct StreamingAuditCtx {
+    pub agent_id: AgentId,
+    pub request_id: RequestId,
+    pub provider: String,
+    pub model: String,
+    pub tags: HashMap<String, String>,
+    pub pricing: Arc<PricingTable>,
+    pub default_decision_str: String,
+    pub binding_caps: Vec<CapId>,
+    pub approval_audit_override: Option<(&'static str, Outcome)>,
+    pub started: std::time::Instant,
+    pub estimated_cents: i64,
+    pub upstream_status: http::StatusCode,
+}
+
+/// Emit the post-stream audit row given a context and a normalized
+/// `(input_tokens, output_tokens)` pair. Drives panel notification and
+/// the audit channel; mirrors the buffered branch's outcome mapping
+/// (Success on 2xx, UpstreamError on non-2xx) so streaming/buffered are
+/// observably equivalent.
+async fn emit_streaming_audit_inner(
+    audit_tx: &AuditEventTx,
+    events: &PanelEventSender,
+    ctx: StreamingAuditCtx,
+    input_tok: Option<i64>,
+    output_tok: Option<i64>,
+) {
+    let success = ctx.upstream_status.is_success();
+    let actual_cents = if success {
+        ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
+            p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0))
+        })
+    } else {
+        None
+    };
+
+    let (decision_str, outcome) = match (success, ctx.approval_audit_override) {
+        (true, Some((d, o))) => (d.to_string(), o),
+        (true, None) => (ctx.default_decision_str, Outcome::Success),
+        (false, _) => (ctx.default_decision_str, Outcome::UpstreamError),
+    };
+
+    let ev = AuditEvent {
+        spend: SpendEvent {
+            request_id: ctx.request_id,
+            ts: chrono::Utc::now(),
+            agent_id: ctx.agent_id.clone(),
+            provider: ctx.provider,
+            model: Some(ctx.model),
+            source: Source::Proxy,
+            input_tokens: input_tok,
+            output_tokens: output_tok,
+            estimated_cost_cents: ctx.estimated_cents,
+            actual_cost_cents: actual_cents,
+            tags: ctx.tags,
+        },
+        decision_str,
+        binding_caps: ctx.binding_caps,
+        upstream_status: Some(ctx.upstream_status.as_u16() as i32),
+        duration_ms: elapsed_ms(ctx.started.elapsed()),
+        outcome,
+    };
+    if audit_tx.try_send(ev).is_err() {
+        tracing::warn!("audit channel full; streaming audit row dropped");
+    }
+    events.send(spendwall_panel::PanelEvent::SpendObserved {
+        agent_id: ctx.agent_id.to_string(),
+        cost_cents: actual_cents.unwrap_or(ctx.estimated_cents),
+    });
+}
+
 /// Emit the post-stream audit row for an Anthropic SSE-streaming request.
 ///
 /// Mirrors the buffered branch in `anthropic::serve` so streaming and
@@ -94,68 +172,33 @@ pub(crate) async fn emit_unreachable_audit(
 /// stream aborted before `message_delta`) leaves `actual_cost_cents`
 /// equal to the buffered-with-empty-usage shape: `Some(0)` when the
 /// pricing table has an entry for this model, `None` otherwise.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn emit_streaming_audit(
     audit_tx: &AuditEventTx,
     events: &PanelEventSender,
-    agent_id: &AgentId,
-    request_id: RequestId,
-    provider: &str,
-    model: &str,
-    tags: HashMap<String, String>,
-    pricing: Arc<PricingTable>,
-    default_decision_str: String,
-    binding_caps: Vec<CapId>,
-    approval_audit_override: Option<(&'static str, Outcome)>,
-    started: std::time::Instant,
-    estimated_cents: i64,
+    ctx: StreamingAuditCtx,
     usage: Option<AnthropicUsage>,
-    upstream_status: http::StatusCode,
 ) {
-    let success = upstream_status.is_success();
     let (input_tok, output_tok) = match usage {
         Some(u) => (Some(u.input_tokens), Some(u.output_tokens)),
         None => (None, None),
     };
-    let actual_cents = if success {
-        pricing.lookup(provider, model).map(|p| {
-            p.estimate_cents(input_tok.unwrap_or(0), output_tok.unwrap_or(0))
-        })
-    } else {
-        None
-    };
+    emit_streaming_audit_inner(audit_tx, events, ctx, input_tok, output_tok).await;
+}
 
-    let (decision_str, outcome) = match (success, approval_audit_override) {
-        (true, Some((d, o))) => (d.to_string(), o),
-        (true, None) => (default_decision_str, Outcome::Success),
-        (false, _) => (default_decision_str, Outcome::UpstreamError),
+/// Emit the post-stream audit row for an OpenAI SSE-streaming request.
+///
+/// Same shape and semantics as `emit_streaming_audit`; differs only in the
+/// usage-field source (`prompt_tokens`/`completion_tokens`) which is
+/// normalized to `(input_tokens, output_tokens)` for the audit row.
+pub(crate) async fn emit_streaming_audit_openai(
+    audit_tx: &AuditEventTx,
+    events: &PanelEventSender,
+    ctx: StreamingAuditCtx,
+    usage: Option<OpenAIUsage>,
+) {
+    let (input_tok, output_tok) = match usage {
+        Some(u) => (Some(u.prompt_tokens), Some(u.completion_tokens)),
+        None => (None, None),
     };
-
-    let ev = AuditEvent {
-        spend: SpendEvent {
-            request_id,
-            ts: chrono::Utc::now(),
-            agent_id: agent_id.clone(),
-            provider: provider.to_string(),
-            model: Some(model.to_string()),
-            source: Source::Proxy,
-            input_tokens: input_tok,
-            output_tokens: output_tok,
-            estimated_cost_cents: estimated_cents,
-            actual_cost_cents: actual_cents,
-            tags,
-        },
-        decision_str,
-        binding_caps,
-        upstream_status: Some(upstream_status.as_u16() as i32),
-        duration_ms: elapsed_ms(started.elapsed()),
-        outcome,
-    };
-    if audit_tx.try_send(ev).is_err() {
-        tracing::warn!("audit channel full; streaming audit row dropped");
-    }
-    events.send(spendwall_panel::PanelEvent::SpendObserved {
-        agent_id: agent_id.to_string(),
-        cost_cents: actual_cents.unwrap_or(estimated_cents),
-    });
+    emit_streaming_audit_inner(audit_tx, events, ctx, input_tok, output_tok).await;
 }

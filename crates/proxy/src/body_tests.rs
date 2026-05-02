@@ -1,5 +1,8 @@
 #![allow(non_snake_case)]
-use super::body::{extract_model_from_anthropic, extract_model_from_openai, extract_openai_text};
+use super::body::{
+    extract_model_from_anthropic, extract_model_from_openai, extract_openai_text,
+    inject_openai_include_usage,
+};
 
 #[test]
 fn anthropic_messages_body_yields_model() {
@@ -80,4 +83,27 @@ fn extract_openai_text__returns_empty_when_no_recognized_field() {
     // Valid JSON but no messages/prompt/input — returns empty string.
     let body = br#"{"model":"gpt-4o","tools":[]}"#;
     assert_eq!(extract_openai_text(body), "");
+}
+
+#[test]
+fn inject_openai_include_usage__adds_when_streaming_and_missing() {
+    let input = br#"{"model":"gpt-4o","stream":true,"messages":[]}"#;
+    let out = inject_openai_include_usage(input).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["stream_options"]["include_usage"], serde_json::Value::Bool(true));
+}
+
+#[test]
+fn inject_openai_include_usage__leaves_existing_value_alone() {
+    let input = br#"{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":false}}"#;
+    let out = inject_openai_include_usage(input).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["stream_options"]["include_usage"], serde_json::Value::Bool(false));
+}
+
+#[test]
+fn inject_openai_include_usage__noop_when_not_streaming() {
+    let input = br#"{"model":"gpt-4o","stream":false,"messages":[]}"#;
+    let out = inject_openai_include_usage(input).unwrap();
+    assert_eq!(out, input);
 }
