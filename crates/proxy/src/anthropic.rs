@@ -269,11 +269,16 @@ pub(crate) async fn serve(
     let status = upstream_resp.status();
     let upstream_status = status.as_u16() as i32;
 
-    // Streaming branch: when the request body set `"stream": true`, return
-    // an SSE passthrough body and emit the audit row from a spawned
-    // finalizer once the stream closes. The buffered logic below is
-    // intentionally skipped (audit double-emission would otherwise occur).
-    if preview.stream {
+    // Streaming branch: when the request body set `"stream": true` AND the
+    // upstream is Anthropic (whose SSE wire format the side-channel parser
+    // recognizes), return an SSE passthrough body and emit the audit row
+    // from a spawned finalizer once the stream closes. The buffered logic
+    // below is intentionally skipped (audit double-emission would otherwise
+    // occur). OpenAI streaming requests fall through to the buffered path
+    // until Phase 4 lands an OpenAI-shaped passthrough; their byte fidelity
+    // is not violated (passthrough_anthropic is never invoked) and accounting
+    // degrades to the buffered-with-empty-usage shape.
+    if preview.stream && provider == "anthropic" {
         let upstream_headers = upstream_resp.headers().clone();
         let bytes_stream = upstream_resp.bytes_stream();
         let (passthrough, mut usage_rx) = crate::streaming::passthrough_anthropic(bytes_stream);
@@ -281,11 +286,14 @@ pub(crate) async fn serve(
         let audit_tx = s.audit_tx.clone();
         let events = s.events.clone();
         let agent_id_for_task = agent_id.clone();
+        let request_id_for_task = request_id.clone();
         let provider_for_task = provider.to_string();
         let model_for_task = preview.model.clone();
         let tags_for_task = meta.tags.clone();
         let pricing_for_task = pricing.clone();
         let approval_override_for_task = approval_audit_override;
+        let default_decision_str = decision_str(&decision);
+        let binding_caps_for_task = collect_binding_caps(&decision);
         let started_for_task = started;
         tokio::spawn(async move {
             let usage_opt = tokio::time::timeout(
@@ -299,10 +307,13 @@ pub(crate) async fn serve(
                 &audit_tx,
                 &events,
                 &agent_id_for_task,
+                request_id_for_task,
                 &provider_for_task,
                 &model_for_task,
                 tags_for_task,
                 pricing_for_task,
+                default_decision_str,
+                binding_caps_for_task,
                 approval_override_for_task,
                 started_for_task,
                 estimated_cents,

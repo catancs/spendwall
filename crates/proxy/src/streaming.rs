@@ -48,6 +48,12 @@ where
                 Ok(bytes) => {
                     // Clone for the side-channel; yield the original bytes
                     // downstream so byte fidelity is preserved.
+                    // try_send (not send): a slow eventsource parser must
+                    // never block downstream byte emission. The side-channel
+                    // is bounded at 64 chunks; if it fills, we drop the
+                    // accounting tap rather than stall the response. Byte
+                    // fidelity is unaffected; only `usage` may be missed,
+                    // which the finalizer already handles as `None`.
                     let _ = side_tx.try_send(Ok(bytes.clone()));
                     yield bytes;
                 }

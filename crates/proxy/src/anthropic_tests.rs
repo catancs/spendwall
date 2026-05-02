@@ -621,6 +621,75 @@ async fn anthropic__streaming_response_passes_through_bytes_and_audits_usage() {
 }
 
 #[tokio::test]
+async fn anthropic__streaming_with_missing_message_delta_still_audits_as_success() {
+    // Regression: when a 2xx SSE upstream closes without delivering a
+    // `message_delta` event (premature close, parser miss), the post-stream
+    // audit row must still record `Outcome::Success` with input/output =
+    // None. This mirrors the buffered branch's behavior and keeps streaming
+    // and buffered observations consistent.
+    let sse_body = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_2\",\"model\":\"claude-3-5-sonnet-20241022\",\"usage\":{\"input_tokens\":7,\"output_tokens\":0}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"par\"}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(sse_body.as_bytes().to_vec(), "text/event-stream"),
+        )
+        .mount(&upstream)
+        .await;
+
+    let (proxy_state, pool) = proxy_state_with_pool(upstream.uri()).await;
+    let app = build_router(proxy_state);
+
+    let body = serde_json::json!({
+        "model": "claude-3-5-sonnet-20241022",
+        "stream": true,
+        "max_tokens": 100,
+        "messages": [{"role":"user","content":"hi"}]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-stream-2")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let _ = resp.into_body().collect().await.unwrap().to_bytes();
+
+    // The finalizer waits up to 120s for usage; with no `message_delta`
+    // the receiver yields `None` only when `side_tx` is dropped (stream
+    // EOF). Allow up to 1s for the audit row to land.
+    let started = std::time::Instant::now();
+    let row = loop {
+        let r: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT outcome, input_tokens, output_tokens FROM spend_events WHERE outcome = 'success' LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(r) = r {
+            break r;
+        }
+        if started.elapsed() >= std::time::Duration::from_millis(1500) {
+            panic!("expected success audit row after stream close without message_delta");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let (outcome, input_tokens, output_tokens) = row;
+    assert_eq!(outcome, "success");
+    assert_eq!(input_tokens, None);
+    assert_eq!(output_tokens, None);
+}
+
+#[tokio::test]
 async fn anthropic__upstream_unreachable_emits_audit_row() {
     // upstream_anthropic points at 127.0.0.1:1 — connection refused → BAD_GATEWAY
     let (proxy_state, pool) = proxy_state_with_pool("http://127.0.0.1:1".into()).await;
