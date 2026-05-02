@@ -44,6 +44,7 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
             usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
@@ -107,6 +108,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
             usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
@@ -208,6 +210,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
             usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
@@ -268,6 +271,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
             usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
@@ -355,6 +359,7 @@ async fn approval_required_state_with_ttl(
         approval_ttl: ttl,
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
             usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),

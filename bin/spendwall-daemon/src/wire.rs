@@ -119,6 +119,7 @@ async fn run_until(
     let proxy_bound = proxy_listener.local_addr().unwrap_or(proxy_addr);
     let tokenizer = spendwall_config::TokenizerHandle::default();
     let anthropic_count_cfg = spendwall_proxy::CountConfig {
+        client: spendwall_proxy::CountConfig::default_client(),
         usage_base: cfg
             .providers
             .anthropic

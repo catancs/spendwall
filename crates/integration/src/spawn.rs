@@ -109,6 +109,7 @@ impl TestDaemon {
             approval_ttl: std::time::Duration::from_millis(500),
             tokenizer: spendwall_config::TokenizerHandle::default(),
             anthropic_count_cfg: spendwall_proxy::CountConfig {
+                client: spendwall_proxy::CountConfig::default_client(),
                 usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
                 timeout: std::time::Duration::from_millis(10),
                 api_key: "sk-fake".into(),

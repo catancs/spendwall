@@ -1,4 +1,5 @@
-use super::body::{extract_model_from_anthropic, extract_model_from_openai};
+#![allow(non_snake_case)]
+use super::body::{extract_model_from_anthropic, extract_model_from_openai, extract_openai_text};
 
 #[test]
 fn anthropic_messages_body_yields_model() {
@@ -34,4 +35,49 @@ fn request_preview_estimates_input_tokens_from_byte_len() {
     let p = extract_model_from_openai(body).unwrap();
     // Simple heuristic: ceil(bytes / 4). Body is ~60 bytes → ~15 tokens.
     assert!(p.estimated_input_tokens >= 10 && p.estimated_input_tokens <= 25);
+}
+
+#[test]
+fn extract_openai_text__concatenates_string_content_per_message() {
+    let body = br#"{"model":"gpt-4o","messages":[{"role":"system","content":"you are helpful"},{"role":"user","content":"hi"}]}"#;
+    let txt = extract_openai_text(body);
+    assert!(txt.contains("you are helpful"));
+    assert!(txt.contains("hi"));
+}
+
+#[test]
+fn extract_openai_text__walks_multimodal_text_blocks_only() {
+    // Text blocks contribute; non-text blocks (e.g. image_url) are ignored.
+    let body = br#"{"model":"gpt-4o","messages":[{"role":"user","content":[{"type":"text","text":"describe this"},{"type":"image_url","image_url":{"url":"https://example.com/x.png"}}]}]}"#;
+    let txt = extract_openai_text(body);
+    assert!(txt.contains("describe this"));
+    assert!(!txt.contains("example.com"));
+}
+
+#[test]
+fn extract_openai_text__falls_back_to_prompt_field_for_completions_api() {
+    let body = br#"{"model":"gpt-3.5-turbo-instruct","prompt":"once upon a time"}"#;
+    let txt = extract_openai_text(body);
+    assert!(txt.contains("once upon a time"));
+}
+
+#[test]
+fn extract_openai_text__falls_back_to_input_field_for_responses_api() {
+    let body = br#"{"model":"gpt-4o","input":"hello world"}"#;
+    let txt = extract_openai_text(body);
+    assert!(txt.contains("hello world"));
+}
+
+#[test]
+fn extract_openai_text__returns_empty_on_malformed_json() {
+    // Caller's bytes/4 fallback covers this — the function must not panic.
+    let body = br#"{not json"#;
+    assert_eq!(extract_openai_text(body), "");
+}
+
+#[test]
+fn extract_openai_text__returns_empty_when_no_recognized_field() {
+    // Valid JSON but no messages/prompt/input — returns empty string.
+    let body = br#"{"model":"gpt-4o","tools":[]}"#;
+    assert_eq!(extract_openai_text(body), "");
 }

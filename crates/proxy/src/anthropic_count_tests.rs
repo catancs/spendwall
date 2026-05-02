@@ -16,6 +16,7 @@ async fn count_input_tokens__anthropic_returns_count_from_api() {
 
     let body = br#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
     let cfg = CountConfig {
+        client: reqwest::Client::new(),
         usage_base: upstream.uri(),
         timeout: Duration::from_millis(500),
         api_key: "sk-fake".into(),
@@ -34,6 +35,7 @@ async fn count_input_tokens__anthropic_falls_back_to_bytes_div_4_on_timeout() {
 
     let body = b"abcdefghijklmnopqrstuvwxyz0123456789"; // 36 bytes → 9 tokens fallback
     let cfg = CountConfig {
+        client: reqwest::Client::new(),
         usage_base: upstream.uri(),
         timeout: Duration::from_millis(50),
         api_key: "sk-fake".into(),
