@@ -14,5 +14,8 @@
 pub mod alert;
 pub mod transport;
 
+#[cfg(test)]
+mod transport_tests;
+
 pub use alert::{Alert, AlertKind, Severity};
-pub use transport::{Transport, TransportError};
+pub use transport::{SlackTransport, Transport, TransportError};
