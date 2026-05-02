@@ -13,7 +13,7 @@ where
 }
 
 #[tokio::test]
-async fn cancel_aware_passthrough__kill_switch_aborts_stream_within_50ms() {
+async fn cancel_aware_passthrough__kill_switch_aborts_stream_within_150ms() {
     let upstream = io_stream(async_stream::try_stream! {
         for i in 0..50u32 {
             tokio::time::sleep(Duration::from_millis(20)).await;
