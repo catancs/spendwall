@@ -12,11 +12,11 @@ async fn wait_for_audit_outcome(
     pool: &spendwall_audit::AuditPool,
     outcome: &str,
     deadline: std::time::Duration,
-) -> Option<(String, String, String)> {
+) -> Option<(String, String, String, String)> {
     let start = std::time::Instant::now();
     loop {
-        let row: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT outcome, decision, binding_caps FROM spend_events WHERE outcome = ? LIMIT 1",
+        let row: Option<(String, String, String, String)> = sqlx::query_as(
+            "SELECT outcome, decision, binding_caps, provider FROM spend_events WHERE outcome = ? LIMIT 1",
         )
         .bind(outcome)
         .fetch_optional(pool)
@@ -80,8 +80,9 @@ async fn proxy_path__exceeds_cap_returns_402_with_appeal_url() {
     let row = wait_for_audit_outcome(&daemon.pool, "cap_blocked", std::time::Duration::from_millis(500))
         .await
         .expect("cap_blocked audit row should exist after blocked decision");
-    let (_outcome, decision, binding_caps) = row;
+    let (_outcome, decision, binding_caps, provider) = row;
     assert_eq!(decision, "blocked");
+    assert_eq!(provider, "anthropic");
     let caps: Vec<String> = serde_json::from_str(&binding_caps).unwrap();
     assert_eq!(caps, vec!["daily-tight"]);
 
@@ -113,8 +114,9 @@ async fn proxy_path__upstream_unreachable_returns_502_no_audit_drop() {
     )
     .await
     .expect("upstream_unreachable audit row should exist after 502");
-    let (_outcome, decision, _binding_caps) = row;
+    let (_outcome, decision, _binding_caps, provider) = row;
     assert_eq!(decision, "allowed");
+    assert_eq!(provider, "anthropic");
 
     daemon.shutdown().await;
 }
