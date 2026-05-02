@@ -127,25 +127,29 @@ async fn emit_streaming_audit_inner(
 ) {
     let success = ctx.upstream_status.is_success();
 
-    let (decision_str, outcome, actual_cents) = match ctx.cancel_outcome {
+    let (decision_str, outcome, actual_cents, effective_output_tok) = match ctx.cancel_outcome {
         CancelOutcome::KillSwitched { bytes_seen } => {
             // Partial cost estimate: bytes_seen / 4 is a rough output-token
             // proxy. The reconciler will correct this later once the real
             // token counts are available. This estimate matters more for
             // audit visibility than for precise billing.
+            // Set output_tokens to match the cents estimate so the row is internally consistent
+            // (output_tokens=NULL ↔ actual_cost_cents=NULL). The reconciler will overwrite both later.
             let partial_output_tokens = (bytes_seen / 4) as i64;
             let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
                 p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
             });
-            ("kill_switched".to_string(), Outcome::KillSwitched, partial_cents)
+            ("kill_switched".to_string(), Outcome::KillSwitched, partial_cents, Some(partial_output_tokens))
         }
         CancelOutcome::ClientDropped { bytes_seen } => {
             // Same partial estimate approach as KillSwitched.
+            // Set output_tokens to match the cents estimate so the row is internally consistent
+            // (output_tokens=NULL ↔ actual_cost_cents=NULL). The reconciler will overwrite both later.
             let partial_output_tokens = (bytes_seen / 4) as i64;
             let partial_cents = ctx.pricing.lookup(&ctx.provider, &ctx.model).map(|p| {
                 p.estimate_cents(input_tok.unwrap_or(0), partial_output_tokens)
             });
-            ("client_cancelled".to_string(), Outcome::ClientCancelled, partial_cents)
+            ("client_cancelled".to_string(), Outcome::ClientCancelled, partial_cents, Some(partial_output_tokens))
         }
         CancelOutcome::Completed { .. } => {
             // Normal completion: use existing success/upstream-error mapping.
@@ -161,7 +165,7 @@ async fn emit_streaming_audit_inner(
                 (true, None) => (ctx.default_decision_str, Outcome::Success),
                 (false, _) => (ctx.default_decision_str, Outcome::UpstreamError),
             };
-            (d, o, cents)
+            (d, o, cents, output_tok)
         }
     };
 
@@ -174,7 +178,7 @@ async fn emit_streaming_audit_inner(
             model: Some(ctx.model),
             source: Source::Proxy,
             input_tokens: input_tok,
-            output_tokens: output_tok,
+            output_tokens: effective_output_tok,
             estimated_cost_cents: ctx.estimated_cents,
             actual_cost_cents: actual_cents,
             tags: ctx.tags,
