@@ -210,7 +210,7 @@ pub(crate) async fn serve(
     // body on any JSON-parse error so we never block a request the buffered
     // path would have served.
     let upstream_body: Vec<u8> = if preview.stream && provider == "openai" {
-        crate::body::inject_openai_include_usage(&body).unwrap_or_else(|_| body.to_vec())
+        crate::body::inject_openai_include_usage(&body).unwrap_or_else(|e| { tracing::warn!(error = %e, "inject_openai_include_usage failed; forwarding original body"); body.to_vec() })
     } else {
         body.to_vec()
     };

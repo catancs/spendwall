@@ -10,7 +10,7 @@ use spendwall_panel::PanelEventSender;
 use spendwall_policy::{kill_switch::KillSwitchMap, types::PolicyState, PolicyEngine};
 use std::sync::Arc;
 use tower::ServiceExt;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Same shape as `state_for` but also returns the SQLite pool so tests can
@@ -179,6 +179,9 @@ async fn openai__streaming_passes_bytes_and_audits_usage() {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
+        .and(body_partial_json(serde_json::json!({
+            "stream_options": {"include_usage": true}
+        })))
         .respond_with(
             ResponseTemplate::new(200).set_body_raw(sse_body.as_bytes().to_vec(), "text/event-stream"),
         )
