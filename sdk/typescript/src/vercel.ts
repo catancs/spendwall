@@ -25,6 +25,17 @@ export interface VercelMwOptions {
   estimatedCostCents?: number;
 }
 
+/**
+ * Argument shape this middleware expects from `wrapLanguageModel`.
+ *
+ * NOTE (M1 Plan-3 review): the real Vercel `ai@4` `LanguageModelV1Middleware`
+ * passes `{ model: LanguageModelV1, params: LanguageModelV1CallOptions, ... }`,
+ * where `model.provider` / `model.modelId` carry the provider+model identity
+ * and `params.providerMetadata` is keyed by provider name (e.g. `{ openai: {...} }`).
+ * The shape declared below was written against a draft spec and may need
+ * adjustment when the gauntlet exercises real `ai@4` integration in Phase 10.
+ * If you're hitting `undefined` at runtime, this is the first place to look.
+ */
 export interface VercelGenerateParams {
   providerMetadata: { provider: string };
   model: string;
@@ -75,7 +86,6 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
       // Fail-open: observe errors must not surface to the caller.
       try {
         await swClient.observe({
-          request_id: cryptoRandomId(),
           ts: new Date().toISOString(),
           agent_id: agentId,
           provider: args.params.providerMetadata.provider,
@@ -133,7 +143,6 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
       stream?.usage
         ?.then((u) => {
           return swClient.observe({
-            request_id: cryptoRandomId(),
             ts: new Date().toISOString(),
             agent_id: agentId,
             provider: args.params.providerMetadata.provider,
@@ -158,7 +167,3 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
   };
 }
 
-/** Generate a short random request ID for audit events. */
-function cryptoRandomId(): string {
-  return "rqid_" + Math.random().toString(36).slice(2, 14);
-}
