@@ -18,6 +18,7 @@ anyhow       = { workspace = true }
 thiserror    = { workspace = true }
 async-trait  = { workspace = true }
 rmcp         = { workspace = true }
+schemars     = "0.8"
 hyperlocal   = { workspace = true, features = ["client"] }
 hyper        = { workspace = true, features = ["client", "http1"] }
 hyper-util   = { workspace = true, features = ["client", "client-legacy", "http1"] }

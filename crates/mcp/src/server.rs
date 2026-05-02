@@ -1,8 +1,199 @@
-//! rmcp ServerHandler bridging the read-only tools (`get_remaining_budget`,
-//! `estimate_cost`) onto the MCP JSON-RPC surface, served over stdio.
+//! rmcp `ServerHandler` implementation that exposes the read-only Spendwall
+//! tools (`get_remaining_budget`, `estimate_cost`) over MCP JSON-RPC stdio.
 //!
-//! Filled in by Task 20.
+//! Implementation note: this uses the **manual** `ServerHandler` impl rather
+//! than rmcp 0.1's `#[tool]` proc macros. Reasons:
+//! 1. The macro pipeline depends on `schemars` derives + a specific param
+//!    encoding (`#[tool(param)]` extracting top-level kwargs); for two
+//!    tools it's less code to write the input schema as a literal
+//!    `serde_json::json!{}` and dispatch by name.
+//! 2. The manual route keeps `client::SnapshotClient` trait-object-friendly
+//!    so the integration e2e can swap in a fake — macro-generated
+//!    accessors hard-bind to the concrete service type.
+//!
+//! Wire shape mirrors what the e2e expects:
+//! - `tools/list` → `[{name, description, inputSchema}, ...]`
+//! - `tools/call` for `estimate_cost` returns
+//!   `Content::text(json!{"cents": ...})`.
+//! - `tools/call` for `get_remaining_budget` returns `Content::text(<snapshot json>)`.
 
-// Placeholder — Task 20 replaces this with the rmcp ServerHandler impl and
-// `run_stdio` entrypoint. Kept as an empty module so `tools` and `client`
-// can compile and be tested independently in Task 19.
+use anyhow::{anyhow, Context, Result};
+use rmcp::{
+    handler::server::tool::{cached_schema_for_type, parse_json_object},
+    model::{
+        CallToolRequestParam, CallToolResult, Content, Implementation, JsonObject,
+        ListToolsResult, PaginatedRequestParam, ServerCapabilities, ServerInfo, Tool,
+    },
+    service::{RequestContext, RoleServer},
+    transport::stdio,
+    Error as McpError, ServerHandler, ServiceExt,
+};
+use serde::Deserialize;
+use std::future::Future;
+use std::sync::Arc;
+
+use crate::client::{SnapshotClient, UdsSnapshotClient};
+use crate::tools::{handle_estimate_cost, handle_get_remaining_budget, ToolError};
+
+/// rmcp service for Spendwall. Cheap to clone — the inner snapshot client is
+/// `Arc`-wrapped because rmcp's `Service` requires `Clone`.
+#[derive(Clone)]
+pub struct SpendwallMcpService {
+    client: Arc<dyn SnapshotClient>,
+}
+
+impl SpendwallMcpService {
+    pub fn new(client: Arc<dyn SnapshotClient>) -> Self {
+        Self { client }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[allow(dead_code)] // fields are read via parse_json_object dispatch
+struct GetRemainingBudgetArgs {
+    /// Optional agent id; reserved for per-agent scoping in M2. Currently
+    /// the snapshot is global so this is accepted-but-ignored.
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct EstimateCostArgs {
+    provider: String,
+    model: String,
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: Option<u64>,
+}
+
+impl SpendwallMcpService {
+    fn tool_descriptors() -> Vec<Tool> {
+        vec![
+            Tool {
+                name: "get_remaining_budget".into(),
+                description: "Return the current spend caps with running window totals \
+                    and remaining cents. Read-only snapshot of policy state."
+                    .into(),
+                input_schema: cached_schema_for_type::<GetRemainingBudgetArgs>(),
+            },
+            Tool {
+                name: "estimate_cost".into(),
+                description: "Estimate the cost in cents of a request given (provider, \
+                    model, input_tokens, output_tokens). Returns \
+                    {\"cents\": <i64>} or an error if the model is not in \
+                    the pricing table."
+                    .into(),
+                input_schema: cached_schema_for_type::<EstimateCostArgs>(),
+            },
+        ]
+    }
+
+    async fn dispatch_tool(
+        &self,
+        name: &str,
+        args: Option<JsonObject>,
+    ) -> Result<CallToolResult, McpError> {
+        match name {
+            "get_remaining_budget" => {
+                // agent_id is currently ignored, but we still parse so
+                // unknown fields fail loudly via serde rather than silently.
+                let parsed: GetRemainingBudgetArgs = match args {
+                    Some(o) => parse_json_object(o)?,
+                    None => GetRemainingBudgetArgs { agent_id: None },
+                };
+                match handle_get_remaining_budget(&*self.client, parsed.agent_id.as_deref()).await {
+                    Ok(json) => Ok(CallToolResult::success(vec![Content::text(json)])),
+                    Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+                }
+            }
+            "estimate_cost" => {
+                let args = args.ok_or_else(|| {
+                    McpError::invalid_params("estimate_cost requires arguments", None)
+                })?;
+                let parsed: EstimateCostArgs = parse_json_object(args)?;
+                match handle_estimate_cost(
+                    &*self.client,
+                    &parsed.provider,
+                    &parsed.model,
+                    parsed.input_tokens,
+                    parsed.output_tokens,
+                )
+                .await
+                {
+                    Ok(json) => Ok(CallToolResult::success(vec![Content::text(json)])),
+                    Err(e @ ToolError::UnknownModel { .. }) => {
+                        Ok(CallToolResult::error(vec![Content::text(e.to_string())]))
+                    }
+                    Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+                }
+            }
+            other => Err(McpError::invalid_params(
+                format!("unknown tool: {other}"),
+                None,
+            )),
+        }
+    }
+}
+
+impl ServerHandler for SpendwallMcpService {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            capabilities: ServerCapabilities::builder().enable_tools().build(),
+            server_info: Implementation {
+                name: "spendwall-mcp".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            instructions: Some(
+                "Read-only Spendwall tools. Use get_remaining_budget before \
+                spending; use estimate_cost to predict the cost of a model \
+                call from token counts."
+                    .into(),
+            ),
+            ..ServerInfo::default()
+        }
+    }
+
+    fn list_tools(
+        &self,
+        _request: PaginatedRequestParam,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
+        let tools = Self::tool_descriptors();
+        async move { Ok(ListToolsResult { tools, next_cursor: None }) }
+    }
+
+    fn call_tool(
+        &self,
+        request: CallToolRequestParam,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<CallToolResult, McpError>> + Send + '_ {
+        let this = self.clone();
+        async move { this.dispatch_tool(&request.name, request.arguments).await }
+    }
+}
+
+/// Serve the Spendwall MCP service over stdio. Blocks until the peer
+/// disconnects (i.e. parent process closes our stdin) or `Ctrl-C` arrives.
+///
+/// `uds_path` and `bearer` are the SDK API socket + token; both must exist
+/// before calling this — the function does not retry. Failures here surface
+/// as `anyhow::Error` so the binary `main` can print a helpful diagnostic.
+pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String) -> Result<()> {
+    if !uds_path.exists() {
+        return Err(anyhow!(
+            "SDK UDS not found at {} — is `spendwall daemon` running?",
+            uds_path.display()
+        ));
+    }
+    let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
+    let service = SpendwallMcpService::new(client);
+    let running = service
+        .serve(stdio())
+        .await
+        .with_context(|| "rmcp serve over stdio")?;
+    running
+        .waiting()
+        .await
+        .with_context(|| "rmcp service join")?;
+    Ok(())
+}
