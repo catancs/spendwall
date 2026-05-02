@@ -120,6 +120,40 @@ async fn reconcile__updates_actual_cost_for_pending_rows_via_fake_provider() {
 }
 
 #[tokio::test]
+async fn reconcile_anthropic__flags_rows_older_than_grace_with_null_actual() {
+    use crate::reconcile_anthropic::AnthropicReconciler;
+    let pool = open_in_memory().await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    let old_ts = Utc::now() - chrono::Duration::minutes(10);
+    sqlx::query(
+        r#"INSERT INTO spend_events
+            (id, request_id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, tags, decision, binding_caps,
+             upstream_status, duration_ms, outcome)
+            VALUES (?, ?, ?, ?, 'anthropic','claude-3-5-sonnet-20241022','proxy',?,?,?,NULL,'{}','allowed','[]',200,100,'success')"#,
+    )
+    .bind("old-row")
+    .bind("old-row")
+    .bind(old_ts.to_rfc3339())
+    .bind("agent-a")
+    .bind(50i64)
+    .bind(20i64)
+    .bind(30i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let r = AnthropicReconciler::new(std::time::Duration::from_secs(300), 15);
+    let outcome = r
+        .reconcile_window(&pool, Utc::now() - chrono::Duration::hours(1))
+        .await
+        .unwrap();
+    assert_eq!(outcome.rows_updated, 0);
+    assert_eq!(outcome.drift_alerts, 1, "old null actual triggers drift alert");
+}
+
+#[tokio::test]
 async fn reconcile__loop_cancels_on_token_cancel_within_50ms() {
     let pool = open_in_memory().await.unwrap();
     run_migrations(&pool).await.unwrap();
