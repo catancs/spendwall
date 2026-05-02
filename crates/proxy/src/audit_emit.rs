@@ -127,8 +127,8 @@ pub(crate) async fn emit_streaming_audit(
 
     let (decision_str, outcome) = match (success, approval_audit_override) {
         (true, Some((d, o))) => (d.to_string(), o),
-        (true, None) => (default_decision_str.clone(), Outcome::Success),
-        (false, _) => (default_decision_str.clone(), Outcome::UpstreamError),
+        (true, None) => (default_decision_str, Outcome::Success),
+        (false, _) => (default_decision_str, Outcome::UpstreamError),
     };
 
     let ev = AuditEvent {

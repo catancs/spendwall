@@ -296,6 +296,15 @@ pub(crate) async fn serve(
         let binding_caps_for_task = collect_binding_caps(&decision);
         let started_for_task = started;
         tokio::spawn(async move {
+            // 120s is an upper bound on the post-stream finalizer's wait.
+            // The reqwest client at line 200 already enforces a 60s
+            // request timeout, so any stalled upstream surfaces as a
+            // `bytes_stream` error well before this fires; the spawned
+            // parser task sees `side_tx` drop and exits, `usage_rx`
+            // resolves to `None` promptly. The 2x headroom covers the
+            // case where the stream completes successfully near the
+            // 60s mark and the parser still needs a few ticks to drain
+            // the side channel and emit the final `message_delta`.
             let usage_opt = tokio::time::timeout(
                 std::time::Duration::from_secs(120),
                 usage_rx.recv(),

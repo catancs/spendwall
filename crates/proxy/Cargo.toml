@@ -29,12 +29,10 @@ tower-http      = { workspace = true, features = ["trace"] }
 http            = { workspace = true }
 http-body-util  = { workspace = true }
 bytes           = { workspace = true }
-futures         = { workspace = true }
 futures-util    = { workspace = true }
 sqlx            = { workspace = true }
 eventsource-stream = { workspace = true }
 async-stream    = { workspace = true }
-pin-project     = { workspace = true }
 tokio-stream    = { workspace = true }
 
 [dev-dependencies]
