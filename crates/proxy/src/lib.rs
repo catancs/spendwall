@@ -9,6 +9,7 @@ pub mod openai;
 pub mod responses;
 pub mod server;
 
+pub(crate) mod alert_emit;
 pub(crate) mod audit_emit;
 pub(crate) mod cancellation;
 pub(crate) mod streaming;
@@ -16,6 +17,8 @@ pub(crate) mod streaming;
 pub use anthropic_count::CountConfig;
 pub use server::{build_router, ProxyState};
 
+#[cfg(test)]
+mod alert_emit_tests;
 #[cfg(test)]
 mod anthropic_count_tests;
 #[cfg(test)]
