@@ -71,3 +71,51 @@ async fn exhausted_retries_land_in_dlq_with_correct_attempts_count() {
     assert_eq!(row.1, 3);
     assert!(row.2.contains("synthetic 503"), "got {}", row.2);
 }
+
+struct AlwaysPermanentTransport {
+    calls: Arc<AtomicU32>,
+}
+
+#[async_trait]
+impl Transport for AlwaysPermanentTransport {
+    fn name(&self) -> &'static str {
+        "always_permanent"
+    }
+    async fn deliver(&self, _alert: &Alert) -> Result<(), TransportError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(TransportError::Permanent("synthetic 404".into()))
+    }
+}
+
+#[tokio::test]
+async fn permanent_error_records_actual_attempt_count_in_dlq() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
+
+    let calls = Arc::new(AtomicU32::new(0));
+    let t: Arc<dyn Transport> = Arc::new(AlwaysPermanentTransport { calls: calls.clone() });
+    let cfg =
+        DispatcherConfig { max_attempts: 3, base: Duration::from_millis(1), max: Duration::from_millis(10) };
+    let d = AlertDispatcher::new(vec![t], pool.clone(), cfg);
+
+    let a = Alert {
+        ts: chrono::Utc::now(),
+        kind: AlertKind::CapBlocked,
+        severity: Severity::Critical,
+        payload: json!({ "agent_id": "a1", "message": "boom" }),
+    };
+    d.dispatch(&a).await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "permanent errors stop after first attempt");
+
+    let row: (String, i64, String) = sqlx::query_as(
+        "SELECT transport, attempts, last_error FROM alert_deadletter ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "always_permanent");
+    assert_eq!(row.1, 1, "DLQ should record 1 attempt for permanent error");
+    assert!(row.2.contains("synthetic 404"), "got {}", row.2);
+}

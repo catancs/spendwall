@@ -59,7 +59,9 @@ impl AlertDispatcher {
 
     async fn deliver_with_retry(&self, t: &dyn Transport, alert: &Alert) {
         let mut last_err: Option<String> = None;
+        let mut attempts_taken: u32 = 0;
         for attempt in 0..self.cfg.max_attempts {
+            attempts_taken = attempt + 1;
             match t.deliver(alert).await {
                 Ok(()) => return,
                 Err(TransportError::Permanent(e)) => {
@@ -77,7 +79,7 @@ impl AlertDispatcher {
         let err = last_err.unwrap_or_else(|| "unknown".into());
         warn!(
             transport = t.name(),
-            attempts = self.cfg.max_attempts,
+            attempts = attempts_taken,
             error = %err,
             "alert delivery failed; landing in DLQ"
         );
@@ -89,7 +91,7 @@ impl AlertDispatcher {
         .bind(serde_json::to_string(&alert.kind).unwrap_or_default())
         .bind(serde_json::to_string(&alert.severity).unwrap_or_default())
         .bind(t.name())
-        .bind(self.cfg.max_attempts as i64)
+        .bind(attempts_taken as i64)
         .bind(serde_json::to_string(&alert.payload).unwrap_or_default())
         .bind(err)
         .execute(&self.pool)
