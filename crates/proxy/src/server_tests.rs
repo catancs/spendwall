@@ -24,7 +24,7 @@ async fn test_state() -> ProxyState {
         upstream_openai: "http://127.0.0.1:1".into(),
         upstream_anthropic: "http://127.0.0.1:1".into(),
         events: PanelEventSender::new(),
-        pool,
+        pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -33,6 +33,11 @@ async fn test_state() -> ProxyState {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     }
 }
 

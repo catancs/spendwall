@@ -48,6 +48,11 @@ async fn state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     (state, pool)
 }
@@ -75,7 +80,7 @@ async fn state_for(upstream: String) -> ProxyState {
         upstream_openai: upstream,
         upstream_anthropic: "http://127.0.0.1:1".into(),
         events: PanelEventSender::new(),
-        pool,
+        pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -84,6 +89,11 @@ async fn state_for(upstream: String) -> ProxyState {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool,
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     }
 }
 

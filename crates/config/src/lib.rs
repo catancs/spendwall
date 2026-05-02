@@ -7,7 +7,9 @@ pub mod watcher;
 
 pub use handle::ConfigHandle;
 pub use pricing_handle::PricingHandle;
-pub use schema::{AuthMode, Config, ConfigError, ProviderCfg, TokenizerSection};
+pub use schema::{
+    AlertsConfig, AuthMode, Config, ConfigError, EmailAlertConfig, ProviderCfg, TokenizerSection,
+};
 pub use tokenizer::{ProviderTokenizer, TokenizerError, TokenizerHandle};
 pub use watcher::ConfigWatcher;
 

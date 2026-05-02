@@ -21,6 +21,7 @@ spendwall-audit   = { path = "../../crates/audit" }
 spendwall-panel   = { path = "../../crates/panel" }
 spendwall-proxy   = { path = "../../crates/proxy" }
 spendwall-sdk-api = { path = "../../crates/sdk_api" }
+spendwall-alerts  = { path = "../../crates/alerts" }
 
 tokio        = { workspace = true }
 tokio-util   = { workspace = true }

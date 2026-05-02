@@ -160,6 +160,29 @@ async fn run_until(
         timeout: std::time::Duration::from_millis(50),
         api_key: std::env::var("ANTHROPIC_API_KEY").unwrap_or_default(),
     };
+    // Construct the alerts dispatcher from the optional Slack + email transports.
+    // A daemon with neither configured ends up with an empty `transports` vec —
+    // alerts still fire (the spawn-detached path runs) but deliver to no one.
+    // Misconfigured email (e.g., empty recipient list) is logged-and-skipped, so
+    // a partial config never blocks startup.
+    let mut transports: Vec<Arc<dyn spendwall_alerts::Transport>> = Vec::new();
+    if let Some(url) = cfg.alerts.slack_webhook.as_ref() {
+        transports.push(Arc::new(spendwall_alerts::SlackTransport::new(url.clone())));
+    }
+    if let Some(email_cfg) = cfg.alerts.email.as_ref() {
+        match spendwall_alerts::EmailTransport::new(email_alert_to_alerts(email_cfg.clone())) {
+            Ok(t) => transports.push(Arc::new(t)),
+            Err(e) => {
+                tracing::warn!(error = %e, "alerts: invalid email config, skipping email transport")
+            }
+        }
+    }
+    let alerts = Arc::new(spendwall_alerts::AlertDispatcher::new(
+        transports,
+        pool.clone(),
+        spendwall_alerts::DispatcherConfig::default(),
+    ));
+
     let proxy_state = spendwall_proxy::ProxyState {
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),
@@ -172,6 +195,7 @@ async fn run_until(
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer,
         anthropic_count_cfg,
+        alerts,
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -269,6 +293,20 @@ async fn run_until(
     let _ = std::fs::remove_file(&daemon_json_path);
 
     Ok(())
+}
+
+/// Convert the daemon-side `EmailAlertConfig` into the alerts crate's
+/// `EmailConfig`. Field-for-field; lives here (not as a `From` impl) because
+/// `spendwall-config` does not depend on `spendwall-alerts`.
+fn email_alert_to_alerts(c: spendwall_config::EmailAlertConfig) -> spendwall_alerts::EmailConfig {
+    spendwall_alerts::EmailConfig {
+        from: c.from,
+        to: c.to,
+        smtp_host: c.smtp_host,
+        smtp_port: c.smtp_port,
+        smtp_user: c.smtp_user,
+        smtp_pass: c.smtp_pass,
+    }
 }
 
 /// Read `[bearer]\ntokens = [...]` from `auth.toml`. Returns the token list,

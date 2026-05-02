@@ -22,4 +22,5 @@ mod transport_tests;
 
 pub use alert::{Alert, AlertKind, Severity};
 pub use dispatcher::{AlertDispatcher, DispatcherConfig};
+pub use transport::email::EmailConfig;
 pub use transport::{EmailConfigError, EmailTransport, SlackTransport, Transport, TransportError};

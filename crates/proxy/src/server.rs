@@ -27,6 +27,11 @@ pub struct ProxyState {
     pub tokenizer: spendwall_config::TokenizerHandle,
     /// Config for Anthropic's /v1/messages/count_tokens pre-flight call.
     pub anthropic_count_cfg: crate::anthropic_count::CountConfig,
+    /// Alerts dispatcher — fires Slack/email notifications on policy decisions
+    /// (`CapBlocked`, `CapAlert`, `ApprovalRequested`). Cloned per-request and
+    /// dispatched in a detached `tokio::spawn` so a slow webhook never blocks
+    /// the proxy response path.
+    pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

@@ -1,3 +1,4 @@
+use crate::alert_emit::fire_alert;
 use crate::approval_hold::{create_and_wait, HoldOutcome};
 use crate::body::extract_model_from_anthropic;
 use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
@@ -88,10 +89,37 @@ pub(crate) async fn serve(
                 started_total.elapsed(),
             )
             .await;
+            fire_alert(
+                s.alerts.clone(),
+                spendwall_alerts::AlertKind::CapBlocked,
+                spendwall_alerts::Severity::Critical,
+                agent_id.to_string(),
+                format!(
+                    "blocked: cap {cap_id} would project {projected_cents}\u{a2} over {limit_cents}\u{a2} limit"
+                ),
+                serde_json::json!({
+                    "cap_id": cap_id.to_string(),
+                    "provider": provider,
+                    "projected_cents": projected_cents,
+                    "limit_cents": limit_cents,
+                }),
+            );
             let appeal = format!("http://localhost/appeal/{cap_id}");
             return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal).into_response();
         }
         PolicyDecision::ApprovalRequired { approval_caps, .. } => {
+            let approval_caps_str: Vec<String> = approval_caps.iter().map(|c| c.to_string()).collect();
+            fire_alert(
+                s.alerts.clone(),
+                spendwall_alerts::AlertKind::ApprovalRequested,
+                spendwall_alerts::Severity::Warning,
+                agent_id.to_string(),
+                format!("approval requested for caps {approval_caps_str:?}"),
+                serde_json::json!({
+                    "approval_caps": approval_caps_str,
+                    "provider": provider,
+                }),
+            );
             let scope_pred_json = serde_json::to_string(&serde_json::json!({
                 "agent_id": agent_id.to_string(),
                 "provider": provider,
@@ -183,6 +211,20 @@ pub(crate) async fn serve(
                         .into_response();
                 }
             }
+        }
+        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => {
+            let alert_caps_str: Vec<String> = alert_caps.iter().map(|c| c.to_string()).collect();
+            fire_alert(
+                s.alerts.clone(),
+                spendwall_alerts::AlertKind::CapAlert,
+                spendwall_alerts::Severity::Warning,
+                agent_id.to_string(),
+                format!("approaching cap on {alert_caps_str:?}"),
+                serde_json::json!({
+                    "alert_caps": alert_caps_str,
+                    "provider": provider,
+                }),
+            );
         }
         PolicyDecision::Allowed { .. } => { /* fall through */ }
     }

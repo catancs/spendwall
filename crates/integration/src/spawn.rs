@@ -116,6 +116,13 @@ impl TestDaemon {
                 timeout: std::time::Duration::from_millis(10),
                 api_key: "sk-fake".into(),
             },
+            // No transports → alerts fire (spawn-detached) but deliver to no one,
+            // so integration tests stay hermetic without mocking Slack/SMTP.
+            alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+                Vec::new(),
+                pool.clone(),
+                spendwall_alerts::DispatcherConfig::default(),
+            )),
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

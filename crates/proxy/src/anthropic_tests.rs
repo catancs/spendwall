@@ -49,6 +49,11 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     (state, pool)
 }
@@ -104,7 +109,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         upstream_openai: "http://127.0.0.1:1".into(),
         upstream_anthropic: upstream,
         events: PanelEventSender::new(),
-        pool,
+        pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -113,6 +118,11 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool,
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     }
 }
 
@@ -206,7 +216,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         upstream_openai: "http://127.0.0.1:1".into(),
         upstream_anthropic: upstream_url,
         events: PanelEventSender::new(),
-        pool,
+        pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -215,6 +225,11 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool,
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     let app = build_router(proxy_state);
 
@@ -267,7 +282,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         upstream_openai: "http://127.0.0.1:1".into(),
         upstream_anthropic: upstream.uri(),
         events: PanelEventSender::new(),
-        pool,
+        pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -276,6 +291,11 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool,
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     let app = build_router(state);
 
@@ -364,6 +384,11 @@ async fn approval_required_state_with_ttl(
             timeout: std::time::Duration::from_millis(10),
             api_key: "sk-fake".into(),
         },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     (state, pool)
 }

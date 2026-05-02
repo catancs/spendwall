@@ -23,6 +23,32 @@ pub struct Config {
     pub retention: Retention,
     #[serde(default)]
     pub tokenizer: TokenizerSection,
+    #[serde(default)]
+    pub alerts: AlertsConfig,
+}
+
+/// Outbound alerts configuration. Both transports are optional — a Spendwall
+/// daemon with neither set is silently a no-op (alerts fire, the dispatcher
+/// has zero transports, nothing is delivered). This is intentional: `info@…`
+/// SMTP credentials and Slack webhooks are operator-supplied secrets.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct AlertsConfig {
+    #[serde(default)]
+    pub slack_webhook: Option<String>,
+    #[serde(default)]
+    pub email: Option<EmailAlertConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct EmailAlertConfig {
+    pub from: String,
+    pub to: Vec<String>,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    #[serde(default)]
+    pub smtp_user: Option<String>,
+    #[serde(default)]
+    pub smtp_pass: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -179,6 +205,7 @@ impl Default for Config {
             reconciliation: Reconciliation { interval_secs: 30, estimate_drift_alert_pct: 15 },
             retention: Retention { spend_events_keep_days: 365 },
             tokenizer: TokenizerSection { cache_dir: PathBuf::from("~/.spendwall/tokenizers") },
+            alerts: AlertsConfig::default(),
         }
     }
 }
