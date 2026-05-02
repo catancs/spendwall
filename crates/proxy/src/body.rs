@@ -14,16 +14,23 @@ pub struct RequestPreview {
     pub model: String,
     pub byte_len: usize,
     pub estimated_input_tokens: i64,
+    /// `true` when the request body sets `"stream": true`. Routes the proxy
+    /// through the SSE-passthrough branch instead of the buffered path.
+    pub stream: bool,
 }
 
 #[derive(Deserialize)]
 struct AnthropicReqShape {
     model: Option<String>,
+    #[serde(default)]
+    stream: bool,
 }
 
 #[derive(Deserialize)]
 struct OpenAIReqShape {
     model: Option<String>,
+    #[serde(default)]
+    stream: bool,
 }
 
 pub fn extract_model_from_anthropic(body: &[u8]) -> Result<RequestPreview, BodyError> {
@@ -31,7 +38,12 @@ pub fn extract_model_from_anthropic(body: &[u8]) -> Result<RequestPreview, BodyE
     let model = parsed.model.ok_or(BodyError::MissingModel)?;
     // estimated_input_tokens is a placeholder; callers replace it with
     // estimate_input_tokens_anthropic() after this returns.
-    Ok(RequestPreview { model, byte_len: body.len(), estimated_input_tokens: bytes_div4(body.len()) })
+    Ok(RequestPreview {
+        model,
+        byte_len: body.len(),
+        estimated_input_tokens: bytes_div4(body.len()),
+        stream: parsed.stream,
+    })
 }
 
 pub fn extract_model_from_openai(body: &[u8]) -> Result<RequestPreview, BodyError> {
@@ -39,7 +51,12 @@ pub fn extract_model_from_openai(body: &[u8]) -> Result<RequestPreview, BodyErro
     let model = parsed.model.ok_or(BodyError::MissingModel)?;
     // estimated_input_tokens is a placeholder; callers replace it with
     // estimate_input_tokens_openai() after this returns.
-    Ok(RequestPreview { model, byte_len: body.len(), estimated_input_tokens: bytes_div4(body.len()) })
+    Ok(RequestPreview {
+        model,
+        byte_len: body.len(),
+        estimated_input_tokens: bytes_div4(body.len()),
+        stream: parsed.stream,
+    })
 }
 
 /// bytes/4 fallback — used when no better estimate is available.

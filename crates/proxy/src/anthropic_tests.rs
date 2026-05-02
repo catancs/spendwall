@@ -540,6 +540,86 @@ async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
     assert_eq!(caps, vec!["test-cap"]);
 }
 
+// --- Plan-3 Phase 3: streaming passthrough + post-stream audit ----------
+
+#[tokio::test]
+async fn anthropic__streaming_response_passes_through_bytes_and_audits_usage() {
+    use sha2::{Digest, Sha256};
+
+    let sse_body = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-3-5-sonnet-20241022\",\"usage\":{\"input_tokens\":13,\"output_tokens\":0}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":13,\"output_tokens\":42}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(sse_body.as_bytes().to_vec(), "text/event-stream"),
+        )
+        .mount(&upstream)
+        .await;
+
+    let (proxy_state, pool) = proxy_state_with_pool(upstream.uri()).await;
+    let app = build_router(proxy_state);
+
+    let body = serde_json::json!({
+        "model": "claude-3-5-sonnet-20241022",
+        "stream": true,
+        "max_tokens": 100,
+        "messages": [{"role":"user","content":"hi"}]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-stream-1")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get("content-type").unwrap().to_str().unwrap(),
+        "text/event-stream"
+    );
+
+    let collected = resp.into_body().collect().await.unwrap().to_bytes();
+    let mut h = Sha256::new();
+    h.update(sse_body.as_bytes());
+    let upstream_sha = format!("{:x}", h.finalize());
+    let mut h2 = Sha256::new();
+    h2.update(&collected);
+    let proxy_sha = format!("{:x}", h2.finalize());
+    assert_eq!(upstream_sha, proxy_sha, "byte-for-byte fidelity");
+
+    // Wait for the post-stream audit row, query input/output tokens directly.
+    let started = std::time::Instant::now();
+    let row = loop {
+        let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT outcome, input_tokens, output_tokens FROM spend_events WHERE outcome = 'success' LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(r) = row {
+            break r;
+        }
+        if started.elapsed() >= std::time::Duration::from_millis(1000) {
+            panic!("no success audit row appeared after stream close");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let (outcome, input_tokens, output_tokens) = row;
+    assert_eq!(outcome, "success");
+    assert_eq!(input_tokens, Some(13));
+    assert_eq!(output_tokens, Some(42));
+}
+
 #[tokio::test]
 async fn anthropic__upstream_unreachable_emits_audit_row() {
     // upstream_anthropic points at 127.0.0.1:1 — connection refused → BAD_GATEWAY
