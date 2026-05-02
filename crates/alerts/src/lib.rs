@@ -12,5 +12,7 @@
 //! dead-letter table (`alert_deadletter` rows) for human triage.
 
 pub mod alert;
+pub mod transport;
 
 pub use alert::{Alert, AlertKind, Severity};
+pub use transport::{Transport, TransportError};
