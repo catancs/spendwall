@@ -41,10 +41,41 @@ impl Alert {
     }
 }
 
+impl std::fmt::Display for AlertKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            AlertKind::CapAlert => "Cap Alert",
+            AlertKind::CapBlocked => "Cap Blocked",
+            AlertKind::KillSwitchToggled => "Kill Switch Toggled",
+            AlertKind::DriftDetected => "Drift Detected",
+            AlertKind::ApprovalRequested => "Approval Requested",
+        };
+        f.write_str(s)
+    }
+}
+
+impl std::fmt::Display for Severity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Severity::Info => "Info",
+            Severity::Warning => "Warning",
+            Severity::Critical => "Critical",
+        };
+        f.write_str(s)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn alert_kind_display_is_human_readable() {
+        assert_eq!(AlertKind::CapAlert.to_string(), "Cap Alert");
+        assert_eq!(AlertKind::KillSwitchToggled.to_string(), "Kill Switch Toggled");
+        assert_eq!(Severity::Critical.to_string(), "Critical");
+    }
 
     #[test]
     fn alert_round_trip_json() {

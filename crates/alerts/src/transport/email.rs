@@ -54,11 +54,11 @@ impl EmailTransport {
     }
 
     pub fn render_for_test(&self, alert: &Alert) -> RenderedEmail {
-        let subject = format!("[Spendwall:{:?}] {:?}", alert.severity, alert.kind);
+        let subject = format!("[Spendwall:{}] {}", alert.severity, alert.kind);
         let mut body = String::new();
         body.push_str(&format!("ts: {}\n", alert.ts.to_rfc3339()));
-        body.push_str(&format!("kind: {:?}\n", alert.kind));
-        body.push_str(&format!("severity: {:?}\n", alert.severity));
+        body.push_str(&format!("kind: {}\n", alert.kind));
+        body.push_str(&format!("severity: {}\n", alert.severity));
         if let Some(a) = alert.agent_id() {
             body.push_str(&format!("agent_id: {a}\n"));
         }

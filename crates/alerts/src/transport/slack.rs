@@ -31,7 +31,7 @@ impl SlackTransport {
             Severity::Warning => "#daa038",
             Severity::Critical => "#d11212",
         };
-        let title = format!("Spendwall — {:?}", alert.kind);
+        let title = format!("Spendwall — {}", alert.kind);
         let text = alert.message().unwrap_or("(no message)");
         let agent = alert.agent_id().unwrap_or("?");
         json!({

@@ -68,7 +68,7 @@ async fn email_renders_subject_and_body_from_alert() {
     };
     let t = EmailTransport::new(cfg).expect("valid config");
     let rendered = t.render_for_test(&sample_alert());
-    assert!(rendered.subject.contains("CapAlert"), "{}", rendered.subject);
+    assert!(rendered.subject.contains("Cap Alert"), "{}", rendered.subject);
     assert!(rendered.body.contains("approaching daily cap"));
     assert!(rendered.body.contains("agent_id: a1"));
 }
