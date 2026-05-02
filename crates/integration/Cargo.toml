@@ -14,6 +14,7 @@ spendwall-audit   = { path = "../audit" }
 spendwall-panel   = { path = "../panel" }
 spendwall-proxy   = { path = "../proxy" }
 spendwall-sdk-api = { path = "../sdk_api" }
+spendwall-alerts  = { path = "../alerts" }
 
 tokio   = { workspace = true }
 tokio-util = { workspace = true }
