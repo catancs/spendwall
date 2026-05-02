@@ -16,19 +16,20 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 fn mcp_binary_path() -> std::path::PathBuf {
-    // `cargo test` sets CARGO_BIN_EXE_<name> for binaries declared in the
-    // SAME package. Because integration tests live in their own package we
-    // resolve the binary via the workspace target dir instead.
     let exe_name = if cfg!(windows) { "spendwall-mcp.exe" } else { "spendwall-mcp" };
-    let mut p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    // .../crates/integration/Cargo.toml → workspace root
-    p.pop();
-    p.pop();
-    p.push("target");
-    // Tests run in the same profile as `cargo test`, which is `debug`.
-    p.push("debug");
-    p.push(exe_name);
-    p
+    // Honor CARGO_TARGET_DIR if set; otherwise default to <workspace>/target.
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let mut p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            p.pop(); // crates/integration → crates
+            p.pop(); // crates → workspace root
+            p.push("target");
+            p
+        });
+    // cfg!(debug_assertions) holds when tests are built without --release.
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    target_dir.join(profile).join(exe_name)
 }
 
 struct McpProc {
