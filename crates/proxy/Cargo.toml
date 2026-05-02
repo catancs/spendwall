@@ -30,9 +30,15 @@ http            = { workspace = true }
 http-body-util  = { workspace = true }
 bytes           = { workspace = true }
 futures         = { workspace = true }
+futures-util    = { workspace = true }
 sqlx            = { workspace = true }
+eventsource-stream = { workspace = true }
+async-stream    = { workspace = true }
+pin-project     = { workspace = true }
+tokio-stream    = { workspace = true }
 
 [dev-dependencies]
 tempfile        = { workspace = true }
 wiremock        = { workspace = true }
 tower           = { workspace = true, features = ["util"] }
+sha2            = { workspace = true }

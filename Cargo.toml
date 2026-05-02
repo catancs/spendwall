@@ -94,6 +94,8 @@ eventsource-stream  = "0.2"
 rmcp                = { version = "0.1", features = ["server", "transport-io"] }
 async-stream        = "0.3"
 pin-project         = "1"
+futures-util        = "0.3"
+tokio-stream        = "0.1"
 
 # tests
 proptest       = "1.5"
