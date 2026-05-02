@@ -46,6 +46,8 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
 }
 
 /// Poll the pool for a spend_events row matching `outcome`, up to `deadline`.
+/// Mirrors `wait_for_audit_outcome` in `crates/integration/tests/proxy_e2e.rs`;
+/// kept inline because the two helpers live in different test crates.
 async fn wait_for_outcome(pool: &sqlx::SqlitePool, outcome: &str, deadline: std::time::Duration) -> Option<(String, String, String)> {
     let start = std::time::Instant::now();
     loop {

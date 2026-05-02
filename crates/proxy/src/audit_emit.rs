@@ -10,7 +10,6 @@ fn elapsed_ms(d: Duration) -> Option<i64> {
     Some(i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn emit_blocked_audit(
     audit_tx: &AuditEventTx,
     agent_id: &AgentId,
@@ -18,11 +17,9 @@ pub(crate) async fn emit_blocked_audit(
     model: Option<String>,
     cap_id: CapId,
     estimated_cents: i64,
-    limit_cents: i64,
     tags: HashMap<String, String>,
     elapsed: Duration,
 ) {
-    let _ = limit_cents; // recorded only in 402 body; audit row carries cap_id.
     let ev = AuditEvent {
         spend: SpendEvent {
             request_id: RequestId::new(),
@@ -43,7 +40,9 @@ pub(crate) async fn emit_blocked_audit(
         duration_ms: elapsed_ms(elapsed),
         outcome: Outcome::CapBlocked,
     };
-    let _ = audit_tx.try_send(ev);
+    if audit_tx.try_send(ev).is_err() {
+        tracing::warn!("audit channel full; cap_blocked row dropped");
+    }
 }
 
 pub(crate) async fn emit_unreachable_audit(
@@ -75,5 +74,7 @@ pub(crate) async fn emit_unreachable_audit(
         duration_ms: elapsed_ms(elapsed),
         outcome: Outcome::UpstreamUnreachable,
     };
-    let _ = audit_tx.try_send(ev);
+    if audit_tx.try_send(ev).is_err() {
+        tracing::warn!("audit channel full; upstream_unreachable row dropped");
+    }
 }

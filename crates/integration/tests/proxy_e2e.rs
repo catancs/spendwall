@@ -8,6 +8,8 @@ use spendwall_policy::types::{Cap, Period, PolicyState};
 
 /// Poll `pool` for a row with the given `outcome` column value.
 /// Blocks up to `deadline`; returns `None` on timeout.
+/// Mirrors `wait_for_outcome` in `crates/proxy/src/anthropic_tests.rs`; the two
+/// can't share an extracted helper because they live in different test crates.
 async fn wait_for_audit_outcome(
     pool: &spendwall_audit::AuditPool,
     outcome: &str,

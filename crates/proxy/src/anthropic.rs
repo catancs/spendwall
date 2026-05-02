@@ -79,7 +79,6 @@ pub(crate) async fn serve(
                 Some(preview.model.clone()),
                 cap_id.clone(),
                 estimated_cents,
-                *limit_cents,
                 meta.tags.clone(),
                 started_total.elapsed(),
             )

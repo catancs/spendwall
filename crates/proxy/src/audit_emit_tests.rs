@@ -19,7 +19,6 @@ async fn emit_blocked_audit__pushes_event_with_cap_blocked_outcome() {
         Some("claude-3-5-sonnet-20241022".into()),
         cap.clone(),
         12345,
-        100,
         tags.clone(),
         Duration::from_millis(5),
     )
@@ -69,7 +68,7 @@ async fn emit_blocked_audit__try_send_does_not_panic_on_full_channel() {
     for _ in 0..3 {
         emit_blocked_audit(
             &tx, &agent, "anthropic", None, cap.clone(),
-            1, 0, HashMap::new(), Duration::ZERO,
+            1, HashMap::new(), Duration::ZERO,
         )
         .await;
     }
