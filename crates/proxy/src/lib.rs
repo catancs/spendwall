@@ -1,6 +1,7 @@
 //! Spendwall HTTP-on-loopback reverse proxy for Anthropic + OpenAI.
 
 pub mod anthropic;
+pub mod anthropic_count;
 pub mod approval_hold;
 pub mod body;
 pub mod header;
@@ -10,8 +11,11 @@ pub mod server;
 
 pub(crate) mod audit_emit;
 
+pub use anthropic_count::CountConfig;
 pub use server::{build_router, ProxyState};
 
+#[cfg(test)]
+mod anthropic_count_tests;
 #[cfg(test)]
 mod anthropic_tests;
 #[cfg(test)]
