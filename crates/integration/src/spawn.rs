@@ -107,6 +107,12 @@ impl TestDaemon {
             pool: pool.clone(),
             // Short approval TTL keeps timeout-branch tests fast.
             approval_ttl: std::time::Duration::from_millis(500),
+            tokenizer: spendwall_config::TokenizerHandle::default(),
+            anthropic_count_cfg: spendwall_proxy::CountConfig {
+                usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+                timeout: std::time::Duration::from_millis(10),
+                api_key: "sk-fake".into(),
+            },
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

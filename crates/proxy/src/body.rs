@@ -26,29 +26,73 @@ struct OpenAIReqShape {
     model: Option<String>,
 }
 
-fn estimate_input_tokens(byte_len: usize) -> i64 {
-    // Rough rule of thumb: ~4 bytes/token across English text + JSON overhead.
-    // Pre-flight only — reconciled post-flight against upstream's `usage`.
-    let n = byte_len.div_ceil(4);
-    i64::try_from(n).unwrap_or(i64::MAX)
-}
-
 pub fn extract_model_from_anthropic(body: &[u8]) -> Result<RequestPreview, BodyError> {
     let parsed: AnthropicReqShape = serde_json::from_slice(body)?;
     let model = parsed.model.ok_or(BodyError::MissingModel)?;
-    Ok(RequestPreview {
-        model,
-        byte_len: body.len(),
-        estimated_input_tokens: estimate_input_tokens(body.len()),
-    })
+    // estimated_input_tokens is a placeholder; callers replace it with
+    // estimate_input_tokens_anthropic() after this returns.
+    Ok(RequestPreview { model, byte_len: body.len(), estimated_input_tokens: bytes_div4(body.len()) })
 }
 
 pub fn extract_model_from_openai(body: &[u8]) -> Result<RequestPreview, BodyError> {
     let parsed: OpenAIReqShape = serde_json::from_slice(body)?;
     let model = parsed.model.ok_or(BodyError::MissingModel)?;
-    Ok(RequestPreview {
-        model,
-        byte_len: body.len(),
-        estimated_input_tokens: estimate_input_tokens(body.len()),
-    })
+    // estimated_input_tokens is a placeholder; callers replace it with
+    // estimate_input_tokens_openai() after this returns.
+    Ok(RequestPreview { model, byte_len: body.len(), estimated_input_tokens: bytes_div4(body.len()) })
+}
+
+/// bytes/4 fallback — used when no better estimate is available.
+fn bytes_div4(byte_len: usize) -> i64 {
+    let n = byte_len.div_ceil(4);
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+pub async fn estimate_input_tokens_anthropic(cfg: &crate::anthropic_count::CountConfig, body: &[u8]) -> i64 {
+    let n = crate::anthropic_count::count_input_tokens(cfg, body).await;
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+pub fn estimate_input_tokens_openai(tk: &spendwall_config::TokenizerHandle, model: &str, text: &str) -> i64 {
+    match tk.count_tokens(spendwall_config::ProviderTokenizer::OpenAI, model, text) {
+        Ok(n) => i64::try_from(n).unwrap_or(i64::MAX),
+        Err(_) => i64::try_from(text.len().div_ceil(4)).unwrap_or(i64::MAX),
+    }
+}
+
+/// Walk an OpenAI chat-completions / completions / responses request body and
+/// concatenate the user-visible text contents for tokenization. Returns the
+/// empty string on any structural surprise (caller's bytes/4 fallback covers).
+pub fn extract_openai_text(body: &[u8]) -> String {
+    let v: serde_json::Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(_) => return String::new(),
+    };
+    let mut out = String::new();
+    if let Some(arr) = v.get("messages").and_then(|m| m.as_array()) {
+        for msg in arr {
+            match msg.get("content") {
+                Some(serde_json::Value::String(s)) => {
+                    out.push_str(s);
+                    out.push('\n');
+                }
+                Some(serde_json::Value::Array(blocks)) => {
+                    for blk in blocks {
+                        if blk.get("type").and_then(|t| t.as_str()) == Some("text") {
+                            if let Some(t) = blk.get("text").and_then(|t| t.as_str()) {
+                                out.push_str(t);
+                                out.push('\n');
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else if let Some(p) = v.get("prompt").and_then(|p| p.as_str()) {
+        out.push_str(p);
+    } else if let Some(p) = v.get("input").and_then(|p| p.as_str()) {
+        out.push_str(p);
+    }
+    out
 }

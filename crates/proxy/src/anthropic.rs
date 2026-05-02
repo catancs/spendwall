@@ -40,9 +40,14 @@ pub(crate) async fn serve(
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid Spendwall-Agent").into_response(),
     };
 
-    // Pre-flight cost estimate.
+    // Pre-flight cost estimate — provider-aware tokenizer call.
     let pricing = s.pricing.snapshot();
-    let estimated_input = preview.estimated_input_tokens;
+    let estimated_input = if provider == "anthropic" {
+        crate::body::estimate_input_tokens_anthropic(&s.anthropic_count_cfg, &body).await
+    } else {
+        let text = crate::body::extract_openai_text(&body);
+        crate::body::estimate_input_tokens_openai(&s.tokenizer, &preview.model, &text)
+    };
     let provider_default_output: i64 = if provider == "anthropic" { 1024 } else { 512 };
     let estimated_cents = pricing
         .lookup(provider, &preview.model)

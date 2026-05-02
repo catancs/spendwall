@@ -178,9 +178,7 @@ impl Default for Config {
             },
             reconciliation: Reconciliation { interval_secs: 30, estimate_drift_alert_pct: 15 },
             retention: Retention { spend_events_keep_days: 365 },
-            tokenizer: TokenizerSection {
-                cache_dir: PathBuf::from("~/.spendwall/tokenizers"),
-            },
+            tokenizer: TokenizerSection { cache_dir: PathBuf::from("~/.spendwall/tokenizers") },
         }
     }
 }

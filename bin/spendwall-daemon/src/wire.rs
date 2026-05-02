@@ -117,6 +117,17 @@ async fn run_until(
         format!("{}:{}", cfg.listeners.proxy.bind, cfg.listeners.proxy.port).parse()?;
     let proxy_listener = tokio::net::TcpListener::bind(proxy_addr).await?;
     let proxy_bound = proxy_listener.local_addr().unwrap_or(proxy_addr);
+    let tokenizer = spendwall_config::TokenizerHandle::default();
+    let anthropic_count_cfg = spendwall_proxy::CountConfig {
+        usage_base: cfg
+            .providers
+            .anthropic
+            .usage_base
+            .clone()
+            .unwrap_or_else(|| "https://api.anthropic.com".into()),
+        timeout: std::time::Duration::from_millis(50),
+        api_key: std::env::var("ANTHROPIC_API_KEY").unwrap_or_default(),
+    };
     let proxy_state = spendwall_proxy::ProxyState {
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),
@@ -127,6 +138,8 @@ async fn run_until(
         events: panel_events.clone(),
         pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer,
+        anthropic_count_cfg,
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

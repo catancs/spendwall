@@ -1,3 +1,4 @@
+#![allow(non_snake_case)]
 use super::server::{build_router, ProxyState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -41,6 +42,12 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
         events: PanelEventSender::new(),
         pool: pool.clone(),
         approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
     };
     (state, pool)
 }
@@ -48,7 +55,11 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
 /// Poll the pool for a spend_events row matching `outcome`, up to `deadline`.
 /// Mirrors `wait_for_audit_outcome` in `crates/integration/tests/proxy_e2e.rs`;
 /// kept inline because the two helpers live in different test crates.
-async fn wait_for_outcome(pool: &sqlx::SqlitePool, outcome: &str, deadline: std::time::Duration) -> Option<(String, String, String)> {
+async fn wait_for_outcome(
+    pool: &sqlx::SqlitePool,
+    outcome: &str,
+    deadline: std::time::Duration,
+) -> Option<(String, String, String)> {
     let start = std::time::Instant::now();
     loop {
         let row: Option<(String, String, String)> = sqlx::query_as(
@@ -94,6 +105,12 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         events: PanelEventSender::new(),
         pool,
         approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
     }
 }
 
@@ -189,6 +206,12 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         events: PanelEventSender::new(),
         pool,
         approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
     };
     let app = build_router(proxy_state);
 
@@ -243,6 +266,12 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         events: PanelEventSender::new(),
         pool,
         approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
     };
     let app = build_router(state);
 
@@ -324,6 +353,12 @@ async fn approval_required_state_with_ttl(
         events: PanelEventSender::new(),
         pool: pool.clone(),
         approval_ttl: ttl,
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            usage_base: "http://127.0.0.1:1".into(), // dead — falls back to bytes/4
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
     };
     (state, pool)
 }
@@ -489,7 +524,8 @@ async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), 402);
 
-    let row = wait_for_outcome(&pool, "cap_blocked", std::time::Duration::from_millis(300)).await
+    let row = wait_for_outcome(&pool, "cap_blocked", std::time::Duration::from_millis(300))
+        .await
         .expect("cap_blocked audit row should be written after blocked decision");
     let (outcome, decision, binding_caps) = row;
     assert_eq!(outcome, "cap_blocked");
@@ -516,7 +552,8 @@ async fn anthropic__upstream_unreachable_emits_audit_row() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), 502);
 
-    let row = wait_for_outcome(&pool, "upstream_unreachable", std::time::Duration::from_millis(300)).await
+    let row = wait_for_outcome(&pool, "upstream_unreachable", std::time::Duration::from_millis(300))
+        .await
         .expect("upstream_unreachable audit row should be written after 502");
     let (outcome, decision, _binding_caps) = row;
     assert_eq!(outcome, "upstream_unreachable");

@@ -1,3 +1,4 @@
+#![allow(non_snake_case)]
 use super::tokenizer::{ProviderTokenizer, TokenizerHandle};
 
 #[test]
@@ -11,9 +12,7 @@ fn tokenizer_handle__openai_gpt4o_returns_known_count_for_short_string() {
 #[test]
 fn tokenizer_handle__openai_unknown_model_falls_back_to_o200k_base() {
     let h = TokenizerHandle::new_for_test();
-    let n = h
-        .count_tokens(ProviderTokenizer::OpenAI, "gpt-future-9000", "the quick brown fox")
-        .unwrap();
+    let n = h.count_tokens(ProviderTokenizer::OpenAI, "gpt-future-9000", "the quick brown fox").unwrap();
     assert!(n >= 4);
 }
 

@@ -1,3 +1,4 @@
+#![allow(non_snake_case)]
 use super::audit_emit::{emit_blocked_audit, emit_unreachable_audit};
 use spendwall_core::{ids::AgentId, ids::CapId, Outcome, Source};
 use std::collections::HashMap;
@@ -66,11 +67,8 @@ async fn emit_blocked_audit__try_send_does_not_panic_on_full_channel() {
     let agent = AgentId::parse("agent-z").unwrap();
     let cap = CapId::parse("c").unwrap();
     for _ in 0..3 {
-        emit_blocked_audit(
-            &tx, &agent, "anthropic", None, cap.clone(),
-            1, HashMap::new(), Duration::ZERO,
-        )
-        .await;
+        emit_blocked_audit(&tx, &agent, "anthropic", None, cap.clone(), 1, HashMap::new(), Duration::ZERO)
+            .await;
     }
     // Reaching here without panic is the assertion.
 }

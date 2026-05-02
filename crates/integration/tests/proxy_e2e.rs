@@ -109,13 +109,10 @@ async fn proxy_path__upstream_unreachable_returns_502_no_audit_drop() {
     assert_eq!(resp.status().as_u16(), 502);
 
     // Verify the upstream_unreachable audit row was emitted (closes Plan-2 gap).
-    let row = wait_for_audit_outcome(
-        &daemon.pool,
-        "upstream_unreachable",
-        std::time::Duration::from_millis(500),
-    )
-    .await
-    .expect("upstream_unreachable audit row should exist after 502");
+    let row =
+        wait_for_audit_outcome(&daemon.pool, "upstream_unreachable", std::time::Duration::from_millis(500))
+            .await
+            .expect("upstream_unreachable audit row should exist after 502");
     let (_outcome, decision, _binding_caps, provider) = row;
     assert_eq!(decision, "allowed");
     assert_eq!(provider, "anthropic");

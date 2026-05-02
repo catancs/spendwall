@@ -1,3 +1,4 @@
+#![allow(non_snake_case)]
 use super::anthropic_count::{count_input_tokens, CountConfig};
 use std::time::Duration;
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};

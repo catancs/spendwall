@@ -23,6 +23,10 @@ pub struct ProxyState {
     /// returning `HoldOutcome::Timeout`. Defaults to 300 seconds in production;
     /// tests override this to validate the timeout branch quickly.
     pub approval_ttl: std::time::Duration,
+    /// Lazy-loaded tiktoken encoders for OpenAI token counting.
+    pub tokenizer: spendwall_config::TokenizerHandle,
+    /// Config for Anthropic's /v1/messages/count_tokens pre-flight call.
+    pub anthropic_count_cfg: crate::anthropic_count::CountConfig,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

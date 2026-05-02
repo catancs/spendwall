@@ -10,6 +10,7 @@ fn elapsed_ms(d: Duration) -> Option<i64> {
     Some(i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn emit_blocked_audit(
     audit_tx: &AuditEventTx,
     agent_id: &AgentId,

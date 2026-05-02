@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+#[derive(Clone)]
 pub struct CountConfig {
     pub usage_base: String,
     pub timeout: Duration,
