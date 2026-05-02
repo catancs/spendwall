@@ -28,5 +28,5 @@ pub trait Transport: Send + Sync {
 pub mod email;
 mod slack;
 
-pub use email::EmailTransport;
+pub use email::{EmailConfigError, EmailTransport};
 pub use slack::SlackTransport;

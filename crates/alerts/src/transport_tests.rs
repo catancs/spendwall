@@ -66,9 +66,24 @@ async fn email_renders_subject_and_body_from_alert() {
         smtp_user: None,
         smtp_pass: None,
     };
-    let t = EmailTransport::new(cfg);
+    let t = EmailTransport::new(cfg).expect("valid config");
     let rendered = t.render_for_test(&sample_alert());
     assert!(rendered.subject.contains("CapAlert"), "{}", rendered.subject);
     assert!(rendered.body.contains("approaching daily cap"));
     assert!(rendered.body.contains("agent_id: a1"));
+}
+
+#[tokio::test]
+async fn email_transport_rejects_empty_recipients() {
+    use crate::transport::email::{EmailConfig, EmailConfigError, EmailTransport};
+    let cfg = EmailConfig {
+        from: "spendwall@example.test".into(),
+        to: vec![],
+        smtp_host: "127.0.0.1".into(),
+        smtp_port: 587,
+        smtp_user: None,
+        smtp_pass: None,
+    };
+    let err = EmailTransport::new(cfg).unwrap_err();
+    assert!(matches!(err, EmailConfigError::NoRecipients));
 }

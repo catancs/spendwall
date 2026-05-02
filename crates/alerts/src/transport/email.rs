@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use thiserror::Error;
 
 #[derive(Clone, Debug)]
 pub struct EmailConfig {
@@ -24,6 +25,16 @@ pub struct EmailConfig {
     pub smtp_pass: Option<String>,
 }
 
+/// Errors returned from `EmailTransport::new` when the static config is
+/// invalid. These are caught at boot, not on first deliver, so an
+/// operator notices misconfiguration before any alerts are dropped.
+#[derive(Debug, Error)]
+pub enum EmailConfigError {
+    #[error("email transport requires at least one recipient")]
+    NoRecipients,
+}
+
+#[derive(Debug)]
 pub struct EmailTransport {
     cfg: EmailConfig,
 }
@@ -35,8 +46,11 @@ pub struct RenderedEmail {
 }
 
 impl EmailTransport {
-    pub fn new(cfg: EmailConfig) -> Self {
-        Self { cfg }
+    pub fn new(cfg: EmailConfig) -> Result<Self, EmailConfigError> {
+        if cfg.to.is_empty() {
+            return Err(EmailConfigError::NoRecipients);
+        }
+        Ok(Self { cfg })
     }
 
     pub fn render_for_test(&self, alert: &Alert) -> RenderedEmail {
@@ -68,14 +82,11 @@ impl Transport for EmailTransport {
     async fn deliver(&self, alert: &Alert) -> Result<(), TransportError> {
         let RenderedEmail { subject, body } = self.render_for_test(alert);
 
-        let mut to_iter = self.cfg.to.iter();
-        let first = to_iter
-            .next()
-            .ok_or_else(|| TransportError::Permanent("email: no recipients configured".into()))?;
+        // Invariant: `EmailTransport::new` rejects empty `cfg.to`, so this
+        // iterator is guaranteed non-empty.
         let mut builder = Message::builder()
-            .from(self.cfg.from.parse().map_err(|e| TransportError::Permanent(format!("from: {e}")))?)
-            .to(first.parse().map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
-        for rcpt in to_iter {
+            .from(self.cfg.from.parse().map_err(|e| TransportError::Permanent(format!("from: {e}")))?);
+        for rcpt in &self.cfg.to {
             builder = builder.to(rcpt.parse().map_err(|e| TransportError::Permanent(format!("to: {e}")))?);
         }
         let email = builder
