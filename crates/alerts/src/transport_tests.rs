@@ -47,6 +47,15 @@ async fn slack_5xx_is_retryable() {
 }
 
 #[tokio::test]
+async fn slack_408_is_retryable() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(408)).mount(&server).await;
+    let t = SlackTransport::new(format!("{}/x", server.uri()));
+    let err = t.deliver(&sample_alert()).await.unwrap_err();
+    assert!(matches!(err, TransportError::Retryable(_)), "got {err:?}");
+}
+
+#[tokio::test]
 async fn email_renders_subject_and_body_from_alert() {
     use crate::transport::email::{EmailConfig, EmailTransport};
     let cfg = EmailConfig {

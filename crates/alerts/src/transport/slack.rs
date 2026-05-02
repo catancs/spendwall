@@ -3,7 +3,7 @@
 //! Posts a JSON `attachments`-shaped payload to a Slack webhook URL.
 //! Maps responses:
 //!   * 2xx → `Ok(())`
-//!   * 5xx, 429 → `TransportError::Retryable` (let the dispatcher retry)
+//!   * 5xx, 429, 408 → `TransportError::Retryable` (let the dispatcher retry)
 //!   * other 4xx → `TransportError::Permanent` (e.g. revoked webhook)
 //!   * network error → `Retryable` (timeout / DNS / connect)
 
@@ -66,7 +66,7 @@ impl Transport for SlackTransport {
             return Ok(());
         }
         let body = resp.text().await.unwrap_or_default();
-        if status.as_u16() >= 500 || status.as_u16() == 429 {
+        if status.as_u16() >= 500 || status.as_u16() == 429 || status.as_u16() == 408 {
             return Err(TransportError::Retryable(format!("slack {status} {body}")));
         }
         Err(TransportError::Permanent(format!("slack {status} {body}")))
