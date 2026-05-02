@@ -103,7 +103,14 @@ impl Reconciler for OpenAIReconciler {
         };
 
         if !resp.status().is_success() {
-            warn!(status = %resp.status(), "openai reconcile: non-2xx from upstream");
+            let status = resp.status();
+            warn!(status = %status, "openai reconcile: non-2xx from upstream");
+            if matches!(status.as_u16(), 401 | 403 | 404) {
+                // Configuration-class failure — propagate so the loop's "reconcile failed"
+                // warn fires once per tick (not just per-occurrence). A misconfigured key
+                // would otherwise report "no drift" forever.
+                return Err(sqlx::Error::Protocol(format!("openai usage api: HTTP {}", status)));
+            }
             return Ok(ReconcileOutcome::default());
         }
 
