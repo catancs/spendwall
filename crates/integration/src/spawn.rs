@@ -133,11 +133,14 @@ impl TestDaemon {
         // SDK UDS.
         let uds_path = dir.path().join("sdk.sock");
         let bearer = fresh_bearer_token();
+        let (stripe_tx, _stripe_rx) = tokio::sync::mpsc::channel(64);
         let sdk_state = spendwall_sdk_api::routes::SdkApiState {
             policy: policy.clone(),
             audit_tx: Arc::new(audit_tx),
             bearer: spendwall_sdk_api::auth::BearerStore::from_iter([bearer.clone()]),
             pricing: pricing.clone(),
+            stripe_secret: String::new(),
+            stripe_tx,
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();
