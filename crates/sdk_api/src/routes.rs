@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use spendwall_audit::reconcile_stripe::InvoiceFinalized;
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
 use spendwall_config::PricingHandle;
 use spendwall_core::{AgentId, CapId, RequestId, Source};
@@ -20,6 +21,15 @@ pub struct SdkApiState {
     pub bearer: BearerStore,
     /// Hot-reloadable pricing table backing `/v1/pricing/lookup`.
     pub pricing: PricingHandle,
+    /// Stripe webhook signing secret (`whsec_...`). Empty string disables
+    /// the webhook handler (returns 503 for every request) — that is the
+    /// correct degraded behavior when no secret is configured: NEVER
+    /// accept unsigned events.
+    pub stripe_secret: String,
+    /// Channel sender for typed `InvoiceFinalized` events. The
+    /// `StripeReconciler` (in `spendwall-audit`) owns the receiver and
+    /// drains it on every reconcile-loop tick.
+    pub stripe_tx: tokio::sync::mpsc::Sender<InvoiceFinalized>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +56,12 @@ pub fn build_router(state: SdkApiState) -> Router {
         .route("/v1/policy/snapshot", get(policy_snapshot))
         .route("/v1/pricing/lookup", get(pricing_lookup))
         .route("/v1/spend/observe", post(spend_observe))
+        // Stripe webhooks (HMAC-SHA256 signed). NOTE: M1 keeps this on the
+        // existing UDS — Stripe POSTs over the public internet in
+        // production and will need a reverse proxy in front of the UDS;
+        // exposing the daemon directly to the public internet is deferred
+        // until a control-plane TCP listener ships in a follow-up phase.
+        .route("/v1/webhooks/stripe", post(crate::webhooks_stripe::handle_stripe_webhook))
         .route("/v1/about", get(about))
         .with_state(state)
 }

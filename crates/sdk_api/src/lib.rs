@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod routes;
 pub mod uds;
+pub mod webhooks_stripe;
 
 pub use routes::build_router;
 pub use uds::serve_uds;
@@ -16,3 +17,5 @@ mod auth_tests;
 mod routes_tests;
 #[cfg(test)]
 mod uds_tests;
+#[cfg(test)]
+mod webhooks_stripe_tests;

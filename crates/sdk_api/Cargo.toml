@@ -26,6 +26,10 @@ tower           = { workspace = true }
 tower-http      = { workspace = true }
 subtle          = { workspace = true }
 tokio-util      = { workspace = true }
+hmac            = { workspace = true }
+sha2            = { workspace = true }
+hex             = { workspace = true }
+bytes           = { workspace = true }
 
 [dev-dependencies]
 tempfile        = { workspace = true }
@@ -34,5 +38,4 @@ hyperlocal      = { workspace = true, features = ["client"] }
 http-body-util  = { workspace = true }
 tower           = { workspace = true, features = ["util"] }
 hyper-util      = { workspace = true, features = ["client", "client-legacy", "http1"] }
-bytes           = { workspace = true }
 hyper           = { workspace = true, features = ["client", "http1"] }
