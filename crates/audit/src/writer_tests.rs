@@ -80,12 +80,8 @@ async fn writer_persists_peer_info_columns() {
     let mut anon_ev = sample_event("a2", 50);
     anon_ev.peer = None; // proxy/non-UDS path
     let mut other_app = sample_event("a3", 75);
-    other_app.peer = Some(PeerInfo {
-        pid: 9999,
-        uid: 501,
-        exe_path: None,
-        app_label: Some("VS Code".into()),
-    });
+    other_app.peer =
+        Some(PeerInfo { pid: 9999, uid: 501, exe_path: None, app_label: Some("VS Code".into()) });
 
     let (writer, handle) = AuditWriter::spawn(pool.clone(), 256);
     handle.send(ev);
@@ -95,14 +91,13 @@ async fn writer_persists_peer_info_columns() {
     writer.await.unwrap();
 
     // Spot-check a labelled row has its peer columns set.
-    let row: (Option<i64>, Option<i64>, Option<String>, Option<String>) =
-        sqlx::query_as(
-            "SELECT peer_pid, peer_uid, peer_exe, peer_app FROM spend_events
+    let row: (Option<i64>, Option<i64>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT peer_pid, peer_uid, peer_exe, peer_app FROM spend_events
              WHERE peer_app = 'Cursor'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(row.0, Some(4242));
     assert_eq!(row.1, Some(501));
     assert_eq!(row.2.as_deref(), Some("/Applications/Cursor.app/Contents/MacOS/Cursor"));
@@ -112,10 +107,8 @@ async fn writer_persists_peer_info_columns() {
     let q = crate::query::AuditQuery::new(pool.clone());
     let since = Utc::now() - chrono::Duration::seconds(60);
     let by_app = q.per_app(since, 100).await.unwrap();
-    let map: std::collections::HashMap<&str, i64> = by_app
-        .iter()
-        .map(|r| (r.app.as_str(), r.cost_cents))
-        .collect();
+    let map: std::collections::HashMap<&str, i64> =
+        by_app.iter().map(|r| (r.app.as_str(), r.cost_cents)).collect();
     assert_eq!(map.get("Cursor"), Some(&100));
     assert_eq!(map.get("VS Code"), Some(&75));
     assert_eq!(map.get("(anonymous)"), Some(&50));

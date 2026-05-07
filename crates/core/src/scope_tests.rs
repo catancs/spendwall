@@ -3,10 +3,7 @@ use std::collections::HashMap;
 
 #[test]
 fn scope_matches_exact_agent() {
-    let pred = ScopePredicate {
-        agent_id: Some("pr-review".into()),
-        ..Default::default()
-    };
+    let pred = ScopePredicate { agent_id: Some("pr-review".into()), ..Default::default() };
     let scope = ScopeAxes {
         agent_id: "pr-review".into(),
         provider: "anthropic".into(),
@@ -36,10 +33,7 @@ fn scope_wildcard_tag_matches_any_value() {
 
 #[test]
 fn model_glob_matches_prefix() {
-    let pred = ScopePredicate {
-        model_glob: Some("gpt-4*".into()),
-        ..Default::default()
-    };
+    let pred = ScopePredicate { model_glob: Some("gpt-4*".into()), ..Default::default() };
     let scope = |m: &str| ScopeAxes {
         agent_id: "a".into(),
         provider: "openai".into(),
@@ -53,10 +47,7 @@ fn model_glob_matches_prefix() {
 
 #[test]
 fn scope_does_not_match_wrong_agent_id() {
-    let pred = ScopePredicate {
-        agent_id: Some("pr-review".into()),
-        ..Default::default()
-    };
+    let pred = ScopePredicate { agent_id: Some("pr-review".into()), ..Default::default() };
     let scope = ScopeAxes {
         agent_id: "data-extractor".into(),
         provider: "anthropic".into(),

@@ -69,12 +69,7 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
         // and peer-cred capture succeeded. NULL otherwise — see migration
         // 20260507180000_add_peer_info.sql for the contract.
         let (peer_pid, peer_uid, peer_exe, peer_app) = match &ev.peer {
-            Some(p) => (
-                Some(p.pid as i64),
-                Some(p.uid as i64),
-                p.exe_path.clone(),
-                p.app_label.clone(),
-            ),
+            Some(p) => (Some(p.pid as i64), Some(p.uid as i64), p.exe_path.clone(), p.app_label.clone()),
             None => (None, None, None, None),
         };
         let res = sqlx::query(

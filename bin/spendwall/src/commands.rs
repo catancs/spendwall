@@ -2,6 +2,26 @@ use anyhow::Result;
 use spendwall_config::Config;
 use std::path::PathBuf;
 
+/// Example labels.toml seeded by `spendwall init`. Maps exec-path
+/// substrings to human labels for per-app attribution. The daemon's
+/// curated table covers ~30 common apps (Cursor, Claude Desktop, VS
+/// Code, JetBrains, etc.) without any override; this file exists for
+/// the long tail (in-house tooling, MCP servers, custom CLIs).
+const DEFAULT_LABELS_TOML: &str = r#"# Spendwall app-label overrides. Maps a substring of the calling
+# process's executable path to a human label that shows up in
+# `spendwall ls --by app` and lets you write `[[cap]]` rules with
+# `scope.app = "Custom Label"`. Substring match is case-sensitive
+# and consulted BEFORE the daemon's curated table.
+#
+# Loaded at daemon startup; not hot-reloaded today (restart needed
+# for changes to take effect).
+#
+# Examples — uncomment and adjust:
+# "/usr/local/bin/research-agent" = "Research Bot"
+# "node-mcp-server"               = "MCP server (custom)"
+# "/Applications/MyTool.app"      = "My Internal Tool"
+"#;
+
 /// Example caps.toml seeded by `spendwall init`. Disabled by default
 /// (`limit_cents = -1` would parse but evaluate-time treats negative limits
 /// as "always blocked", so we instead ship one commented-out daily-spend
@@ -46,6 +66,7 @@ pub fn init(dir: &str) -> Result<()> {
 
     write_if_absent(&dir.join("config.toml"), &toml::to_string(&Config::default())?)?;
     write_if_absent(&dir.join("caps.toml"), DEFAULT_CAPS_TOML)?;
+    write_if_absent(&dir.join("labels.toml"), DEFAULT_LABELS_TOML)?;
     write_if_absent(&dir.join("agents.toml"), "# reserved for future agent allow-list / metadata\n")?;
     write_if_absent(&dir.join("alerts.toml"), "# alert transports live in `config.toml [alerts]`\n")?;
     // auth.toml is mode 0600 and contains a fresh swk_<base64url> bearer.
@@ -307,10 +328,7 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
     let dir = expand(dir);
     let db = dir.join("spendwall.db");
     if !db.exists() {
-        anyhow::bail!(
-            "audit database not found at {} — start the daemon at least once first",
-            db.display()
-        );
+        anyhow::bail!("audit database not found at {} — start the daemon at least once first", db.display());
     }
     let header = match by {
         crate::cli::LsBy::App => "APP",
@@ -322,18 +340,12 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
         let q = spendwall_audit::AuditQuery::new(pool);
         let since_ts = chrono::Utc::now() - since.duration();
         let rows: Vec<(String, i64)> = match by {
-            crate::cli::LsBy::App => q
-                .per_app(since_ts, limit)
-                .await?
-                .into_iter()
-                .map(|r| (r.app, r.cost_cents))
-                .collect(),
-            crate::cli::LsBy::Agent => q
-                .per_agent(since_ts, limit)
-                .await?
-                .into_iter()
-                .map(|r| (r.agent_id, r.cost_cents))
-                .collect(),
+            crate::cli::LsBy::App => {
+                q.per_app(since_ts, limit).await?.into_iter().map(|r| (r.app, r.cost_cents)).collect()
+            }
+            crate::cli::LsBy::Agent => {
+                q.per_agent(since_ts, limit).await?.into_iter().map(|r| (r.agent_id, r.cost_cents)).collect()
+            }
         };
         Ok::<_, anyhow::Error>(rows)
     })?;
@@ -345,35 +357,13 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
 /// right-aligned dollar column. Empty input prints just the header so
 /// callers don't have to special-case `--by app` in a fresh DB.
 fn format_two_column_table(left: &str, right: &str, rows: &[(String, i64)]) -> String {
-    let label_width = rows
-        .iter()
-        .map(|(l, _)| l.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(left.len());
+    let label_width = rows.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0).max(left.len());
     let cost_strs: Vec<String> = rows.iter().map(|(_, c)| format_cents(*c)).collect();
-    let cost_width = cost_strs
-        .iter()
-        .map(|s| s.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(right.len());
+    let cost_width = cost_strs.iter().map(|s| s.chars().count()).max().unwrap_or(0).max(right.len());
 
-    let mut out = format!(
-        "{:<lw$}  {:>cw$}\n",
-        left,
-        right,
-        lw = label_width,
-        cw = cost_width
-    );
+    let mut out = format!("{:<lw$}  {:>cw$}\n", left, right, lw = label_width, cw = cost_width);
     for (i, (label, _)) in rows.iter().enumerate() {
-        out.push_str(&format!(
-            "{:<lw$}  {:>cw$}\n",
-            label,
-            cost_strs[i],
-            lw = label_width,
-            cw = cost_width
-        ));
+        out.push_str(&format!("{:<lw$}  {:>cw$}\n", label, cost_strs[i], lw = label_width, cw = cost_width));
     }
     out
 }

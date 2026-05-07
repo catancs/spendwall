@@ -286,12 +286,7 @@ async fn run_until(
     let sdk_cancel = tokio_util::sync::CancellationToken::new();
     let sdk_cancel_for_task = sdk_cancel.clone();
     let sdk_socket_path_for_task = sdk_socket_path.clone();
-    // Per-process app-label overrides for peer-cred capture. Empty until a
-    // follow-up commit adds a `~/.spendwall/labels.toml` loader. The
-    // curated table in `core::peer::CURATED_LABELS` covers the common
-    // ~30 apps without it.
-    let label_overrides =
-        std::sync::Arc::new(std::collections::HashMap::<String, String>::new());
+    let label_overrides = std::sync::Arc::new(load_label_overrides(&dir));
     let sdk_handle = tokio::spawn(async move {
         let _ = spendwall_sdk_api::serve_uds(
             sdk_socket_path_for_task,
@@ -358,6 +353,41 @@ async fn run_until(
     let _ = std::fs::remove_file(&daemon_json_path);
 
     Ok(())
+}
+
+/// Loads `<dir>/labels.toml` as a flat exec-path-substring → label table.
+/// Missing file → empty map (curated table still resolves common apps).
+/// Parse errors → warn + empty map; we never want a malformed override
+/// file to crash the daemon. Substring matches are case-sensitive and
+/// evaluated *before* the curated table — see `core::peer::resolve_label`.
+///
+/// Format:
+/// ```toml
+/// "/Applications/MyAgent.app/Contents/MacOS/MyAgent" = "My Agent"
+/// "node-mcp-server" = "MCP server (custom)"
+/// ```
+fn load_label_overrides(dir: &Path) -> std::collections::HashMap<String, String> {
+    let path = dir.join("labels.toml");
+    if !path.exists() {
+        return std::collections::HashMap::new();
+    }
+    let body = match std::fs::read_to_string(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!(error = %e, path = %path.display(), "labels.toml unreadable; ignoring");
+            return std::collections::HashMap::new();
+        }
+    };
+    match toml::from_str::<std::collections::HashMap<String, String>>(&body) {
+        Ok(m) => {
+            tracing::info!(count = m.len(), path = %path.display(), "loaded label overrides");
+            m
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, path = %path.display(), "labels.toml parse error; ignoring");
+            std::collections::HashMap::new()
+        }
+    }
 }
 
 /// Convert the daemon-side `EmailAlertConfig` into the alerts crate's

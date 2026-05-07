@@ -29,10 +29,7 @@ use tokio::net::UnixStream;
 /// or `pid` (future axes).
 pub fn capture(stream: &UnixStream, overrides: &HashMap<String, String>) -> Option<PeerInfo> {
     let raw = capture_raw(stream)?;
-    let app_label = raw
-        .exe_path
-        .as_deref()
-        .and_then(|p| resolve_label(p, overrides));
+    let app_label = raw.exe_path.as_deref().and_then(|p| resolve_label(p, overrides));
     Some(PeerInfo { app_label, ..raw })
 }
 
@@ -82,13 +79,7 @@ fn capture_raw_from_fd(fd: i32) -> Option<PeerInfo> {
 fn exe_path_macos(pid: libc::pid_t) -> Option<String> {
     const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
     let mut buf: Vec<u8> = vec![0; PROC_PIDPATHINFO_MAXSIZE];
-    let n = unsafe {
-        libc::proc_pidpath(
-            pid,
-            buf.as_mut_ptr() as *mut libc::c_void,
-            buf.len() as u32,
-        )
-    };
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
     if n <= 0 {
         return None;
     }
@@ -118,12 +109,7 @@ fn capture_raw_from_fd(fd: i32) -> Option<PeerInfo> {
         .ok()
         .and_then(|p| p.into_os_string().into_string().ok());
 
-    Some(PeerInfo {
-        pid: cred.pid,
-        uid: cred.uid,
-        exe_path,
-        app_label: None,
-    })
+    Some(PeerInfo { pid: cred.pid, uid: cred.uid, exe_path, app_label: None })
 }
 
 #[cfg(test)]
@@ -144,9 +130,7 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
 
         let path_clone = path.clone();
-        let connect = tokio::spawn(async move {
-            UnixStream::connect(&path_clone).await.unwrap()
-        });
+        let connect = tokio::spawn(async move { UnixStream::connect(&path_clone).await.unwrap() });
 
         let (server_side, _addr) = listener.accept().await.unwrap();
         let _client_side = connect.await.unwrap();
