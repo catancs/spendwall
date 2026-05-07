@@ -31,3 +31,8 @@ spendwall.pid
 .idea
 .vscode
 *.swp
+
+# Claude Code session state (skill memory, ephemeral worktrees, settings).
+# Worktrees are real git repos checked out into .claude/worktrees/ and must
+# never end up tracked inside the main tree.
+.claude/

@@ -23,6 +23,7 @@ fn req(cents: i64) -> SpendRequest {
         model: "gpt-4".into(),
         tags: HashMap::new(),
         estimated_cost_cents: cents,
+        app: None,
     }
 }
 

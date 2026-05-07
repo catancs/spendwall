@@ -19,15 +19,26 @@ pub struct ScopePredicate {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_glob: Option<String>,
+    /// Match against the human label resolved from the calling process's
+    /// executable path (see `peer::resolve_label`). `Some("*")` and `None`
+    /// both mean "any". Caps with an `app` constraint apply *in addition*
+    /// to other constraints (conjunction): a request must satisfy every
+    /// non-`None` axis for the cap to bind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub tags: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ScopeAxes {
     pub agent_id: String,
     pub provider: String,
     pub model: String,
+    /// The peer-derived app label for this request, if known. `None` when
+    /// peer-cred capture failed or the executable matched no curated entry
+    /// and no override.
+    pub app: Option<String>,
     pub tags: HashMap<String, String>,
 }
 
@@ -46,6 +57,18 @@ impl ScopePredicate {
         if let Some(g) = &self.model_glob {
             if !glob_match(g, &scope.model) {
                 return false;
+            }
+        }
+        if let Some(want) = &self.app {
+            if want != "*" {
+                match &scope.app {
+                    // No app captured (peer-cred failed or no label match).
+                    // A cap that names a specific app cannot bind to an
+                    // anonymous request — fail closed on this axis.
+                    None => return false,
+                    Some(actual) if want != actual => return false,
+                    _ => {}
+                }
             }
         }
         for (k, want) in &self.tags {

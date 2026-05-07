@@ -23,6 +23,7 @@ pub fn sample_event(agent: &str, cents: i64) -> AuditEvent {
         upstream_status: Some(200),
         duration_ms: Some(120),
         outcome: Outcome::Success,
+        peer: None,
     }
 }
 

@@ -61,6 +61,7 @@ async fn kill_switch__global_scope_calls_policy_engine() {
         model: "gpt-4o".into(),
         tags: Default::default(),
         estimated_cost_cents: 1,
+        app: None,
     };
     let d = policy.evaluate(req).await.unwrap();
     assert!(

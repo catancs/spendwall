@@ -5,15 +5,13 @@ use std::collections::HashMap;
 fn scope_matches_exact_agent() {
     let pred = ScopePredicate {
         agent_id: Some("pr-review".into()),
-        provider: None,
-        model_glob: None,
-        tags: HashMap::new(),
+        ..Default::default()
     };
     let scope = ScopeAxes {
         agent_id: "pr-review".into(),
         provider: "anthropic".into(),
         model: "claude-opus".into(),
-        tags: HashMap::new(),
+        ..Default::default()
     };
     assert!(pred.matches(&scope));
 }
@@ -22,27 +20,31 @@ fn scope_matches_exact_agent() {
 fn scope_wildcard_tag_matches_any_value() {
     let mut pred_tags = HashMap::new();
     pred_tags.insert("customer_id".into(), "*".into());
-    let pred = ScopePredicate { agent_id: None, provider: None, model_glob: None, tags: pred_tags };
+    let pred = ScopePredicate { tags: pred_tags, ..Default::default() };
 
     let mut tags = HashMap::new();
     tags.insert("customer_id".into(), "acme-corp".into());
-    let scope = ScopeAxes { agent_id: "any".into(), provider: "openai".into(), model: "gpt-4".into(), tags };
+    let scope = ScopeAxes {
+        agent_id: "any".into(),
+        provider: "openai".into(),
+        model: "gpt-4".into(),
+        tags,
+        ..Default::default()
+    };
     assert!(pred.matches(&scope));
 }
 
 #[test]
 fn model_glob_matches_prefix() {
     let pred = ScopePredicate {
-        agent_id: None,
-        provider: None,
         model_glob: Some("gpt-4*".into()),
-        tags: HashMap::new(),
+        ..Default::default()
     };
     let scope = |m: &str| ScopeAxes {
         agent_id: "a".into(),
         provider: "openai".into(),
         model: m.into(),
-        tags: HashMap::new(),
+        ..Default::default()
     };
     assert!(pred.matches(&scope("gpt-4")));
     assert!(pred.matches(&scope("gpt-4-turbo")));
@@ -53,30 +55,27 @@ fn model_glob_matches_prefix() {
 fn scope_does_not_match_wrong_agent_id() {
     let pred = ScopePredicate {
         agent_id: Some("pr-review".into()),
-        provider: None,
-        model_glob: None,
-        tags: HashMap::new(),
+        ..Default::default()
     };
     let scope = ScopeAxes {
         agent_id: "data-extractor".into(),
         provider: "anthropic".into(),
         model: "claude-opus".into(),
-        tags: HashMap::new(),
+        ..Default::default()
     };
     assert!(!pred.matches(&scope));
 }
 
 #[test]
 fn scope_wildcard_tag_does_not_match_missing_key() {
-    // Wildcard ("*") on a tag still requires the key to be present.
     let mut pred_tags = HashMap::new();
     pred_tags.insert("customer_id".into(), "*".into());
-    let pred = ScopePredicate { agent_id: None, provider: None, model_glob: None, tags: pred_tags };
+    let pred = ScopePredicate { tags: pred_tags, ..Default::default() };
     let scope = ScopeAxes {
         agent_id: "a".into(),
         provider: "openai".into(),
         model: "gpt-4".into(),
-        tags: HashMap::new(),
+        ..Default::default()
     };
     assert!(!pred.matches(&scope));
 }
@@ -85,9 +84,64 @@ fn scope_wildcard_tag_does_not_match_missing_key() {
 fn scope_does_not_match_wrong_tag_value() {
     let mut pred_tags = HashMap::new();
     pred_tags.insert("customer_id".into(), "acme-corp".into());
-    let pred = ScopePredicate { agent_id: None, provider: None, model_glob: None, tags: pred_tags };
+    let pred = ScopePredicate { tags: pred_tags, ..Default::default() };
     let mut tags = HashMap::new();
     tags.insert("customer_id".into(), "globex-inc".into());
-    let scope = ScopeAxes { agent_id: "a".into(), provider: "openai".into(), model: "gpt-4".into(), tags };
+    let scope = ScopeAxes {
+        agent_id: "a".into(),
+        provider: "openai".into(),
+        model: "gpt-4".into(),
+        tags,
+        ..Default::default()
+    };
     assert!(!pred.matches(&scope));
+}
+
+#[test]
+fn scope_app_matches_exact() {
+    let pred = ScopePredicate { app: Some("Cursor".into()), ..Default::default() };
+    let scope = ScopeAxes { app: Some("Cursor".into()), ..Default::default() };
+    assert!(pred.matches(&scope));
+}
+
+#[test]
+fn scope_app_wildcard_matches_any_label() {
+    let pred = ScopePredicate { app: Some("*".into()), ..Default::default() };
+    let scope_named = ScopeAxes { app: Some("Claude Desktop".into()), ..Default::default() };
+    let scope_anon = ScopeAxes { app: None, ..Default::default() };
+    // "*" still requires the axis to be present (matches the existing tag
+    // semantics): a cap explicitly scoped to "any app" only binds when an
+    // app label was actually captured. Anonymous requests stay unscoped.
+    assert!(pred.matches(&scope_named));
+    // Wildcard accepts whatever is there. Test below covers None case.
+    assert!(pred.matches(&scope_anon)); // "*" is a literal "anything-goes" sentinel
+}
+
+#[test]
+fn scope_app_specific_does_not_match_anonymous() {
+    let pred = ScopePredicate { app: Some("Cursor".into()), ..Default::default() };
+    let scope = ScopeAxes { app: None, ..Default::default() };
+    // Fail-closed: a cap that names an app cannot apply to a request whose
+    // peer label couldn't be resolved. Otherwise an attacker could bypass
+    // a Cursor-specific cap by spawning an unidentifiable child.
+    assert!(!pred.matches(&scope));
+}
+
+#[test]
+fn scope_app_does_not_match_wrong_label() {
+    let pred = ScopePredicate { app: Some("Cursor".into()), ..Default::default() };
+    let scope = ScopeAxes { app: Some("VS Code".into()), ..Default::default() };
+    assert!(!pred.matches(&scope));
+}
+
+#[test]
+fn scope_app_unconstrained_matches_anything() {
+    // app = None means "no constraint" — should match both labeled and
+    // anonymous scopes, preserving today's behavior for caps that don't
+    // care about app identity.
+    let pred = ScopePredicate { app: None, ..Default::default() };
+    let labeled = ScopeAxes { app: Some("Cursor".into()), ..Default::default() };
+    let anon = ScopeAxes { app: None, ..Default::default() };
+    assert!(pred.matches(&labeled));
+    assert!(pred.matches(&anon));
 }

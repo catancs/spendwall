@@ -96,6 +96,11 @@ async fn policy_check(
         model: req.model,
         tags: req.tags,
         estimated_cost_cents: req.estimated_cost_cents,
+        // Peer-cred capture lands in the next commit. Until then the
+        // policy_check handler can't see the calling app, so per-app
+        // caps don't bind here yet. Recorded as `None` to keep the
+        // struct shape stable.
+        app: None,
     };
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
@@ -182,6 +187,10 @@ async fn spend_observe(
         upstream_status: req.upstream_status,
         duration_ms: req.duration_ms,
         outcome: req.outcome,
+        // peer-cred capture lands in the next commit; until then the
+        // observed-spend handler records `None` so the schema stays
+        // consistent with proxy paths that have no peer info either.
+        peer: None,
     };
     // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
     let _ = s.audit_tx.try_send(ev);

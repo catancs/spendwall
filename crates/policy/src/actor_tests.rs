@@ -26,6 +26,7 @@ async fn actor_evaluates_via_command() {
         model: "gpt-4".into(),
         tags: HashMap::new(),
         estimated_cost_cents: 50,
+        app: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_allowed());
@@ -41,6 +42,7 @@ async fn actor_state_replace_swaps_caps() {
         model: "gpt-4".into(),
         tags: HashMap::new(),
         estimated_cost_cents: 5,
+        app: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());
@@ -56,6 +58,7 @@ async fn actor_kill_switch_blocks_globally() {
         model: "gpt-4".into(),
         tags: HashMap::new(),
         estimated_cost_cents: 1,
+        app: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());

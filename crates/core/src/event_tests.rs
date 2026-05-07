@@ -45,6 +45,7 @@ fn audit_event_outcome_kill_switched_serializes() {
         upstream_status: None,
         duration_ms: Some(120),
         outcome: Outcome::KillSwitched,
+        peer: None,
     };
     let s = serde_json::to_string(&ev).unwrap();
     assert!(s.contains("\"kill_switched\""));

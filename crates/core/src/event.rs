@@ -1,5 +1,6 @@
 use crate::decision::{Outcome, Source};
 use crate::ids::{AgentId, CapId, RequestId};
+use crate::peer::PeerInfo;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -36,4 +37,10 @@ pub struct AuditEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     pub outcome: Outcome,
+    /// Peer-process info captured at UDS accept. `None` for events that
+    /// arrived through a non-UDS path (Stripe webhooks, internal
+    /// reconciliation jobs) or when peer-cred capture failed. Persisted
+    /// to the audit DB and used for per-app grouping + per-app caps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<PeerInfo>,
 }

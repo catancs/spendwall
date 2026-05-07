@@ -45,6 +45,7 @@ pub(crate) async fn emit_blocked_audit(
         upstream_status: None,
         duration_ms: elapsed_ms(elapsed),
         outcome: Outcome::CapBlocked,
+        peer: None,
     };
     if audit_tx.try_send(ev).is_err() {
         tracing::warn!("audit channel full; cap_blocked row dropped");
@@ -79,6 +80,7 @@ pub(crate) async fn emit_unreachable_audit(
         upstream_status: None,
         duration_ms: elapsed_ms(elapsed),
         outcome: Outcome::UpstreamUnreachable,
+        peer: None,
     };
     if audit_tx.try_send(ev).is_err() {
         tracing::warn!("audit channel full; upstream_unreachable row dropped");
@@ -195,6 +197,7 @@ async fn emit_streaming_audit_inner(
         upstream_status: Some(ctx.upstream_status.as_u16() as i32),
         duration_ms: elapsed_ms(ctx.started.elapsed()),
         outcome,
+        peer: None,
     };
     if audit_tx.try_send(ev).is_err() {
         tracing::warn!("audit channel full; streaming audit row dropped");

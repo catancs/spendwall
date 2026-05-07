@@ -61,6 +61,9 @@ pub(crate) async fn serve(
         model: preview.model.clone(),
         tags: meta.tags.clone(),
         estimated_cost_cents: estimated_cents,
+        // Proxy traffic doesn't ride a UDS, so no peer-creds: no app label
+        // is available for per-app caps to scope on. Recorded as `None`.
+        app: None,
     };
 
     let decision = match s.policy.evaluate(sr).await {
@@ -170,6 +173,7 @@ pub(crate) async fn serve(
                         upstream_status: None,
                         duration_ms: Some(elapsed_ms),
                         outcome: Outcome::ApprovalDenied,
+                        peer: None,
                     };
                     let _ = s.audit_tx.try_send(ev);
                     return resp;
@@ -196,6 +200,7 @@ pub(crate) async fn serve(
                         upstream_status: None,
                         duration_ms: Some(elapsed_ms),
                         outcome: Outcome::ApprovalTimeout,
+                        peer: None,
                     };
                     let _ = s.audit_tx.try_send(ev);
                     return (
@@ -294,6 +299,7 @@ pub(crate) async fn serve(
                 upstream_status: None,
                 duration_ms: Some(elapsed_ms),
                 outcome: Outcome::ClientCancelled,
+                peer: None,
             };
             let _ = s.audit_tx.try_send(ev);
             return (StatusCode::from_u16(499).unwrap(), "kill switch fired").into_response();
@@ -482,6 +488,7 @@ pub(crate) async fn serve(
         upstream_status: Some(upstream_status),
         duration_ms: Some(elapsed_ms),
         outcome,
+        peer: None,
     };
     let _ = s.audit_tx.try_send(ev);
     s.events.send(PanelEvent::SpendObserved {

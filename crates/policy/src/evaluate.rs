@@ -10,6 +10,11 @@ pub struct SpendRequest {
     pub model: String,
     pub tags: HashMap<String, String>,
     pub estimated_cost_cents: i64,
+    /// App label resolved from the calling process's peer-creds at UDS
+    /// accept (see `spendwall_core::PeerInfo::app_label`). `None` when
+    /// the request didn't arrive over UDS or peer-cred resolution failed.
+    /// Threaded into `ScopeAxes::app` so per-app caps can match.
+    pub app: Option<String>,
 }
 
 impl SpendRequest {
@@ -18,6 +23,7 @@ impl SpendRequest {
             agent_id: self.agent_id.as_str().to_string(),
             provider: self.provider.clone(),
             model: self.model.clone(),
+            app: self.app.clone(),
             tags: self.tags.clone(),
         }
     }
