@@ -1,6 +1,6 @@
 use crate::{open_pool, run_migrations_helper, AuditWriter};
 use chrono::Utc;
-use spendwall_core::{AgentId, AuditEvent, Outcome, RequestId, Source, SpendEvent};
+use spendwall_core::{AgentId, AuditEvent, Outcome, PeerInfo, RequestId, Source, SpendEvent};
 use tempfile::tempdir;
 
 pub fn sample_event(agent: &str, cents: i64) -> AuditEvent {
@@ -60,4 +60,63 @@ async fn writer_drops_oldest_when_full() {
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spend_events").fetch_one(&pool).await.unwrap();
     // Some events may be dropped under pressure; we just assert *some* events persisted and no crash.
     assert!(count > 0);
+}
+
+#[tokio::test]
+async fn writer_persists_peer_info_columns() {
+    // Verify peer_pid / peer_uid / peer_exe / peer_app round-trip through
+    // the writer and the new per-app query rolls them up correctly.
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations_helper(&pool).await.unwrap();
+
+    let mut ev = sample_event("a1", 100);
+    ev.peer = Some(PeerInfo {
+        pid: 4242,
+        uid: 501,
+        exe_path: Some("/Applications/Cursor.app/Contents/MacOS/Cursor".into()),
+        app_label: Some("Cursor".into()),
+    });
+    let mut anon_ev = sample_event("a2", 50);
+    anon_ev.peer = None; // proxy/non-UDS path
+    let mut other_app = sample_event("a3", 75);
+    other_app.peer = Some(PeerInfo {
+        pid: 9999,
+        uid: 501,
+        exe_path: None,
+        app_label: Some("VS Code".into()),
+    });
+
+    let (writer, handle) = AuditWriter::spawn(pool.clone(), 256);
+    handle.send(ev);
+    handle.send(anon_ev);
+    handle.send(other_app);
+    drop(handle);
+    writer.await.unwrap();
+
+    // Spot-check a labelled row has its peer columns set.
+    let row: (Option<i64>, Option<i64>, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT peer_pid, peer_uid, peer_exe, peer_app FROM spend_events
+             WHERE peer_app = 'Cursor'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(row.0, Some(4242));
+    assert_eq!(row.1, Some(501));
+    assert_eq!(row.2.as_deref(), Some("/Applications/Cursor.app/Contents/MacOS/Cursor"));
+    assert_eq!(row.3.as_deref(), Some("Cursor"));
+
+    // per_app query: 3 buckets (Cursor, VS Code, anonymous), summed.
+    let q = crate::query::AuditQuery::new(pool.clone());
+    let since = Utc::now() - chrono::Duration::seconds(60);
+    let by_app = q.per_app(since, 100).await.unwrap();
+    let map: std::collections::HashMap<&str, i64> = by_app
+        .iter()
+        .map(|r| (r.app.as_str(), r.cost_cents))
+        .collect();
+    assert_eq!(map.get("Cursor"), Some(&100));
+    assert_eq!(map.get("VS Code"), Some(&75));
+    assert_eq!(map.get("(anonymous)"), Some(&50));
 }

@@ -13,6 +13,16 @@ pub struct PerAgentRow {
     pub cost_cents: i64,
 }
 
+/// One bucket of `spendwall ls --by app`: human label + summed actual cost.
+/// Anonymous rows (NULL `peer_app`, e.g. proxy or webhook traffic) are
+/// rolled up into a single bucket labelled `"(anonymous)"` so the total
+/// reconciles against `period_total`.
+#[derive(Debug, Serialize)]
+pub struct PerAppRow {
+    pub app: String,
+    pub cost_cents: i64,
+}
+
 impl AuditQuery {
     pub fn new(pool: AuditPool) -> Self {
         Self { pool }
@@ -47,6 +57,29 @@ impl AuditQuery {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|(a, c)| PerAgentRow { agent_id: a, cost_cents: c }).collect())
+    }
+
+    /// Group successful spend by resolved `peer_app` label. Rows with NULL
+    /// `peer_app` (anonymous: capture failed or arrived via non-UDS path)
+    /// are rolled into a single `"(anonymous)"` bucket; that bucket is
+    /// always the catch-all so the per-app slice sums to `period_total`.
+    pub async fn per_app(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerAppRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+            "SELECT peer_app, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
+             WHERE ts >= ? AND outcome = 'success'
+             GROUP BY peer_app ORDER BY c DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(label, c)| PerAppRow {
+                app: label.unwrap_or_else(|| "(anonymous)".to_string()),
+                cost_cents: c,
+            })
+            .collect())
     }
 }
 
