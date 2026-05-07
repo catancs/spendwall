@@ -25,6 +25,8 @@ rust-version = "1.92"
 license      = "Apache-2.0"
 authors      = ["Spendwall contributors"]
 repository   = "https://github.com/spendwall/spendwall"
+homepage     = "https://github.com/spendwall/spendwall"
+description  = "Local-first agent spend firewall"
 
 [workspace.dependencies]
 # async + runtime

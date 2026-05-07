@@ -354,7 +354,7 @@ jobs:
           #   0.0.6-dist  → 0.0.6.dev0
           #   0.1.0-m1    → 0.1.0       (m1 is a milestone marker, not PEP 440)
           #   1.2.3       → 1.2.3
-          #   anything else with a suffix → {base}a0  (alpha)
+          #   anything else with a suffix → fail (force explicit mapping)
           PEP440=$(python3 - "$TAG" <<'PY'
           import re, sys
           tag = sys.argv[1]
@@ -367,7 +367,11 @@ jobs:
           elif pre.startswith('dist'):
               print(f'{base}.dev0')
           else:
-              print(f'{base}a0')
+              # Fail loud rather than silently shipping {base}a0 — the
+              # immutable npm/PyPI publish surface punishes any silent fallback.
+              # The trigger allow-list above already prevents unmapped tags from
+              # firing this job; this is defense in depth at the script layer.
+              sys.exit(f'unmapped tag suffix {pre!r}; add an explicit mapping in release.yml')
           PY
           )
           echo "Mapped tag $TAG to PEP 440 version: $PEP440"
