@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
+      id-token: write   # required for `npm publish --provenance` to work
+                        # even in dry-run mode (it requests an OIDC token)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,8 +50,15 @@ jobs:
           npm ci
           npm run build || true
           npm version --no-git-tag-version --allow-same-version 0.0.7 || true
-          echo "::group::npm publish --dry-run"
+          echo "::group::npm publish --dry-run (no provenance)"
           npm publish --access public --dry-run 2>&1; echo "exit=$?"
+          echo "::endgroup::"
+          echo "::group::npm publish --dry-run --provenance"
+          npm publish --access public --provenance --dry-run 2>&1; echo "exit=$?"
+          echo "::endgroup::"
+          echo "::group::npm token info"
+          # npm has no token-type query, but we can probe via /-/npm/v1/tokens
+          npm token list 2>&1; echo "exit=$?"
           echo "::endgroup::"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
