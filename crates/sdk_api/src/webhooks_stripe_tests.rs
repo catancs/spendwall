@@ -45,6 +45,21 @@ fn rejects_replay_outside_tolerance() {
 }
 
 #[test]
+fn rejects_extreme_timestamp_without_overflow_panic() {
+    // Regression: a Stripe-Signature with `t=i64::MIN` previously tripped a
+    // debug-build overflow panic on `now - t` before the saturating fix.
+    // Saturating arithmetic now treats out-of-range drift as Replay rather
+    // than panicking.
+    let header = format!("t={},v1={}", i64::MIN, "00".repeat(32));
+    let err = verify_signature("whsec_test", &header, b"{}", 1_700_000_000, 300).unwrap_err();
+    assert_eq!(err, SignatureError::Replay);
+    // i64::MAX symmetric case.
+    let header2 = format!("t={},v1={}", i64::MAX, "00".repeat(32));
+    let err2 = verify_signature("whsec_test", &header2, b"{}", 1_700_000_000, 300).unwrap_err();
+    assert_eq!(err2, SignatureError::Replay);
+}
+
+#[test]
 fn rejects_invalid_signature() {
     let secret = "whsec_test";
     let body = br#"{"hello":"world"}"#;

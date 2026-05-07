@@ -99,8 +99,11 @@ pub fn verify_signature(
 
     // Replay window. We check both forward and backward drift: a clock-
     // skewed sender can produce `t` slightly ahead of `now`, which is fine
-    // up to the same tolerance.
-    if (now_unix - t).abs() > tolerance_secs {
+    // up to the same tolerance. Use saturating arithmetic so an attacker
+    // sending `t=i64::MIN` cannot trip a debug-build overflow panic — any
+    // out-of-range drift simply saturates to `i64::MAX` and falls through
+    // the check as `Replay`.
+    if now_unix.saturating_sub(t).saturating_abs() > tolerance_secs {
         return Err(SignatureError::Replay);
     }
 
