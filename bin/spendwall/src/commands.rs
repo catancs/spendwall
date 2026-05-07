@@ -296,3 +296,135 @@ pub fn doctor(dir: &str) -> Result<()> {
     println!("{report}");
     Ok(())
 }
+
+/// `spendwall ls --by app|agent --since 1h|1d|7d|30d --limit N`
+///
+/// Reads the audit DB directly (no daemon RPC). Useful when the daemon is
+/// down and you still want to see what was spent. Builds a one-shot tokio
+/// runtime per invocation — heavyweight but acceptable for an interactive
+/// CLI; keeps `main.rs` sync so other subcommands aren't perturbed.
+pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i64) -> Result<()> {
+    let dir = expand(dir);
+    let db = dir.join("spendwall.db");
+    if !db.exists() {
+        anyhow::bail!(
+            "audit database not found at {} — start the daemon at least once first",
+            db.display()
+        );
+    }
+    let header = match by {
+        crate::cli::LsBy::App => "APP",
+        crate::cli::LsBy::Agent => "AGENT",
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let body = rt.block_on(async move {
+        let pool = spendwall_audit::open_pool(&db).await?;
+        let q = spendwall_audit::AuditQuery::new(pool);
+        let since_ts = chrono::Utc::now() - since.duration();
+        let rows: Vec<(String, i64)> = match by {
+            crate::cli::LsBy::App => q
+                .per_app(since_ts, limit)
+                .await?
+                .into_iter()
+                .map(|r| (r.app, r.cost_cents))
+                .collect(),
+            crate::cli::LsBy::Agent => q
+                .per_agent(since_ts, limit)
+                .await?
+                .into_iter()
+                .map(|r| (r.agent_id, r.cost_cents))
+                .collect(),
+        };
+        Ok::<_, anyhow::Error>(rows)
+    })?;
+    println!("{}", format_two_column_table(header, "COST", &body));
+    Ok(())
+}
+
+/// Render `(label, cents)` rows as a left-aligned label column + a
+/// right-aligned dollar column. Empty input prints just the header so
+/// callers don't have to special-case `--by app` in a fresh DB.
+fn format_two_column_table(left: &str, right: &str, rows: &[(String, i64)]) -> String {
+    let label_width = rows
+        .iter()
+        .map(|(l, _)| l.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(left.len());
+    let cost_strs: Vec<String> = rows.iter().map(|(_, c)| format_cents(*c)).collect();
+    let cost_width = cost_strs
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(right.len());
+
+    let mut out = format!(
+        "{:<lw$}  {:>cw$}\n",
+        left,
+        right,
+        lw = label_width,
+        cw = cost_width
+    );
+    for (i, (label, _)) in rows.iter().enumerate() {
+        out.push_str(&format!(
+            "{:<lw$}  {:>cw$}\n",
+            label,
+            cost_strs[i],
+            lw = label_width,
+            cw = cost_width
+        ));
+    }
+    out
+}
+
+fn format_cents(cents: i64) -> String {
+    let neg = cents < 0;
+    let abs = cents.unsigned_abs();
+    let dollars = abs / 100;
+    let rem = abs % 100;
+    if neg {
+        format!("-${dollars}.{rem:02}")
+    } else {
+        format!("${dollars}.{rem:02}")
+    }
+}
+
+#[cfg(test)]
+mod ls_format_tests {
+    use super::*;
+
+    #[test]
+    fn cents_under_a_dollar() {
+        assert_eq!(format_cents(7), "$0.07");
+        assert_eq!(format_cents(99), "$0.99");
+    }
+
+    #[test]
+    fn cents_dollars_and_change() {
+        assert_eq!(format_cents(123), "$1.23");
+        assert_eq!(format_cents(12345), "$123.45");
+    }
+
+    #[test]
+    fn cents_negative() {
+        assert_eq!(format_cents(-50), "-$0.50");
+    }
+
+    #[test]
+    fn empty_table_prints_header_only() {
+        let out = format_two_column_table("APP", "COST", &[]);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("APP"));
+    }
+
+    #[test]
+    fn table_aligns_columns() {
+        let rows = vec![("Cursor".into(), 12345), ("VS Code".into(), 4200)];
+        let out = format_two_column_table("APP", "COST", &rows);
+        // Sanity: each row line has the same width.
+        let widths: Vec<usize> = out.lines().map(|l| l.chars().count()).collect();
+        assert!(widths.windows(2).all(|w| w[0] == w[1]), "uneven row widths: {widths:?}");
+    }
+}

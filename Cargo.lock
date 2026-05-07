@@ -2727,6 +2727,7 @@ name = "spendwall"
 version = "0.0.8"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "libc",
  "open",
@@ -2734,6 +2735,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
+ "spendwall-audit",
  "spendwall-config",
  "spendwall-daemon",
  "tempfile",

@@ -1,10 +1,41 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser, Debug)]
 #[command(name = "spendwall", version, about = "Spendwall control plane")]
 pub struct Cli {
     #[command(subcommand)]
     pub cmd: Command,
+}
+
+#[derive(ValueEnum, Clone, Debug, PartialEq, Eq)]
+pub enum LsBy {
+    /// Group by resolved app label (peer-cred attribution).
+    App,
+    /// Group by `agent_id` from the SpendEvent.
+    Agent,
+}
+
+#[derive(ValueEnum, Clone, Debug, PartialEq, Eq)]
+pub enum LsSince {
+    #[value(name = "1h")]
+    OneHour,
+    #[value(name = "1d")]
+    OneDay,
+    #[value(name = "7d")]
+    SevenDays,
+    #[value(name = "30d")]
+    ThirtyDays,
+}
+
+impl LsSince {
+    pub fn duration(&self) -> chrono::Duration {
+        match self {
+            LsSince::OneHour => chrono::Duration::hours(1),
+            LsSince::OneDay => chrono::Duration::days(1),
+            LsSince::SevenDays => chrono::Duration::days(7),
+            LsSince::ThirtyDays => chrono::Duration::days(30),
+        }
+    }
 }
 
 #[derive(Subcommand, Debug, PartialEq)]
@@ -39,6 +70,22 @@ pub enum Command {
     Doctor {
         #[arg(long, default_value = "~/.spendwall")]
         dir: String,
+    },
+    /// List spend grouped by an axis (app, agent). Reads the audit DB
+    /// directly — daemon need not be running. Output is a two-column
+    /// table sorted by cost descending.
+    Ls {
+        #[arg(long, default_value = "~/.spendwall")]
+        dir: String,
+        /// Grouping axis.
+        #[arg(long, value_enum, default_value_t = LsBy::App)]
+        by: LsBy,
+        /// Look-back window.
+        #[arg(long, value_enum, default_value_t = LsSince::OneDay)]
+        since: LsSince,
+        /// Maximum buckets to display.
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
     },
     Version,
 }

@@ -12,6 +12,7 @@ fn main() -> Result<()> {
         Command::Status { dir } => commands::status(&dir),
         Command::Panel { dir, no_open } => commands::panel(&dir, no_open),
         Command::Doctor { dir } => commands::doctor(&dir),
+        Command::Ls { dir, by, since, limit } => commands::ls(&dir, by, since, limit),
         Command::Version => commands::version(),
     }
 }
