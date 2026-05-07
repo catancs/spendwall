@@ -2,6 +2,14 @@
   "name": "@spendwall/client",
   "version": "0.0.2",
   "description": "Spendwall SDK — local-first agent spend firewall",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/catancs/spendwall.git",
+    "directory": "sdk/typescript"
+  },
+  "homepage": "https://github.com/catancs/spendwall#readme",
+  "bugs": { "url": "https://github.com/catancs/spendwall/issues" },
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
