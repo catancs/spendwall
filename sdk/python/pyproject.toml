@@ -4,12 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spendwall"
-version = "0.0.2"
+# The PyPI publish job rewrites this to match the git tag at build time
+# (see release.yml `Sync pyproject version to git tag`); the on-disk
+# value is what `pip install -e .` from a checkout uses, so it should
+# track the most recent published version. Bump alongside Cargo.toml's
+# `workspace.package.version`.
+version = "0.0.8"
 description = "Spendwall SDK — local-first agent spend firewall"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Spendwall" }]
+urls = { Homepage = "https://github.com/catancs/spendwall", Repository = "https://github.com/catancs/spendwall", Issues = "https://github.com/catancs/spendwall/issues" }
 dependencies = [
     "requests-unixsocket>=0.3",
     "requests>=2.28",
