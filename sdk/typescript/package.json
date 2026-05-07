@@ -1,6 +1,6 @@
 {
   "name": "@spendwall/client",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Spendwall SDK — local-first agent spend firewall",
   "repository": {
     "type": "git",
