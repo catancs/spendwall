@@ -14,11 +14,14 @@ async fn uds_listener_creates_socket_with_0600_mode() {
     let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
     spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
     let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let (stripe_tx, _stripe_rx) = tokio::sync::mpsc::channel(64);
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
         bearer: BearerStore::from_iter(["swk_test".to_string()]),
         pricing: spendwall_config::PricingHandle::default(),
+        stripe_secret: String::new(),
+        stripe_tx,
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -48,11 +51,14 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
     let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
     spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
     let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let (stripe_tx, _stripe_rx) = tokio::sync::mpsc::channel(64);
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
         bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
         pricing: spendwall_config::PricingHandle::default(),
+        stripe_secret: String::new(),
+        stripe_tx,
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();

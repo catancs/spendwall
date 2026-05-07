@@ -15,11 +15,14 @@ async fn test_state() -> SdkApiState {
     let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
     let audit_tx = handle.sender();
     std::mem::forget(dir);
+    let (stripe_tx, _stripe_rx) = tokio::sync::mpsc::channel(64);
     SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(audit_tx),
         bearer: BearerStore::from_iter(["swk_test".to_string()]),
         pricing: spendwall_config::PricingHandle::default(),
+        stripe_secret: String::new(),
+        stripe_tx,
     }
 }
 

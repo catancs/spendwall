@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{
     open_pool, reconcile_loop, AnthropicReconciler, AuditQuery, AuditWriter, OpenAIReconciler, Reconciler,
+    StripeReconciler,
 };
 use spendwall_config::watcher::PricingWatcher;
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
@@ -91,11 +92,29 @@ async fn run_until(
         })
     };
 
+    // Stripe webhook ingestion (Plan 4-B). The webhook handler in sdk_api
+    // verifies HMAC-SHA256 signatures and forwards typed `InvoiceFinalized`
+    // events onto this channel; the StripeReconciler drains it on every
+    // reconcile-loop tick and applies amounts to matching spend_events
+    // rows (matched by `tags.stripe_invoice_line_id`).
+    //
+    // If `STRIPE_WEBHOOK_SECRET` is unset the secret defaults to "" and the
+    // handler will reject every request with 503 — the correct degraded
+    // behavior. We log once at startup so operators understand why webhooks
+    // would 503 in that state.
+    let stripe_secret = std::env::var("STRIPE_WEBHOOK_SECRET").ok().unwrap_or_default();
+    if stripe_secret.is_empty() {
+        tracing::info!("stripe webhook: secret unset, will reject all events with 503");
+    }
+    let (stripe_tx, stripe_rx) = tokio::sync::mpsc::channel::<spendwall_audit::InvoiceFinalized>(1024);
+    let stripe_reconciler = Arc::new(StripeReconciler::new(stripe_rx));
+
     // Reconciliation loop: every `cfg.reconciliation.interval_secs`, query
     // each provider for cost truth and tally drift. AnthropicReconciler
     // always runs (it's a stale-row sanity check). OpenAIReconciler only
     // runs when `OPENAI_API_KEY` is in the env — without a key we'd just
-    // 401 every tick and spam logs.
+    // 401 every tick and spam logs. StripeReconciler always runs (it just
+    // drains the channel; if the channel is empty the tick is a no-op).
     let reconcile_cancel = tokio_util::sync::CancellationToken::new();
     let reconcile_handle = {
         let pool = pool.clone();
@@ -115,6 +134,7 @@ async fn run_until(
                 providers.push(Arc::new(OpenAIReconciler::new(usage_base, api_key, drift_pct)));
             }
         }
+        providers.push(stripe_reconciler);
         tokio::spawn(async move {
             reconcile_loop(pool, providers, interval, c).await;
         })
@@ -228,6 +248,8 @@ async fn run_until(
         audit_tx: Arc::new(audit_tx.sender()),
         bearer: spendwall_sdk_api::auth::BearerStore::from_iter(bearers),
         pricing: pricing_handle.clone(),
+        stripe_secret,
+        stripe_tx,
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();

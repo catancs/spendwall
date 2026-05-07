@@ -5,6 +5,7 @@ pub mod query;
 pub mod reconcile;
 pub mod reconcile_anthropic;
 pub mod reconcile_openai;
+pub mod reconcile_stripe;
 pub mod writer;
 
 pub use migrations::run_migrations as run_migrations_helper;
@@ -14,6 +15,7 @@ pub use query::PerAgentRow;
 pub use reconcile::{reconcile_loop, FakeReconciler, ReconcileOutcome, Reconciler, UsageRecord};
 pub use reconcile_anthropic::AnthropicReconciler;
 pub use reconcile_openai::OpenAIReconciler;
+pub use reconcile_stripe::{InvoiceFinalized, InvoiceLine, StripeReconciler};
 pub use writer::{AuditWriter, AuditWriterHandle};
 
 // Re-exports needed for cross-crate audit ingress (sdk_api / proxy in plan 2).
@@ -32,6 +34,8 @@ mod migrations_tests;
 mod pool_tests;
 #[cfg(test)]
 mod query_tests;
+#[cfg(test)]
+mod reconcile_stripe_tests;
 #[cfg(test)]
 mod reconcile_tests;
 #[cfg(test)]
