@@ -48,8 +48,13 @@ on:
   # (audit-friendly; cheap to maintain).
   push:
     tags:
-      - 'v0.0.6-dist'
-      - 'v0.1.0-m1'
+      # cargo-dist requires the tag's version to match `workspace.package.version`
+      # in Cargo.toml exactly. Suffixes like `-dist` or `-m1` would parse as
+      # SemVer pre-release identifiers and abort the host step ("This workspace
+      # doesn't have anything for dist to Release"). Use clean `vX.Y.Z` tags
+      # and bump the workspace version to match before tagging.
+      - 'v0.0.6'
+      - 'v0.1.0'
 
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do
@@ -391,13 +396,15 @@ jobs:
   # sdk/typescript and sdk/python, totally unrelated to the CLI wrapper.
   #
   # Tag → SDK version mapping (M1):
-  #   v0.0.6-dist  → npm: 0.0.6-dist        PyPI: 0.0.6.dev0
-  #   v0.1.0-m1    → npm: 0.1.0-m1          PyPI: 0.1.0
+  #   v0.0.6       → npm: 0.0.6             PyPI: 0.0.6
+  #   v0.1.0       → npm: 0.1.0             PyPI: 0.1.0
   #   v1.2.3       → npm: 1.2.3             PyPI: 1.2.3
-  #   v0.0.4-alerts → both publish jobs will fail-loudly (intentional; the
-  #                  `alerts` tag is internal-only and has no SDK release).
-  # The PyPI side enforces PEP 440; the npm side accepts any semver-prerelease
-  # identifier that matches the cargo-tag suffix.
+  # Cargo-dist requires the tag's version to match the workspace package
+  # version; we use clean `vX.Y.Z` tags exclusively for releases (internal
+  # plan-milestone tags like `v0.0.4-alerts` are excluded by the trigger
+  # allow-list at the top of this file). The PEP 440 mapper below still
+  # supports a `-dist` → `.dev0` and `-m1` → drop-suffix path in case we
+  # ever revive a pre-release scheme without re-deriving the mapping.
   # ---------------------------------------------------------------------------
 
   publish-npm-sdk:

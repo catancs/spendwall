@@ -69,7 +69,7 @@ fn write_if_absent(path: &std::path::Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn start(dir: &str) -> Result<()> {
+pub fn start(dir: &str, foreground: bool) -> Result<()> {
     let dir = expand(dir);
     std::fs::create_dir_all(&dir)?;
     let pid_path = dir.join("spendwall.pid");
@@ -85,6 +85,30 @@ pub fn start(dir: &str) -> Result<()> {
     }
     let exe = which::which("spendwall-daemon")
         .or_else(|_| std::env::current_exe().map(|p| p.parent().unwrap().join("spendwall-daemon")))?;
+    if foreground {
+        // Replace the current process with the daemon so logs go straight to
+        // the operator's terminal and Ctrl-C terminates the whole thing
+        // cleanly. We `status(0)` immediately after `exec` if it returns —
+        // exec only returns on error.
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--config-dir").arg(&dir);
+        // Best-effort PID file: we write our own pid since exec keeps it.
+        // Cleanup happens in `stop`.
+        std::fs::write(&pid_path, std::process::id().to_string())?;
+        println!("spendwall-daemon starting in foreground (Ctrl-C to stop)");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // exec() never returns on success.
+            let err = cmd.exec();
+            return Err(anyhow::anyhow!("exec spendwall-daemon: {err}"));
+        }
+        #[cfg(not(unix))]
+        {
+            let status = cmd.status()?;
+            std::process::exit(status.code().unwrap_or(0));
+        }
+    }
     let child = std::process::Command::new(exe)
         .arg("--config-dir")
         .arg(&dir)

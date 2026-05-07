@@ -261,7 +261,16 @@ async fn run_until(
         );
     }
     let bearer_for_status = bearers.first().cloned().unwrap_or_default();
-    let sdk_socket_path = PathBuf::from(shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned());
+    // Resolve the configured UDS path. Tilde-expand first; if the result is
+    // still relative, anchor it under `dir` (the --config-dir) so a daemon
+    // started against a non-default dir doesn't accidentally collide with
+    // another instance on `~/.spendwall/spendwall.sock`. Absolute paths
+    // (including tilde-expanded ones) keep their explicit semantics, so
+    // operators with `~/.spendwall/spendwall.sock` already in config.toml
+    // see no behavior change.
+    let expanded = shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned();
+    let candidate = std::path::Path::new(&expanded);
+    let sdk_socket_path = if candidate.is_absolute() { candidate.to_path_buf() } else { dir.join(candidate) };
     if let Some(parent) = sdk_socket_path.parent() {
         std::fs::create_dir_all(parent).ok();
     }

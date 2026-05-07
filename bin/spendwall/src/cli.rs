@@ -16,6 +16,11 @@ pub enum Command {
     Start {
         #[arg(long, default_value = "~/.spendwall")]
         dir: String,
+        /// Run the daemon in the foreground with logs to stderr instead of
+        /// double-forking. Useful for `spendwall start --foreground` during
+        /// local debugging — interrupt with Ctrl-C to stop.
+        #[arg(long, default_value_t = false)]
+        foreground: bool,
     },
     Stop {
         #[arg(long, default_value = "~/.spendwall")]

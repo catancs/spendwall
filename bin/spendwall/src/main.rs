@@ -7,7 +7,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Command::Init { dir } => commands::init(&dir),
-        Command::Start { dir } => commands::start(&dir),
+        Command::Start { dir, foreground } => commands::start(&dir, foreground),
         Command::Stop { dir } => commands::stop(&dir),
         Command::Status { dir } => commands::status(&dir),
         Command::Panel { dir, no_open } => commands::panel(&dir, no_open),

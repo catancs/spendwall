@@ -175,7 +175,7 @@ impl Default for Config {
                     csrf_ttl_secs: 3600,
                 },
                 proxy: ProxyCfg { bind: "127.0.0.1".into(), port: 4748 },
-                sdk_uds: SdkUdsCfg { path: "~/.spendwall/spendwall.sock".into(), mode: "0600".into() },
+                sdk_uds: SdkUdsCfg { path: "spendwall.sock".into(), mode: "0600".into() },
                 mcp_stdio: McpStdioCfg { enabled: true },
                 mcp_http: McpHttpCfg { enabled: false, bind: "127.0.0.1".into(), port: 4749 },
             },
