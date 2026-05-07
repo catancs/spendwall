@@ -9,11 +9,15 @@ unmaintained = "workspace"
 
 [bans]
 multiple-versions = "warn"
-wildcards         = "deny"
-# Internal workspace path-deps (`spendwall-core = { path = "..." }`) resolve
-# as wildcard versions; without this they'd trip the `wildcards = "deny"`
-# rule. Scoping the rule to non-path deps still catches accidentally-
-# published `crate = "*"` entries.
+# Path-deps in workspace crates (e.g. `spendwall-core = { path = "..." }`)
+# resolve as wildcard versions. cargo-deny's `allow-wildcard-paths = true`
+# only exempts crates that are `publish = false` — but cargo-dist needs
+# the bin crates to remain publishable to mark them distable. Switching
+# the rule to "warn" keeps a paper trail (CI annotations) without
+# blocking releases. The actual risk this rule guards against
+# (accidentally publishing `dep = "*"` to crates.io) is moot for us:
+# we never run `cargo publish`; binaries ship via cargo-dist.
+wildcards            = "warn"
 allow-wildcard-paths = true
 
 [licenses]
@@ -26,6 +30,8 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "CC0-1.0",
+    "0BSD",                  # quoted_printable (lettre transitive)
+    "CDLA-Permissive-2.0",   # webpki-roots (sqlx + reqwest transitive)
     "Zlib",
     "MPL-2.0",
 ]

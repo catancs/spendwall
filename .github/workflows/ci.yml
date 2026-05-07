@@ -35,9 +35,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      # Install Rust 1.92 first: cargo-deny-action invokes `cargo metadata` to
-      # read the dependency graph, which honors `rust-toolchain.toml` and
-      # otherwise fails on the action's bundled musl image (which doesn't have
-      # the toolchain channel installed).
+      # Run cargo-deny directly on the host instead of in EmbarkStudios's
+      # Alpine container — the container ships a musl rust install that
+      # can't satisfy our rust-toolchain.toml = 1.92.0 pin (no musl channel
+      # for that version), and host-installed toolchains aren't visible
+      # inside the container.
       - uses: dtolnay/rust-toolchain@1.92.0
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
