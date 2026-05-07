@@ -40,9 +40,16 @@ permissions:
 # will be marked as a prerelease.
 on:
   pull_request:
+  # Only fire on tags that represent intentional releases. Internal-milestone
+  # tags (e.g. v0.0.4-alerts, v0.0.5-stripe) must NOT trigger this workflow —
+  # otherwise the npm/PyPI publish jobs would burn alpha-numbered packages on
+  # every code-milestone push, and the GH Release page would fill with
+  # non-release entries. Each new release tag must be added here explicitly
+  # (audit-friendly; cheap to maintain).
   push:
     tags:
-      - '**[0-9]+.[0-9]+.[0-9]+*'
+      - 'v0.0.6-dist'
+      - 'v0.1.0-m1'
 
 jobs:
   # Run 'dist plan' (or host) to determine what tasks we need to do
