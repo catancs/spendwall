@@ -9,7 +9,10 @@ pub mod peer;
 pub mod redaction;
 pub mod scope;
 
-pub use decision::{Action, Outcome, PolicyDecision, Source};
+pub use decision::{
+    crosses_approaching, Action, Outcome, PolicyDecision, Source, APPROACHING_THRESHOLD_DENOM,
+    APPROACHING_THRESHOLD_NUMER,
+};
 pub use error::SpendwallError;
 pub use event::{AuditEvent, SpendEvent};
 pub use ids::{AgentId, ApprovalId, CapId, RequestId};

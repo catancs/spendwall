@@ -45,9 +45,28 @@ pub struct PolicyCheckRequest {
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum PolicyCheckResponse {
-    Allowed { alert_caps: Vec<String> },
-    Blocked { cap_id: String, projected_cents: i64, limit_cents: i64 },
-    ApprovalRequired { approval_caps: Vec<String> },
+    Allowed {
+        alert_caps: Vec<String>,
+        // Caps whose running window just crossed the 80% "approaching"
+        // threshold *because of this request*. Distinct from `alert_caps`
+        // (which fires at 100%): approaching is an early-warning signal.
+        // Empty list is omitted from the wire so older SDK clients that
+        // don't know about this field see exactly the old shape.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        approaching_caps: Vec<String>,
+    },
+    Blocked {
+        cap_id: String,
+        projected_cents: i64,
+        limit_cents: i64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        approaching_caps: Vec<String>,
+    },
+    ApprovalRequired {
+        approval_caps: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        approaching_caps: Vec<String>,
+    },
 }
 
 pub fn build_router(state: SdkApiState) -> Router {
@@ -106,19 +125,30 @@ async fn policy_check(
         Ok(d) => d,
         Err(_) => {
             // Fail-open: policy unavailable → allow with no alerts.
-            return Json(PolicyCheckResponse::Allowed { alert_caps: vec![] }).into_response();
+            return Json(PolicyCheckResponse::Allowed { alert_caps: vec![], approaching_caps: vec![] })
+                .into_response();
         }
     };
     use spendwall_core::PolicyDecision::*;
+    let stringify = |caps: Vec<spendwall_core::CapId>| -> Vec<String> {
+        caps.into_iter().map(|c| c.to_string()).collect()
+    };
     let resp = match decision {
-        Allowed { alert_caps } => PolicyCheckResponse::Allowed {
-            alert_caps: alert_caps.into_iter().map(|c| c.to_string()).collect(),
+        Allowed { alert_caps, approaching_caps } => PolicyCheckResponse::Allowed {
+            alert_caps: stringify(alert_caps),
+            approaching_caps: stringify(approaching_caps),
         },
-        Blocked { cap_id, projected_cents, limit_cents, .. } => {
-            PolicyCheckResponse::Blocked { cap_id: cap_id.to_string(), projected_cents, limit_cents }
+        Blocked { cap_id, projected_cents, limit_cents, approaching_caps, .. } => {
+            PolicyCheckResponse::Blocked {
+                cap_id: cap_id.to_string(),
+                projected_cents,
+                limit_cents,
+                approaching_caps: stringify(approaching_caps),
+            }
         }
-        ApprovalRequired { approval_caps, .. } => PolicyCheckResponse::ApprovalRequired {
-            approval_caps: approval_caps.into_iter().map(|c| c.to_string()).collect(),
+        ApprovalRequired { approval_caps, approaching_caps, .. } => PolicyCheckResponse::ApprovalRequired {
+            approval_caps: stringify(approval_caps),
+            approaching_caps: stringify(approaching_caps),
         },
     };
     Json(resp).into_response()

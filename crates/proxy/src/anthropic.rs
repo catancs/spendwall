@@ -217,21 +217,42 @@ pub(crate) async fn serve(
                 }
             }
         }
-        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => {
-            let alert_caps_str: Vec<String> = alert_caps.iter().map(|c| c.to_string()).collect();
-            fire_alert(
-                s.alerts.clone(),
-                spendwall_alerts::AlertKind::CapAlert,
-                spendwall_alerts::Severity::Warning,
-                agent_id.to_string(),
-                format!("approaching cap on {alert_caps_str:?}"),
-                serde_json::json!({
-                    "alert_caps": alert_caps_str,
-                    "provider": provider,
-                }),
-            );
+        PolicyDecision::Allowed { alert_caps, approaching_caps } => {
+            // `alert_caps` fires at 100% (cap exceeded). `approaching_caps`
+            // fires the *first time* this request crosses 80%. They are
+            // dispatched separately so operators can distinguish "warning"
+            // from "exceeded" — same channel, different message body.
+            // Approaching fires first because chronologically the warning
+            // crossing happens at a lower utilization than the exceedance.
+            if !approaching_caps.is_empty() {
+                let approaching_str: Vec<String> = approaching_caps.iter().map(|c| c.to_string()).collect();
+                fire_alert(
+                    s.alerts.clone(),
+                    spendwall_alerts::AlertKind::CapAlert,
+                    spendwall_alerts::Severity::Info,
+                    agent_id.to_string(),
+                    format!("cap approaching 80% on {approaching_str:?}"),
+                    serde_json::json!({
+                        "approaching_caps": approaching_str,
+                        "provider": provider,
+                    }),
+                );
+            }
+            if !alert_caps.is_empty() {
+                let alert_caps_str: Vec<String> = alert_caps.iter().map(|c| c.to_string()).collect();
+                fire_alert(
+                    s.alerts.clone(),
+                    spendwall_alerts::AlertKind::CapAlert,
+                    spendwall_alerts::Severity::Warning,
+                    agent_id.to_string(),
+                    format!("approaching cap on {alert_caps_str:?}"),
+                    serde_json::json!({
+                        "alert_caps": alert_caps_str,
+                        "provider": provider,
+                    }),
+                );
+            }
         }
-        PolicyDecision::Allowed { .. } => { /* fall through */ }
     }
 
     // Strip Spendwall headers before forwarding.
@@ -512,7 +533,14 @@ fn elapsed_ms_i64(started: std::time::Instant) -> i64 {
 
 fn decision_str(d: &PolicyDecision) -> String {
     match d {
-        PolicyDecision::Allowed { alert_caps } if !alert_caps.is_empty() => "allowed_with_alert".into(),
+        PolicyDecision::Allowed { alert_caps, .. } if !alert_caps.is_empty() => "allowed_with_alert".into(),
+        // "approaching" is a distinct row tag from plain "allowed" so audit
+        // queries can count first-crossing events without joining on the
+        // notification stream. Alert wins over approaching in the label
+        // because alert is the strictly stronger signal.
+        PolicyDecision::Allowed { approaching_caps, .. } if !approaching_caps.is_empty() => {
+            "allowed_approaching".into()
+        }
         PolicyDecision::Allowed { .. } => "allowed".into(),
         PolicyDecision::Blocked { .. } => "blocked".into(),
         PolicyDecision::ApprovalRequired { .. } => "approval_required".into(),
@@ -520,8 +548,12 @@ fn decision_str(d: &PolicyDecision) -> String {
 }
 
 fn collect_binding_caps(d: &PolicyDecision) -> Vec<CapId> {
+    // Returns the caps that *drove* the decision outcome. Approaching caps
+    // are deliberately excluded — they're a parallel notification signal,
+    // not a decision driver. Mixing them in would make audit queries that
+    // group by binding cap double-count rows.
     match d {
-        PolicyDecision::Allowed { alert_caps } => alert_caps.clone(),
+        PolicyDecision::Allowed { alert_caps, .. } => alert_caps.clone(),
         PolicyDecision::Blocked { cap_id, .. } => vec![cap_id.clone()],
         PolicyDecision::ApprovalRequired { approval_caps, .. } => approval_caps.clone(),
     }

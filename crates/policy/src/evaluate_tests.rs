@@ -185,6 +185,75 @@ fn wildcard_app_cap_matches_any_labeled_request() {
     assert!(d_anon.is_blocked(), "wildcard-app cap should also bind to anonymous, got {d_anon:?}");
 }
 
+#[test]
+fn approaching_fires_on_first_crossing_of_eighty_percent() {
+    // Cap limit = $1.00 (100¢). Used = 70¢ (70%). Request +15¢ → projected
+    // 85¢ (85%). This is the first crossing of the 80% line, so we expect
+    // an "approaching" entry on the (otherwise allowed) decision.
+    let caps = vec![cap("c1", Action::Alert, 100, 3600)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(70);
+    let d = evaluate(&req(15), &caps, &mut counters);
+    assert!(d.is_allowed(), "expected allowed, got {d:?}");
+    assert_eq!(d.approaching_caps().len(), 1, "expected one approaching cap, got {d:?}");
+    assert!(d.alert_caps().is_empty(), "should not alert when under 100%, got {d:?}");
+}
+
+#[test]
+fn approaching_does_not_refire_on_second_crossing() {
+    // Pre-fill the counter to 85% (already past 80%), then request +5%.
+    // Both `was_below` checks fail → no approaching crossing this time.
+    // This is the "fire once, not on every subsequent request" property.
+    let caps = vec![cap("c1", Action::Alert, 100, 3600)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(85);
+    let d = evaluate(&req(5), &caps, &mut counters);
+    assert!(d.is_allowed());
+    assert!(
+        d.approaching_caps().is_empty(),
+        "approaching should not refire after threshold already crossed, got {d:?}"
+    );
+}
+
+#[test]
+fn approaching_fires_alongside_alert_when_request_jumps_past_both_thresholds() {
+    // Cap limit = 100¢. Used = 70¢. Request +50¢ → projected 120¢: this
+    // crosses 80% AND exceeds 100% in one request. The decision should
+    // carry both signals — operator gets *two* notifications: an early
+    // warning and the cap-exceeded alert.
+    let caps = vec![cap("c1", Action::Alert, 100, 3600)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(70);
+    let d = evaluate(&req(50), &caps, &mut counters);
+    assert!(d.is_allowed());
+    assert_eq!(d.alert_caps().len(), 1);
+    assert_eq!(d.approaching_caps().len(), 1);
+}
+
+#[test]
+fn approaching_recorded_on_blocked_decision() {
+    // Block is terminal but the approaching signal still rides along on
+    // the Blocked variant for that cap, so the dispatcher can fire both
+    // notifications even on a hard-blocked request.
+    let caps = vec![cap("c1", Action::Block, 100, 3600)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(70);
+    let d = evaluate(&req(50), &caps, &mut counters);
+    assert!(d.is_blocked());
+    assert_eq!(d.approaching_caps().len(), 1, "approaching should ride along on Blocked, got {d:?}");
+}
+
+#[test]
+fn approaching_does_not_fire_when_request_stays_below_threshold() {
+    // Used = 50¢ (50%), request +10¢ → 60¢ (60%). Never crosses 80% line.
+    let caps = vec![cap("c1", Action::Alert, 100, 3600)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(50);
+    let d = evaluate(&req(10), &caps, &mut counters);
+    assert!(d.is_allowed());
+    assert!(d.approaching_caps().is_empty());
+}
+
 proptest::proptest! {
     #[test]
     fn proptest_optimistic_increment_is_observable(amount in 1i64..1000, cap_limit in 1i64..1_000_000) {

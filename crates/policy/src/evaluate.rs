@@ -1,6 +1,6 @@
 use crate::counter::SpendWindowCounter;
 use crate::types::Cap;
-use spendwall_core::{Action, AgentId, CapId, PolicyDecision, ScopeAxes};
+use spendwall_core::{crosses_approaching, Action, AgentId, CapId, PolicyDecision, ScopeAxes};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -42,17 +42,29 @@ pub fn evaluate(
         let counter = counters.entry(cap.id.clone()).or_default();
         let used = counter.sum_in_window(cap.period.0);
         let projected = used + req.estimated_cost_cents;
+        // Approaching fires once per cap whenever this request *first crosses*
+        // the 80% line (regardless of action). Computed against the
+        // pre-increment `used` so a single request that takes a cap from
+        // 70% → 95% still counts as a first crossing for this cap.
+        let approaches = crosses_approaching(used, req.estimated_cost_cents, cap.limit_cents);
         if projected > cap.limit_cents {
             match cap.action {
                 Action::Block => {
-                    return PolicyDecision::blocked(cap.id.clone(), projected, cap.limit_cents)
-                        .with_alert(cap.id.clone())
+                    let mut blocked = PolicyDecision::blocked(cap.id.clone(), projected, cap.limit_cents)
+                        .with_alert(cap.id.clone());
+                    if approaches {
+                        blocked = blocked.with_approaching(cap.id.clone());
+                    }
+                    return blocked;
                 }
                 Action::Alert => decision = decision.with_alert(cap.id.clone()),
                 Action::RequireApproval => {
                     decision = decision.with_approval_required(cap.id.clone()).with_alert(cap.id.clone())
                 }
             }
+        }
+        if approaches {
+            decision = decision.with_approaching(cap.id.clone());
         }
     }
 

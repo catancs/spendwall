@@ -62,6 +62,68 @@ fn decision_with_alert_deduplicates() {
 }
 
 #[test]
+fn crosses_when_projected_lands_at_threshold() {
+    // limit=100, used=70, delta=10 → projected=80 (exactly 80%).
+    // `>=` boundary in `now_at_or_above` means an exact landing counts.
+    assert!(crosses_approaching(70, 10, 100));
+}
+
+#[test]
+fn crosses_when_projected_lands_above_threshold() {
+    assert!(crosses_approaching(70, 15, 100));
+}
+
+#[test]
+fn does_not_fire_when_used_was_already_at_or_above_threshold() {
+    // 80% → 90%: not a *first* crossing.
+    assert!(!crosses_approaching(80, 10, 100));
+    // 85% → 95%: ditto. The "fire once" property — pinned so we don't
+    // accidentally regress to firing on every request once you're past 80%.
+    assert!(!crosses_approaching(85, 10, 100));
+}
+
+#[test]
+fn does_not_fire_when_projected_stays_below_threshold() {
+    assert!(!crosses_approaching(50, 10, 100));
+}
+
+#[test]
+fn invalid_limit_is_no_op() {
+    assert!(!crosses_approaching(70, 10, 0));
+    assert!(!crosses_approaching(70, 10, -100));
+}
+
+#[test]
+fn fixed_point_avoids_floating_rounding() {
+    // limit_cents = 12345 (i.e. $123.45). 80% threshold is 9876
+    // (12345 * 80 / 100 = 9876). used=9875 (under), projected 9876
+    // (exactly the threshold) → fires. Pinning this so a future
+    // "let's just use f64" refactor breaks visibly here.
+    assert!(crosses_approaching(9875, 1, 12345));
+    // used=9876 (already at threshold) → does NOT fire on next request.
+    assert!(!crosses_approaching(9876, 1, 12345));
+}
+
+#[test]
+fn saturating_arithmetic_does_not_panic_on_overflow() {
+    // Constructed to overflow i64 if computed naively. We only care
+    // that it doesn't panic — the answer for these astronomical values
+    // is allowed to be either true or false, but the function must
+    // return rather than crash the policy evaluator.
+    let _ = crosses_approaching(i64::MAX / 2, i64::MAX / 2, i64::MAX);
+}
+
+#[test]
+fn decision_with_approaching_accumulates_and_dedups() {
+    // Same dedup guarantee as with_alert — important because the
+    // evaluator may visit the same cap via two scope axes (e.g. an org
+    // cap that also matches because of a tag).
+    let cap = CapId::parse("c1").unwrap();
+    let d = PolicyDecision::default().with_approaching(cap.clone()).with_approaching(cap.clone());
+    assert_eq!(d.approaching_caps(), &[cap]);
+}
+
+#[test]
 fn decision_blocked_is_terminal_for_approval() {
     // Blocked is a terminal state: with_approval_required must drop the
     // incoming cap and return Blocked unchanged. is_approval_required must
