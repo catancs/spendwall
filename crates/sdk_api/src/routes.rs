@@ -30,6 +30,14 @@ pub struct SdkApiState {
     /// `StripeReconciler` (in `spendwall-audit`) owns the receiver and
     /// drains it on every reconcile-loop tick.
     pub stripe_tx: tokio::sync::mpsc::Sender<InvoiceFinalized>,
+    /// What to do when `policy.evaluate` returns an error inside the
+    /// daemon's SDK API handler. `true` = return Allowed with no caps
+    /// (default — preserves SDK call success when the policy actor is
+    /// transiently broken). `false` = return Blocked with the synthetic
+    /// cap_id `__policy_unavailable__`, so SDK clients see a clean
+    /// "blocked" decision and don't make the upstream call. Sourced from
+    /// `[fail_open] sdk_on_daemon_unavailable`.
+    pub fail_open_on_policy_unavailable: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,9 +132,25 @@ async fn policy_check(
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
         Err(_) => {
-            // Fail-open: policy unavailable → allow with no alerts.
-            return Json(PolicyCheckResponse::Allowed { alert_caps: vec![], approaching_caps: vec![] })
-                .into_response();
+            if s.fail_open_on_policy_unavailable {
+                // Fail-open (default): policy unavailable → allow with no alerts.
+                return Json(PolicyCheckResponse::Allowed { alert_caps: vec![], approaching_caps: vec![] })
+                    .into_response();
+            }
+            // Fail-closed: synthesize a Blocked decision. The cap_id
+            // `__policy_unavailable__` is a sentinel — operators can grep
+            // audit rows for this string to find requests that were denied
+            // because the policy engine was down (vs denied by a real cap).
+            // limit_cents=0 because there's no real cap involved; the
+            // projected_cents echo the request size so the operator at
+            // least sees how much spend was blocked.
+            return Json(PolicyCheckResponse::Blocked {
+                cap_id: "__policy_unavailable__".into(),
+                projected_cents: req.estimated_cost_cents,
+                limit_cents: 0,
+                approaching_caps: vec![],
+            })
+            .into_response();
         }
     };
     use spendwall_core::PolicyDecision::*;

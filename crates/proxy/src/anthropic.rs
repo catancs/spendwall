@@ -69,9 +69,32 @@ pub(crate) async fn serve(
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
         Err(_) => {
-            // Fail-open: policy unavailable → allow with empty alerts.
-            tracing::warn!("policy unavailable; failing open");
-            PolicyDecision::default()
+            if s.fail_open_on_policy_unavailable {
+                // Fail-open: policy unavailable → allow with empty alerts.
+                // This is the default — preserving app availability at the
+                // cost of brief cap-bypass while the policy actor recovers.
+                tracing::warn!("policy unavailable; failing open");
+                PolicyDecision::default()
+            } else {
+                // Fail-closed: deny the request rather than make an upstream
+                // API call we can't bill against any cap. 503 is the right
+                // code here because the request was *never* evaluated — we
+                // don't know if it would have been blocked, and 503 lets
+                // well-behaved clients retry with backoff once the policy
+                // engine recovers (vs 402 which would imply "your spend is
+                // blocked, do not retry").
+                tracing::warn!("policy unavailable; failing closed (503)");
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "error": {
+                            "type": "policy_unavailable",
+                            "message": "Spendwall policy engine is unavailable; request denied per fail_closed policy"
+                        }
+                    })),
+                )
+                    .into_response();
+            }
         }
     };
 

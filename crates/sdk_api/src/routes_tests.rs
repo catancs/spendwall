@@ -23,6 +23,7 @@ async fn test_state() -> SdkApiState {
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
+        fail_open_on_policy_unavailable: true,
     }
 }
 
@@ -58,6 +59,64 @@ async fn policy_check_rejects_missing_bearer() {
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn policy_check_fails_open_returns_allowed_when_engine_dead() {
+    // Default behavior: dead policy engine + fail_open=true → daemon
+    // returns Allowed with empty caps. Pinned so a future config-default
+    // flip from true→false breaks visibly here, not silently in prod.
+    let mut s = test_state().await;
+    s.policy = PolicyEngine::dead();
+    s.fail_open_on_policy_unavailable = true;
+    let app = build_router(s);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/policy/check")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"agent_id":"a1","provider":"openai","model":"gpt-4o","tags":{},"estimated_cost_cents":10}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["decision"], "allowed");
+}
+
+#[tokio::test]
+async fn policy_check_fails_closed_returns_synthetic_blocked_when_engine_dead() {
+    // Operator-opt-in fail-closed: dead engine + fail_open=false →
+    // synthesized Blocked with the sentinel cap_id. SDK clients that
+    // surface this must NOT then call upstream. The synthetic limit is
+    // 0 (no real cap involved) and projected echoes the request size so
+    // operators can grep audit rows for blocked-but-no-cap traffic.
+    let mut s = test_state().await;
+    s.policy = PolicyEngine::dead();
+    s.fail_open_on_policy_unavailable = false;
+    let app = build_router(s);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/policy/check")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"agent_id":"a1","provider":"openai","model":"gpt-4o","tags":{},"estimated_cost_cents":42}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    // 200 OK at the HTTP layer — the *decision* says blocked. The SDK
+    // is supposed to read decision=blocked, not status code, to know
+    // whether to make the upstream call.
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["decision"], "blocked");
+    assert_eq!(v["cap_id"], "__policy_unavailable__");
+    assert_eq!(v["projected_cents"], 42);
+    assert_eq!(v["limit_cents"], 0);
 }
 
 #[tokio::test]

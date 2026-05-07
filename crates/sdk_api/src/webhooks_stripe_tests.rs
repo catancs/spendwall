@@ -181,6 +181,7 @@ mod handler {
             pricing: spendwall_config::PricingHandle::default(),
             stripe_secret: secret.into(),
             stripe_tx,
+            fail_open_on_policy_unavailable: true,
         };
         (s, stripe_rx)
     }

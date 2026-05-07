@@ -22,6 +22,7 @@ async fn uds_listener_creates_socket_with_0600_mode() {
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
+        fail_open_on_policy_unavailable: true,
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -64,6 +65,7 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
+        fail_open_on_policy_unavailable: true,
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();

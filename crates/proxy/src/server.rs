@@ -32,6 +32,13 @@ pub struct ProxyState {
     /// dispatched in a detached `tokio::spawn` so a slow webhook never blocks
     /// the proxy response path.
     pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
+    /// What to do when `policy.evaluate` returns an error (the policy
+    /// engine actor is unreachable or in an error state). `true` = allow
+    /// the request through with no caps applied (default — preserves
+    /// availability of the user's app at the cost of brief cap-bypass on
+    /// crash). `false` = return 503; an unevaluated request is treated as
+    /// denied. Sourced from `[fail_open] proxy_on_policy_unavailable`.
+    pub fail_open_on_policy_unavailable: bool,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

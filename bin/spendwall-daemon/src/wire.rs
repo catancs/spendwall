@@ -244,6 +244,7 @@ async fn run_until(
         tokenizer,
         anthropic_count_cfg,
         alerts,
+        fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -287,6 +288,7 @@ async fn run_until(
         pricing: pricing_handle.clone(),
         stripe_secret,
         stripe_tx,
+        fail_open_on_policy_unavailable: cfg.fail_open.sdk_on_daemon_unavailable,
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();

@@ -123,6 +123,7 @@ impl TestDaemon {
                 pool.clone(),
                 spendwall_alerts::DispatcherConfig::default(),
             )),
+            fail_open_on_policy_unavailable: true,
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -141,6 +142,7 @@ impl TestDaemon {
             pricing: pricing.clone(),
             stripe_secret: String::new(),
             stripe_tx,
+            fail_open_on_policy_unavailable: true,
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();

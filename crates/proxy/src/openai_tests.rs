@@ -53,6 +53,7 @@ async fn state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     };
     (state, pool)
 }
@@ -94,6 +95,7 @@ async fn state_for(upstream: String) -> ProxyState {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     }
 }
 

@@ -54,8 +54,66 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     };
     (state, pool)
+}
+
+#[tokio::test]
+async fn proxy_fails_closed_returns_503_when_policy_engine_dead() {
+    // Pinned: when fail_open=false and the policy engine is unreachable,
+    // the proxy refuses to forward to upstream. 503 (not 402) because the
+    // request was never *evaluated* — clients should treat this as a
+    // transient unavailability, not a hard cap-block.
+    let (mut state, _pool) = proxy_state_with_pool("http://127.0.0.1:1".into()).await;
+    state.policy = PolicyEngine::dead();
+    state.fail_open_on_policy_unavailable = false;
+    let app = build_router(state);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("Spendwall-Agent", "a1")
+        .body(Body::from(
+            r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["error"]["type"], "policy_unavailable");
+}
+
+#[tokio::test]
+async fn proxy_fails_open_passes_request_when_policy_engine_dead() {
+    // Default behavior: dead engine + fail_open=true → request gets the
+    // synthetic Allowed decision and proceeds to upstream. The upstream
+    // mock returns 200 so we can confirm the request was forwarded.
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&upstream)
+        .await;
+    let (mut state, _pool) = proxy_state_with_pool(upstream.uri()).await;
+    state.policy = PolicyEngine::dead();
+    state.fail_open_on_policy_unavailable = true; // explicit, matches default
+    let app = build_router(state);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("Spendwall-Agent", "a1")
+        .body(Body::from(
+            r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    // Upstream returned 200 → proxy propagated it. The exact body is
+    // less interesting than confirming the proxy did NOT short-circuit
+    // with 503; that's the regression we're guarding against.
+    assert_eq!(resp.status(), StatusCode::OK);
 }
 
 /// Poll the pool for a spend_events row matching `outcome`, up to `deadline`.
@@ -123,6 +181,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     }
 }
 
@@ -230,6 +289,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     };
     let app = build_router(proxy_state);
 
@@ -296,6 +356,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     };
     let app = build_router(state);
 
@@ -389,6 +450,7 @@ async fn approval_required_state_with_ttl(
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     };
     (state, pool)
 }

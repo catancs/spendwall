@@ -38,6 +38,7 @@ async fn test_state() -> ProxyState {
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        fail_open_on_policy_unavailable: true,
     }
 }
 

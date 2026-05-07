@@ -36,6 +36,21 @@ pub struct PolicyEngine {
 }
 
 impl PolicyEngine {
+    /// Constructs a `PolicyEngine` whose mailbox is already closed. Every
+    /// `evaluate()` call returns `Err(PolicyError::MailboxClosed)`. This
+    /// is intended for tests of fail-open / fail-closed behavior in the
+    /// proxy and SDK API handlers — there is no production use for it.
+    /// Lives here (rather than `#[cfg(test)]`) so cross-crate test code
+    /// in `spendwall-proxy` and `spendwall-sdk-api` can import it.
+    pub fn dead() -> Self {
+        let (tx, _rx) = mpsc::channel::<PolicyCommand>(1);
+        // Drop the receiver immediately; the channel is now closed and
+        // every `tx.send().await` will fail with `SendError`, which
+        // `evaluate()` maps to `PolicyError::MailboxClosed`.
+        drop(_rx);
+        Self { tx }
+    }
+
     pub fn spawn(initial: PolicyState) -> Self {
         let (tx, mut rx) = mpsc::channel::<PolicyCommand>(256);
         tokio::spawn(async move {
