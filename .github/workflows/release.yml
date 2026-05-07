@@ -54,6 +54,7 @@ on:
       # doesn't have anything for dist to Release"). Use clean `vX.Y.Z` tags
       # and bump the workspace version to match before tagging.
       - 'v0.0.8'
+      - 'v0.0.9'
       - 'v0.1.0'
 
 jobs:
