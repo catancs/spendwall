@@ -90,6 +90,7 @@ pub fn build_router(state: SdkApiState) -> Router {
         // until a control-plane TCP listener ships in a follow-up phase.
         .route("/v1/webhooks/stripe", post(crate::webhooks_stripe::handle_stripe_webhook))
         .route("/v1/about", get(about))
+        .route("/v1/health", get(health))
         .with_state(state)
 }
 
@@ -305,4 +306,55 @@ async fn about() -> Json<serde_json::Value> {
         "api_versions_supported": ["v1"],
         "deprecation": null,
     }))
+}
+
+/// `/v1/health` — operator-facing status probe. Reports whether the
+/// daemon's in-process actors are reachable and whether the daemon is
+/// configured to fail-open or fail-closed. Designed for curl + simple
+/// monitoring (Prometheus blackbox exporter, uptime checkers).
+///
+/// HTTP status follows the policy-engine probe:
+/// - 200 OK with `policy_engine: "ok"` when the engine answers a no-op
+///   evaluate within a tight timeout.
+/// - 503 Service Unavailable with `policy_engine: "unavailable"` when
+///   the engine mailbox is closed or doesn't respond in time.
+///
+/// Unauthenticated for the same reason `/v1/about` is — operators must
+/// be able to probe a daemon before they have a token (e.g., during a
+/// fresh install where token rotation is incomplete). The response
+/// reveals only fail-open posture and engine liveness, not data.
+async fn health(State(s): State<SdkApiState>) -> Response {
+    // Probe the policy engine with a synthetic no-cost request. The
+    // engine's `evaluate` returns Err(MailboxClosed) when the actor task
+    // is gone — that's the failure mode we're trying to surface. A
+    // 200ms timeout protects the probe from hanging if the actor is
+    // slow but not yet dead.
+    let probe = SpendRequest {
+        agent_id: AgentId::parse("__healthcheck__").unwrap_or_else(|_| {
+            // unreachable: the literal is a fixed valid ID, but if the
+            // ID validation rules ever tighten we degrade to "any agent"
+            AgentId::parse("a").unwrap()
+        }),
+        provider: "__healthcheck__".into(),
+        model: "__healthcheck__".into(),
+        tags: HashMap::new(),
+        estimated_cost_cents: 0,
+        app: None,
+    };
+    let policy_status =
+        match tokio::time::timeout(std::time::Duration::from_millis(200), s.policy.evaluate(probe)).await {
+            Ok(Ok(_)) => "ok",
+            Ok(Err(_)) => "unavailable",
+            Err(_) => "timeout",
+        };
+    let http_status = if policy_status == "ok" { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (
+        http_status,
+        Json(serde_json::json!({
+            "daemon_version": env!("CARGO_PKG_VERSION"),
+            "policy_engine": policy_status,
+            "fail_open_on_policy_unavailable": s.fail_open_on_policy_unavailable,
+        })),
+    )
+        .into_response()
 }

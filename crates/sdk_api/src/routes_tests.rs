@@ -120,6 +120,49 @@ async fn policy_check_fails_closed_returns_synthetic_blocked_when_engine_dead() 
 }
 
 #[tokio::test]
+async fn health_returns_200_and_ok_when_engine_alive() {
+    let app = build_router(test_state().await);
+    let req = Request::builder().uri("/v1/health").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["policy_engine"], "ok");
+    assert_eq!(v["fail_open_on_policy_unavailable"], true);
+    assert!(!v["daemon_version"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn health_returns_503_and_unavailable_when_engine_dead() {
+    // Critical contract: a dead engine MUST surface as 503 from /v1/health
+    // regardless of fail_open posture. The fail_open flag governs *request
+    // handling*, not health-probe semantics — operators want to know when
+    // the daemon is degraded even if it's still answering policy_check
+    // calls with synthetic Allowed responses.
+    let mut s = test_state().await;
+    s.policy = PolicyEngine::dead();
+    let app = build_router(s);
+    let req = Request::builder().uri("/v1/health").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["policy_engine"], "unavailable");
+}
+
+#[tokio::test]
+async fn health_reflects_fail_closed_config() {
+    let mut s = test_state().await;
+    s.fail_open_on_policy_unavailable = false;
+    let app = build_router(s);
+    let req = Request::builder().uri("/v1/health").body(Body::empty()).unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["fail_open_on_policy_unavailable"], false);
+}
+
+#[tokio::test]
 async fn about_returns_version_and_api_list() {
     let app = build_router(test_state().await);
     let req = Request::builder().uri("/v1/about").body(Body::empty()).unwrap();
