@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "clap",
@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-alerts"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-audit"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-config"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "arc-swap",
  "notify-debouncer-full",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-core"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "chrono",
  "serde",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-daemon"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "axum",
@@ -2847,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-integration"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "axum",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-mcp"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-mcp-bin"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "shellexpand",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-panel"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "axum",
  "axum-extra",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-policy"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-proxy"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3001,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-sdk-api"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "anyhow",
  "axum",

@@ -53,7 +53,7 @@ on:
       # SemVer pre-release identifiers and abort the host step ("This workspace
       # doesn't have anything for dist to Release"). Use clean `vX.Y.Z` tags
       # and bump the workspace version to match before tagging.
-      - 'v0.0.6'
+      - 'v0.0.7'
       - 'v0.1.0'
 
 jobs:
