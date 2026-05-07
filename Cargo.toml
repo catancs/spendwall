@@ -81,6 +81,11 @@ hex            = "0.4"
 rust-embed     = { version = "8", features = ["interpolate-folder-path"] }
 clap           = { version = "4.5", features = ["derive", "env"] }
 
+# platform syscalls (peer-cred capture on UDS accept; proc_pidpath on macOS,
+# SO_PEERCRED on Linux). Used only inside cfg(unix) modules; deliberately
+# scoped to crates that need it rather than added globally.
+libc           = "0.2"
+
 # crypto
 sha2           = "0.10"
 hmac           = "0.12"

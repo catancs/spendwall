@@ -25,7 +25,12 @@ async fn uds_listener_creates_socket_with_0600_mode() {
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
-    let server = tokio::spawn(serve_uds(sock.clone(), app, cancel.clone()));
+    let server = tokio::spawn(serve_uds(
+        sock.clone(),
+        app,
+        Arc::new(std::collections::HashMap::new()),
+        cancel.clone(),
+    ));
 
     // Wait up to 1s for socket to appear.
     for _ in 0..50 {
@@ -62,7 +67,12 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
-    let server = tokio::spawn(serve_uds(sock.clone(), app, cancel.clone()));
+    let server = tokio::spawn(serve_uds(
+        sock.clone(),
+        app,
+        Arc::new(std::collections::HashMap::new()),
+        cancel.clone(),
+    ));
 
     for _ in 0..50 {
         if sock.exists() {

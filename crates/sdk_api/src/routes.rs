@@ -1,5 +1,5 @@
 use crate::auth::{verify_bearer, BearerStore};
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use spendwall_audit::reconcile_stripe::InvoiceFinalized;
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
 use spendwall_config::PricingHandle;
-use spendwall_core::{AgentId, CapId, RequestId, Source};
+use spendwall_core::{AgentId, CapId, PeerInfo, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
 use spendwall_policy::PolicyEngine;
 use std::collections::HashMap;
@@ -81,6 +81,7 @@ fn auth_check(headers: &HeaderMap, bearer: &BearerStore) -> Option<Response> {
 async fn policy_check(
     State(s): State<SdkApiState>,
     headers: HeaderMap,
+    peer: Option<Extension<Arc<PeerInfo>>>,
     Json(req): Json<PolicyCheckRequest>,
 ) -> Response {
     if let Some(r) = auth_check(&headers, &s.bearer) {
@@ -96,11 +97,10 @@ async fn policy_check(
         model: req.model,
         tags: req.tags,
         estimated_cost_cents: req.estimated_cost_cents,
-        // Peer-cred capture lands in the next commit. Until then the
-        // policy_check handler can't see the calling app, so per-app
-        // caps don't bind here yet. Recorded as `None` to keep the
-        // struct shape stable.
-        app: None,
+        // App label feeds ScopeAxes::app so per-app caps can match. `None`
+        // when capture failed — fail-closed: a cap with `app = "X"` won't
+        // bind to an anonymous request.
+        app: peer.as_ref().and_then(|Extension(p)| p.app_label.clone()),
     };
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
@@ -149,6 +149,7 @@ pub struct SpendObserveRequest {
 async fn spend_observe(
     State(s): State<SdkApiState>,
     headers: HeaderMap,
+    peer: Option<Extension<Arc<PeerInfo>>>,
     Json(req): Json<SpendObserveRequest>,
 ) -> Response {
     if let Some(r) = auth_check(&headers, &s.bearer) {
@@ -187,10 +188,11 @@ async fn spend_observe(
         upstream_status: req.upstream_status,
         duration_ms: req.duration_ms,
         outcome: req.outcome,
-        // peer-cred capture lands in the next commit; until then the
-        // observed-spend handler records `None` so the schema stays
-        // consistent with proxy paths that have no peer info either.
-        peer: None,
+        // Captured at UDS accept; clones the Arc'd PeerInfo into the
+        // event so the audit writer can persist it. `None` when capture
+        // failed (kernel returned error) — distinct from "non-UDS path"
+        // since spend_observe only ever serves UDS requests.
+        peer: peer.map(|Extension(p)| (*p).clone()),
     };
     // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
     let _ = s.audit_tx.try_send(ev);

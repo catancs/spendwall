@@ -147,7 +147,13 @@ impl TestDaemon {
         let sdk_path_for_task = uds_path.clone();
         let sdk_cancel_for_task = sdk_cancel.clone();
         let sdk_server = tokio::spawn(async move {
-            let _ = spendwall_sdk_api::serve_uds(sdk_path_for_task, sdk_app, sdk_cancel_for_task).await;
+            let _ = spendwall_sdk_api::serve_uds(
+                sdk_path_for_task,
+                sdk_app,
+                std::sync::Arc::new(std::collections::HashMap::new()),
+                sdk_cancel_for_task,
+            )
+            .await;
         });
         // Wait briefly for the socket to appear.
         for _ in 0..50 {

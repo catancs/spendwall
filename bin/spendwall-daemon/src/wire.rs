@@ -286,8 +286,20 @@ async fn run_until(
     let sdk_cancel = tokio_util::sync::CancellationToken::new();
     let sdk_cancel_for_task = sdk_cancel.clone();
     let sdk_socket_path_for_task = sdk_socket_path.clone();
+    // Per-process app-label overrides for peer-cred capture. Empty until a
+    // follow-up commit adds a `~/.spendwall/labels.toml` loader. The
+    // curated table in `core::peer::CURATED_LABELS` covers the common
+    // ~30 apps without it.
+    let label_overrides =
+        std::sync::Arc::new(std::collections::HashMap::<String, String>::new());
     let sdk_handle = tokio::spawn(async move {
-        let _ = spendwall_sdk_api::serve_uds(sdk_socket_path_for_task, sdk_app, sdk_cancel_for_task).await;
+        let _ = spendwall_sdk_api::serve_uds(
+            sdk_socket_path_for_task,
+            sdk_app,
+            label_overrides,
+            sdk_cancel_for_task,
+        )
+        .await;
     });
     tracing::info!("sdk_api UDS listening on {}", sdk_socket_path.display());
 
