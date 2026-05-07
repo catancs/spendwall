@@ -16,7 +16,11 @@ struct Cli {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let _guard = spendwall_daemon::runtime::build_subscriber(&cli.log_level);
+    // Ignore the result: a re-installation in the same process (test re-runs,
+    // future restart-without-fork paths) returns Err but doesn't break the
+    // first install we care about. Using `let _ =` rather than `?` so a
+    // SetGlobalDefaultError doesn't bubble up and abort startup.
+    let _ = spendwall_daemon::runtime::build_subscriber(&cli.log_level);
 
     let dir = PathBuf::from(shellexpand::tilde(&cli.config_dir).into_owned());
     std::fs::create_dir_all(&dir)?;

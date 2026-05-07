@@ -1,16 +1,22 @@
 pub mod actor;
+pub mod caps_file;
+pub mod caps_watcher;
 pub mod counter;
 pub mod evaluate;
 pub mod kill_switch;
 pub mod types;
 
 pub use actor::{PolicyCommand, PolicyEngine};
+pub use caps_file::{CapsFile, CapsFileError};
+pub use caps_watcher::CapsWatcher;
 pub use evaluate::{evaluate, SpendRequest};
 pub use kill_switch::KillSwitchMap;
 pub use types::{Cap, Period, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
 
 #[cfg(test)]
 mod actor_tests;
+#[cfg(test)]
+mod caps_file_tests;
 #[cfg(test)]
 mod counter_tests;
 #[cfg(test)]

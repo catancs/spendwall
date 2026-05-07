@@ -54,6 +54,11 @@ impl Period {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cap {
     pub id: CapId,
+    /// Defaulted so operators can omit `scope` for global caps that match
+    /// every request (the canonical kill-switch / org-wide budget shape).
+    /// `ScopePredicate::default()` returns all-`None` axes, which `matches`
+    /// treats as no constraint.
+    #[serde(default)]
     pub scope: ScopePredicate,
     pub period: Period,
     pub limit_cents: i64,

@@ -9,7 +9,7 @@ use spendwall_config::watcher::PricingWatcher;
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
 use spendwall_policy::kill_switch::KillSwitchMap;
-use spendwall_policy::{types::PolicyState, PolicyEngine};
+use spendwall_policy::{types::PolicyState, CapsFile, CapsWatcher, PolicyEngine};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -140,7 +140,29 @@ async fn run_until(
         })
     };
 
-    let policy = PolicyEngine::spawn(PolicyState::default());
+    // Load `caps.toml` at startup so the firewall is enforcing as soon as the
+    // daemon binds. Missing file → empty caps (a freshly-init'd Spendwall is
+    // expected to start with no caps, and we'd rather not block startup on a
+    // file the operator hasn't written yet). A file that exists but fails to
+    // parse aborts startup — silent recovery would let an operator believe a
+    // typo'd cap was enforced when it wasn't.
+    let caps_path = dir.join("caps.toml");
+    let caps = CapsFile::load_from_path(&caps_path)
+        .with_context(|| format!("load caps from {}", caps_path.display()))?
+        .caps;
+    if caps.is_empty() {
+        tracing::warn!(
+            "no caps loaded from {} — every request will be allowed; \
+             add `[[cap]]` entries to enable enforcement",
+            caps_path.display()
+        );
+    } else {
+        tracing::info!(count = caps.len(), "caps loaded from {}", caps_path.display());
+    }
+    let policy = PolicyEngine::spawn(PolicyState { caps, kill_switch_global: false });
+    // Hot-reload caps.toml on edit. Best-effort: a watcher start failure is
+    // logged and ignored, the daemon keeps running with the boot-time caps.
+    let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
 
     let state = AppState {
         config: cfg_handle.clone(),

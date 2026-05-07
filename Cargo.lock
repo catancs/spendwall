@@ -2944,6 +2944,7 @@ dependencies = [
  "arc-swap",
  "chrono",
  "dashmap",
+ "notify-debouncer-full",
  "parking_lot",
  "proptest",
  "serde",
@@ -2955,6 +2956,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "toml",
  "tracing",
  "uuid",
 ]

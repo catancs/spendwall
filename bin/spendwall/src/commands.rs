@@ -2,6 +2,35 @@ use anyhow::Result;
 use spendwall_config::Config;
 use std::path::PathBuf;
 
+/// Example caps.toml seeded by `spendwall init`. Disabled by default
+/// (`limit_cents = -1` would parse but evaluate-time treats negative limits
+/// as "always blocked", so we instead ship one commented-out daily-spend
+/// example and one alert example so the file is self-documenting on disk).
+/// Operators uncomment + edit, then send SIGHUP / let the watcher reload.
+const DEFAULT_CAPS_TOML: &str = r#"# Spendwall caps. Each [[cap]] is enforced by the policy engine on every
+# request. `scope` is optional — omit it for an org-wide cap that matches
+# everything. `period` accepts humanized durations: 1h, 1d, 7d, 30d.
+# `action` is one of: alert, block, require_approval.
+#
+# Uncomment to enable. The daemon hot-reloads this file on save.
+
+# [[cap]]
+# id = "daily-org"
+# period = "1d"
+# limit_cents = 5000          # $50/day across all agents
+# action = "block"
+
+# [[cap]]
+# id = "soft-warn-anthropic"
+# period = "1h"
+# limit_cents = 200           # $2/hour Anthropic
+# action = "alert"
+# alert_channels = ["slack-default"]
+#
+# [cap.scope]
+# provider = "anthropic"
+"#;
+
 fn expand(p: &str) -> PathBuf {
     PathBuf::from(shellexpand::tilde(p).into_owned())
 }
@@ -16,9 +45,9 @@ pub fn init(dir: &str) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
 
     write_if_absent(&dir.join("config.toml"), &toml::to_string(&Config::default())?)?;
-    write_if_absent(&dir.join("caps.toml"), "# array of [[cap]] entries — see docs\n")?;
-    write_if_absent(&dir.join("agents.toml"), "# array of [[agent]] entries — see docs\n")?;
-    write_if_absent(&dir.join("alerts.toml"), "# array of [[channel]] entries — see docs\n")?;
+    write_if_absent(&dir.join("caps.toml"), DEFAULT_CAPS_TOML)?;
+    write_if_absent(&dir.join("agents.toml"), "# reserved for future agent allow-list / metadata\n")?;
+    write_if_absent(&dir.join("alerts.toml"), "# alert transports live in `config.toml [alerts]`\n")?;
     // auth.toml is mode 0600 and contains a fresh swk_<base64url> bearer.
     let auth_path = dir.join("auth.toml");
     if !auth_path.exists() {
