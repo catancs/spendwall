@@ -305,11 +305,59 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
                 }
             }
         }
+
+        // Functional probe: hit /v1/health over the UDS. The socket file
+        // existing tells us nothing about whether the daemon's actors are
+        // alive — historically a crashed-but-not-cleaned-up daemon could
+        // leave the socket behind. The /v1/health endpoint runs a real
+        // policy-engine evaluate and reports back, so this surfaces silent
+        // degradation that file-existence checks miss.
+        out.push_str("\n## /v1/health\n");
+        match probe_health_uds(sock_path) {
+            Ok(body) => {
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+                let engine = v["policy_engine"].as_str().unwrap_or("?");
+                let fail_open = v["fail_open_on_policy_unavailable"].as_bool();
+                let version = v["daemon_version"].as_str().unwrap_or("?");
+                let engine_marker = if engine == "ok" { "ok" } else { "warn" };
+                out.push_str(&format!("- policy_engine: {engine} ({engine_marker})\n"));
+                out.push_str(&format!("- daemon_version: {version}\n"));
+                match fail_open {
+                    Some(true) => out.push_str("- fail_open_on_policy_unavailable: true (default)\n"),
+                    Some(false) => out.push_str("- fail_open_on_policy_unavailable: false (fail-closed)\n"),
+                    None => out.push_str("- fail_open_on_policy_unavailable: ? (field missing)\n"),
+                }
+            }
+            Err(e) => out.push_str(&format!("- probe failed: {e}\n")),
+        }
     } else {
         out.push_str(&format!("- `{sock}`: offline (socket missing)\n"));
     }
 
     Ok(out)
+}
+
+/// Minimal HTTP/1.1 GET to `/v1/health` over the daemon's UDS. Returns
+/// the response body when the response status is 2xx OR 503 — both shapes
+/// carry useful JSON; doctor reports the contents either way. Bounded
+/// timeout so a hung daemon doesn't make `spendwall doctor` hang too.
+///
+/// We hand-roll the HTTP request rather than pull in `hyperlocal` or
+/// `reqwest`-with-uds because this is a single 4-line GET; the dep cost
+/// would dwarf the implementation cost.
+fn probe_health_uds(sock_path: &std::path::Path) -> anyhow::Result<String> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(sock_path)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_millis(500)))?;
+    stream.write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw)?;
+    // Split off headers from body. Both 200 and 503 responses carry the
+    // health JSON we want to surface, so we don't gate on status code.
+    let body_start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
+    Ok(raw[body_start..].to_string())
 }
 
 pub fn doctor(dir: &str) -> Result<()> {

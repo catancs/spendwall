@@ -41,3 +41,19 @@ fn doctor_report_flags_auth_toml_0600_mode() {
     let report = commands::doctor_inner(&path).unwrap();
     assert!(report.contains("auth.toml mode: 0600"), "doctor must report 0600 mode for auth.toml:\n{report}");
 }
+
+#[test]
+fn doctor_skips_health_probe_when_socket_missing() {
+    // When the socket isn't there, doctor reports the offline state and
+    // doesn't attempt the /v1/health probe — we don't want the offline
+    // case to look like a probe failure.
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_string_lossy().into_owned();
+    commands::init(&path).unwrap();
+    let report = commands::doctor_inner(&path).unwrap();
+    assert!(report.contains("offline (socket missing)"), "report missing socket-offline line:\n{report}");
+    assert!(
+        !report.contains("## /v1/health"),
+        "/v1/health section should be omitted when socket missing:\n{report}"
+    );
+}
