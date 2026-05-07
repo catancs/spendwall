@@ -143,8 +143,12 @@ ci = "github"
 #   quarantine bit set, so this sidesteps Gatekeeper / Apple notarization
 #   entirely (Plan 4-D dropped from M1 scope).
 installers = ["shell", "powershell", "homebrew", "npm"]
-# Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+# Target platforms to build apps for (Rust target-triple syntax).
+# Windows (x86_64-pc-windows-msvc) is intentionally excluded: Spendwall's
+# transport layer uses Unix domain sockets (`tokio::net::UnixListener`,
+# `Permissions::from_mode`) which have no Windows equivalent without a
+# named-pipes / TCP-loopback rewrite. Re-add when that lands (post-M1).
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
 # Skip checking whether the specified configuration files are up to date
 # (we hand-extend release.yml with publish-npm-sdk and publish-pypi-sdk
 # jobs that publish the SDK packages — separate surface from the CLI
