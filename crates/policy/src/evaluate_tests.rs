@@ -27,6 +27,21 @@ fn req(cents: i64) -> SpendRequest {
     }
 }
 
+fn req_with_app(cents: i64, app: &str) -> SpendRequest {
+    SpendRequest { app: Some(app.to_string()), ..req(cents) }
+}
+
+fn cap_for_app(id: &str, app: &str, action: Action, limit: i64) -> Cap {
+    Cap {
+        id: CapId::parse(id).unwrap(),
+        scope: ScopePredicate { app: Some(app.to_string()), ..Default::default() },
+        period: Period(Duration::from_secs(3600)),
+        limit_cents: limit,
+        action,
+        alert_channels: vec![],
+    }
+}
+
 #[test]
 fn allowed_when_under_limit() {
     let caps = vec![cap("c1", Action::Block, 1000, 3600)];
@@ -82,6 +97,92 @@ fn alerts_accumulate_across_caps() {
     counters.entry(caps[1].id.clone()).or_default().push(80);
     let d = evaluate(&req(50), &caps, &mut counters);
     assert_eq!(d.alert_caps().len(), 2);
+}
+
+#[test]
+fn per_app_cap_blocks_only_named_app() {
+    // Cap is scoped to "Cursor"; a request from VS Code should pass even
+    // when over the cap's limit, because the cap doesn't match.
+    let caps = vec![cap_for_app("c-cursor", "Cursor", Action::Block, 100)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(80);
+
+    // Cursor request that would push over the cap → blocked.
+    let d_cursor = evaluate(&req_with_app(50, "Cursor"), &caps, &mut counters);
+    assert!(d_cursor.is_blocked(), "expected Cursor block, got {d_cursor:?}");
+
+    // VS Code request: cap doesn't apply, so request is allowed even
+    // though it's over the (Cursor-only) limit.
+    let d_vscode = evaluate(&req_with_app(50, "VS Code"), &caps, &mut counters);
+    assert!(d_vscode.is_allowed(), "expected VS Code allow, got {d_vscode:?}");
+}
+
+#[test]
+fn per_app_cap_does_not_bind_anonymous() {
+    // Fail-closed: a cap explicitly scoped to "Cursor" must not apply to
+    // a request whose peer label couldn't be resolved (app=None). If it
+    // did, an attacker could bypass the cap by spawning a child whose
+    // exec path doesn't match anything in the curated table.
+    let caps = vec![cap_for_app("c-cursor", "Cursor", Action::Block, 100)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(80);
+
+    let d = evaluate(&req(50), &caps, &mut counters);
+    assert!(d.is_allowed(), "anonymous request should pass app-scoped cap, got {d:?}");
+}
+
+#[test]
+fn per_app_constrains_org_wide_cap() {
+    // Constrain semantics: when both an org-wide cap and a per-app cap
+    // are present, the request is blocked if it would exceed *either*.
+    // Per-app caps never additively *raise* spend allowance — they can
+    // only further restrict it.
+    let org = cap("org", Action::Block, 200, 3600);
+    let cursor_only = cap_for_app("c-cursor", "Cursor", Action::Block, 50);
+    let caps = vec![org, cursor_only];
+
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    // 40 already spent on Cursor, 0 elsewhere.
+    counters.entry(caps[0].id.clone()).or_default().push(40); // org-wide bucket
+    counters.entry(caps[1].id.clone()).or_default().push(40); // cursor bucket
+
+    // Cursor request +20 → 60 on Cursor (over $50 cap) → BLOCKED even
+    // though org-wide remaining budget allows it.
+    let d = evaluate(&req_with_app(20, "Cursor"), &caps, &mut counters);
+    assert!(d.is_blocked(), "expected Cursor block by per-app cap, got {d:?}");
+}
+
+#[test]
+fn per_app_cap_alerts_dont_block() {
+    // Alert action on per-app cap fires the alert but doesn't block.
+    let caps = vec![cap_for_app("c-warn", "Cursor", Action::Alert, 100)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(80);
+
+    let d = evaluate(&req_with_app(50, "Cursor"), &caps, &mut counters);
+    assert!(d.is_allowed(), "alert action should not block, got {d:?}");
+    assert_eq!(d.alert_caps().len(), 1);
+}
+
+#[test]
+fn wildcard_app_cap_matches_any_labeled_request() {
+    // app = Some("*") binds to any labeled request. Useful for "block
+    // anything that's identifiable past $X, but leave anonymous traffic
+    // out" rules — i.e. only enforce per-app accounting.
+    let caps = vec![cap_for_app("any-app", "*", Action::Block, 50)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters.entry(caps[0].id.clone()).or_default().push(40);
+
+    let d_labeled = evaluate(&req_with_app(20, "VS Code"), &caps, &mut counters);
+    assert!(d_labeled.is_blocked(), "wildcard-app cap should bind to labeled, got {d_labeled:?}");
+
+    // Reset counters; verify "*" against anonymous still binds (because
+    // "*" matches anything literally — distinct from the fail-closed
+    // semantic of "Cursor" against None).
+    let mut counters2: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    counters2.entry(caps[0].id.clone()).or_default().push(40);
+    let d_anon = evaluate(&req(20), &caps, &mut counters2);
+    assert!(d_anon.is_blocked(), "wildcard-app cap should also bind to anonymous, got {d_anon:?}");
 }
 
 proptest::proptest! {
