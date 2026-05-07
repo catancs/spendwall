@@ -132,12 +132,23 @@ lto = "thin"
 cargo-dist-version = "0.31.0"
 # CI backends to support
 ci = "github"
-# The installers to generate for each app
-installers = ["shell", "powershell", "homebrew"]
+# The installers to generate for each app.
+#
+# - shell + powershell: curl|sh + iwr|iex one-liners (legacy fallback path).
+# - homebrew: cargo-dist auto-pushes a formula to the `tap` repo below on
+#   each release. Users install via `brew install <tap>/spendwall`.
+# - npm: cargo-dist publishes per-platform sub-packages and a top-level JS
+#   shim under `npm-scope` below. Users install via `npm install -g
+#   @spendwall/<binary>`. Tarballs extracted by npm do not get the macOS
+#   quarantine bit set, so this sidesteps Gatekeeper / Apple notarization
+#   entirely (Plan 4-D dropped from M1 scope).
+installers = ["shell", "powershell", "homebrew", "npm"]
 # Target platforms to build apps for (Rust target-triple syntax)
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 # Skip checking whether the specified configuration files are up to date
-# (we hand-extend release.yml with publish-npm and publish-pypi jobs)
+# (we hand-extend release.yml with publish-npm-sdk and publish-pypi-sdk
+# jobs that publish the SDK packages — separate surface from the CLI
+# wrapper that cargo-dist publishes via the `npm` installer above).
 allow-dirty = ["ci"]
 # Which actions to run on pull requests
 pr-run-mode = "plan"
@@ -145,3 +156,18 @@ pr-run-mode = "plan"
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
+# Publish jobs that cargo-dist will run after the GitHub Release is created.
+# Without these, `tap` and `npm-scope` below have no effect — the formula and
+# npm packages would be built but never pushed. Both run as separate GH
+# Actions jobs in release.yml, gated on `host` succeeding.
+publish-jobs = ["homebrew", "npm"]
+# npm scope for the cargo-dist-generated CLI wrapper packages. Produces
+# @spendwall/<binary-name> (per-platform sub-packages + top-level shim).
+# Note: this is separate from the SDK package @spendwall/client published
+# by the hand-added publish-npm-sdk job at the bottom of release.yml.
+npm-scope = "@spendwall"
+# GitHub repo to which cargo-dist auto-pushes Homebrew formula updates on
+# each release. The tap repo MUST exist before the first tag push or the
+# publish-homebrew-formula job will fail. Operator can pre-create empty:
+#   gh repo create catancs/homebrew-tap --public
+tap = "catancs/homebrew-tap"
