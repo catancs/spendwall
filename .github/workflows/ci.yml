@@ -35,4 +35,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      # Install Rust 1.92 first: cargo-deny-action invokes `cargo metadata` to
+      # read the dependency graph, which honors `rust-toolchain.toml` and
+      # otherwise fails on the action's bundled musl image (which doesn't have
+      # the toolchain channel installed).
+      - uses: dtolnay/rust-toolchain@1.92.0
       - uses: EmbarkStudios/cargo-deny-action@v2
