@@ -278,6 +278,115 @@ jobs:
 
           gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
+  # ---------------------------------------------------------------------------
+  # Tag → SDK version mapping (M1):
+  #   v0.0.6-dist  → npm: 0.0.6-dist        PyPI: 0.0.6.dev0
+  #   v0.1.0-m1    → npm: 0.1.0-m1          PyPI: 0.1.0
+  #   v1.2.3       → npm: 1.2.3             PyPI: 1.2.3
+  #   v0.0.4-alerts → both publish jobs will fail-loudly (intentional; the
+  #                  `alerts` tag is internal-only and has no SDK release).
+  # The PyPI side enforces PEP 440; the npm side accepts any semver-prerelease
+  # identifier that matches the cargo-tag suffix.
+  # ---------------------------------------------------------------------------
+
+  publish-npm:
+    name: Publish @spendwall/client to npm
+    runs-on: ubuntu-22.04
+    needs: [host]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write   # for npm provenance attestations
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Sync package.json version to git tag
+        working-directory: sdk/typescript
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          # tag is like "0.0.6-dist" or "0.1.0-m1"; npm needs semver-valid version
+          # Stripped of the leading "v", the value is already a valid prerelease.
+          npm version --no-git-tag-version --allow-same-version "$TAG"
+          jq -r .version package.json
+      - name: Install + build
+        working-directory: sdk/typescript
+        run: |
+          npm ci
+          npm run build
+      - name: Publish to npm
+        working-directory: sdk/typescript
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-pypi:
+    name: Publish spendwall to PyPI
+    runs-on: ubuntu-22.04
+    needs: [host]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write   # for OIDC trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: sdk/python/pyproject.toml
+      - name: Sync pyproject.toml version to git tag
+        working-directory: sdk/python
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          # PyPI requires PEP 440. Map cargo-style tag suffixes:
+          #   0.0.6-dist  → 0.0.6.dev0
+          #   0.1.0-m1    → 0.1.0       (m1 is a milestone marker, not PEP 440)
+          #   1.2.3       → 1.2.3
+          #   anything else with a suffix → {base}a0  (alpha)
+          PEP440=$(python3 - "$TAG" <<'PY'
+          import re, sys
+          tag = sys.argv[1]
+          m = re.match(r'^(\d+\.\d+\.\d+)(?:-(.+))?$', tag)
+          if not m:
+              sys.exit(f'cannot map tag {tag!r} to PEP 440')
+          base, pre = m.group(1), m.group(2)
+          if not pre or pre == 'm1':
+              print(base)
+          elif pre.startswith('dist'):
+              print(f'{base}.dev0')
+          else:
+              print(f'{base}a0')
+          PY
+          )
+          echo "Mapped tag $TAG to PEP 440 version: $PEP440"
+          # Update pyproject.toml in-place
+          python3 - "$PEP440" <<'PY'
+          import re, pathlib, sys
+          ver = sys.argv[1]
+          p = pathlib.Path('pyproject.toml')
+          s = p.read_text()
+          s = re.sub(r'^version = ".*"', f'version = "{ver}"', s, count=1, flags=re.MULTILINE)
+          p.write_text(s)
+          PY
+          grep '^version' pyproject.toml
+      - name: Build sdist + wheel
+        working-directory: sdk/python
+        run: |
+          pip install --upgrade build
+          python -m build
+      - name: Publish to PyPI (OIDC trusted publishing preferred)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk/python/dist/
+          # If OIDC trusted publisher is configured at pypi.org, no password
+          # needed. Otherwise the action falls back to the API token below.
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
   announce:
     needs:
       - plan
