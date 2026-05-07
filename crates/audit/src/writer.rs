@@ -1,5 +1,6 @@
 use crate::AuditPool;
-use spendwall_core::AuditEvent;
+use spendwall_core::{AuditEvent, RedactionConfig};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{error, warn};
@@ -26,7 +27,22 @@ impl AuditWriterHandle {
 }
 
 impl AuditWriter {
+    /// Spawn an audit writer with no redaction. Existing call sites
+    /// (tests, integration harness) keep working unchanged; new code
+    /// should prefer `spawn_with_redaction` when a `RedactionConfig` is
+    /// available so audit rows are redacted before they hit disk.
     pub fn spawn(pool: AuditPool, capacity: usize) -> (JoinHandle<()>, AuditWriterHandle) {
+        Self::spawn_with_redaction(pool, capacity, Arc::new(RedactionConfig::default()))
+    }
+
+    /// Same as `spawn` but applies the given redaction config to each
+    /// event's tag map before binding it to the SQL INSERT. The flush
+    /// loop holds the Arc; redaction is applied per-row inside `flush`.
+    pub fn spawn_with_redaction(
+        pool: AuditPool,
+        capacity: usize,
+        redaction: Arc<RedactionConfig>,
+    ) -> (JoinHandle<()>, AuditWriterHandle) {
         let (tx, mut rx) = mpsc::channel::<AuditEvent>(capacity);
         let join = tokio::spawn(async move {
             let batch_size = 64;
@@ -34,16 +50,18 @@ impl AuditWriter {
             loop {
                 tokio::select! {
                     _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
-                        if !buf.is_empty() { flush(&pool, &mut buf).await; }
+                        if !buf.is_empty() { flush(&pool, &mut buf, &redaction).await; }
                     }
                     msg = rx.recv() => {
                         match msg {
                             Some(ev) => {
                                 buf.push(ev);
-                                if buf.len() >= batch_size { flush(&pool, &mut buf).await; }
+                                if buf.len() >= batch_size {
+                                    flush(&pool, &mut buf, &redaction).await;
+                                }
                             }
                             None => {
-                                if !buf.is_empty() { flush(&pool, &mut buf).await; }
+                                if !buf.is_empty() { flush(&pool, &mut buf, &redaction).await; }
                                 break;
                             }
                         }
@@ -55,7 +73,7 @@ impl AuditWriter {
     }
 }
 
-async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
+async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>, redaction: &RedactionConfig) {
     let mut tx = match pool.begin().await {
         Ok(t) => t,
         Err(e) => {
@@ -64,7 +82,12 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>) {
             return;
         }
     };
-    for ev in buf.drain(..) {
+    for mut ev in buf.drain(..) {
+        // Apply tag redaction before serializing to JSON. See
+        // `core::redaction` for why this is the right boundary
+        // (in-memory cap evaluation already happened upstream).
+        redaction.apply(&mut ev.spend.tags);
+
         // peer_* columns are populated when the request arrived over UDS
         // and peer-cred capture succeeded. NULL otherwise — see migration
         // 20260507180000_add_peer_info.sql for the contract.

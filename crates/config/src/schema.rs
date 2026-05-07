@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use spendwall_core::RedactionConfig;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -25,6 +26,11 @@ pub struct Config {
     pub tokenizer: TokenizerSection,
     #[serde(default)]
     pub alerts: AlertsConfig,
+    /// Privacy redaction for tag values that get persisted to the audit
+    /// DB. Default = no redaction (all tag values stored as-is). See
+    /// `spendwall_core::RedactionConfig` for semantics.
+    #[serde(default)]
+    pub redaction: RedactionConfig,
 }
 
 /// Outbound alerts configuration. Both transports are optional — a Spendwall
@@ -206,6 +212,7 @@ impl Default for Config {
             retention: Retention { spend_events_keep_days: 365 },
             tokenizer: TokenizerSection { cache_dir: PathBuf::from("~/.spendwall/tokenizers") },
             alerts: AlertsConfig::default(),
+            redaction: RedactionConfig::default(),
         }
     }
 }

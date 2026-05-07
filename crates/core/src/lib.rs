@@ -6,6 +6,7 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod peer;
+pub mod redaction;
 pub mod scope;
 
 pub use decision::{Action, Outcome, PolicyDecision, Source};
@@ -13,6 +14,7 @@ pub use error::SpendwallError;
 pub use event::{AuditEvent, SpendEvent};
 pub use ids::{AgentId, ApprovalId, CapId, RequestId};
 pub use peer::{resolve_label, PeerInfo};
+pub use redaction::{RedactionConfig, RedactionMode};
 pub use scope::{ScopeAxes, ScopePredicate};
 
 #[cfg(test)]

@@ -80,7 +80,13 @@ async fn run_until(
     let db = dir.join("spendwall.db");
     let pool = open_pool(&db).await?;
     run_migrations(&pool).await?;
-    let (audit_writer_handle, audit_tx) = AuditWriter::spawn(pool.clone(), 4096);
+    // Tag-redaction config from `[redaction]` in config.toml. Cloned out
+    // of the loaded Config and Arc'd so it's cheap to share with the
+    // writer's flush loop. Hot-reload of redaction is intentionally not
+    // wired today: a daemon restart picks up changes, which avoids the
+    // race between a tag landing and the redaction policy that named it.
+    let redaction = std::sync::Arc::new(cfg.redaction.clone());
+    let (audit_writer_handle, audit_tx) = AuditWriter::spawn_with_redaction(pool.clone(), 4096, redaction);
 
     // Background sweep that times-out stale pending approvals every 30s.
     let expirer_cancel = tokio_util::sync::CancellationToken::new();

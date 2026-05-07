@@ -1,6 +1,9 @@
 use crate::{open_pool, run_migrations_helper, AuditWriter};
 use chrono::Utc;
-use spendwall_core::{AgentId, AuditEvent, Outcome, PeerInfo, RequestId, Source, SpendEvent};
+use spendwall_core::{
+    AgentId, AuditEvent, Outcome, PeerInfo, RedactionConfig, RedactionMode, RequestId, Source, SpendEvent,
+};
+use std::sync::Arc;
 use tempfile::tempdir;
 
 pub fn sample_event(agent: &str, cents: i64) -> AuditEvent {
@@ -112,4 +115,53 @@ async fn writer_persists_peer_info_columns() {
     assert_eq!(map.get("Cursor"), Some(&100));
     assert_eq!(map.get("VS Code"), Some(&75));
     assert_eq!(map.get("(anonymous)"), Some(&50));
+}
+
+#[tokio::test]
+async fn writer_applies_redaction_before_persisting_tags() {
+    // Mask mode: the configured tag key should land on disk as
+    // "[redacted]" while non-listed keys round-trip unchanged.
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations_helper(&pool).await.unwrap();
+
+    let redaction =
+        Arc::new(RedactionConfig { mode: RedactionMode::Mask, tag_keys: vec!["customer_id".into()] });
+
+    let mut ev = sample_event("a1", 100);
+    ev.spend.tags.insert("customer_id".into(), "acme-corp".into());
+    ev.spend.tags.insert("feature".into(), "summarize".into());
+
+    let (writer, handle) = AuditWriter::spawn_with_redaction(pool.clone(), 256, redaction);
+    handle.send(ev);
+    drop(handle);
+    writer.await.unwrap();
+
+    let tags_json: String =
+        sqlx::query_scalar("SELECT tags FROM spend_events LIMIT 1").fetch_one(&pool).await.unwrap();
+    let tags: std::collections::HashMap<String, String> = serde_json::from_str(&tags_json).unwrap();
+    assert_eq!(tags.get("customer_id").map(String::as_str), Some("[redacted]"));
+    assert_eq!(tags.get("feature").map(String::as_str), Some("summarize"));
+}
+
+#[tokio::test]
+async fn writer_redaction_off_is_no_op() {
+    // Default config (mode=Off): nothing is touched even when keys list
+    // names a present tag. Backwards-compatible default.
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations_helper(&pool).await.unwrap();
+
+    let redaction = Arc::new(RedactionConfig::default()); // Mode::Off
+    let mut ev = sample_event("a1", 100);
+    ev.spend.tags.insert("customer_id".into(), "acme-corp".into());
+
+    let (writer, handle) = AuditWriter::spawn_with_redaction(pool.clone(), 256, redaction);
+    handle.send(ev);
+    drop(handle);
+    writer.await.unwrap();
+
+    let tags_json: String =
+        sqlx::query_scalar("SELECT tags FROM spend_events LIMIT 1").fetch_one(&pool).await.unwrap();
+    assert!(tags_json.contains("acme-corp"), "default config should not redact, got {tags_json}");
 }
