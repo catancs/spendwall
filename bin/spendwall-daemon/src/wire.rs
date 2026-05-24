@@ -171,9 +171,7 @@ async fn run_until(
     let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
 
     let auth_path = dir.join("auth.toml");
-    let session_secret = std::sync::Arc::new(
-        crate::auth_init::load_or_create_session_secret(&auth_path)?,
-    );
+    let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
     let rate_limiter = std::sync::Arc::new(spendwall_auth::ratelimit::RateLimiter::new(
         cfg.auth.login_rate_limit.attempts,
         cfg.auth.login_rate_limit.window_secs,

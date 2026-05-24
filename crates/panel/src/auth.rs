@@ -58,11 +58,7 @@ pub async fn require_csrf(req: Request, next: Next) -> Result<Response, StatusCo
 fn is_exempt(path: &str) -> bool {
     matches!(
         path,
-        "/api/auth/check"
-            | "/api/auth/setup"
-            | "/api/auth/login"
-            | "/api/auth/logout"
-            | "/api/health"
+        "/api/auth/check" | "/api/auth/setup" | "/api/auth/login" | "/api/auth/logout" | "/api/health"
     ) || !path.starts_with("/api/") // static SPA assets + fallback
 }
 

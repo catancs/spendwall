@@ -21,10 +21,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::auth::require_session,
-        ))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))
         .layer(middleware::from_fn(crate::auth::require_csrf))
         .layer(axum::Extension(csrf_arc))
         // `require_loopback` currently blocks all non-loopback connections, which means

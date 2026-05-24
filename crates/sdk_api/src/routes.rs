@@ -337,7 +337,8 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
         return r;
     }
     match s.users.create(&b.username, &b.password).await {
-        Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username}))).into_response(),
+        Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username})))
+            .into_response(),
         Err(CreateError::DuplicateUsername) => {
             (StatusCode::CONFLICT, "username already exists").into_response()
         }

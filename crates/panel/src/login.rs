@@ -17,12 +17,8 @@ pub const SESSION_COOKIE: &str = "spendwall_session";
 /// Is the panel bound to a loopback address? Derived from config bind string.
 fn bound_loopback(st: &AppState) -> bool {
     let cfg = st.config.load();
-    cfg.listeners
-        .panel
-        .bind
-        .parse::<IpAddr>()
-        .map(|ip| ip.is_loopback())
-        .unwrap_or(false) // unparsable/"0.0.0.0" => treat as exposed
+    cfg.listeners.panel.bind.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    // unparsable/"0.0.0.0" => treat as exposed
 }
 
 /// Resolve the current auth state (queries user count).
@@ -48,9 +44,7 @@ fn set_cookie_header(value: String, https: bool, max_age: i64) -> (header::Heade
     let secure = if https { "; Secure" } else { "" };
     (
         header::SET_COOKIE,
-        format!(
-            "{SESSION_COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"
-        ),
+        format!("{SESSION_COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"),
     )
 }
 
@@ -71,10 +65,7 @@ fn is_https(headers: &HeaderMap) -> bool {
 ///      (oneshot/unit tests that don't supply connect-info). This header is **not**
 ///      consulted in production, so it cannot be used to spoof the rate-limiter key.
 ///   3. `127.0.0.1` as a final safety fallback.
-fn client_ip(
-    connect_info: Option<&Extension<ConnectInfo<SocketAddr>>>,
-    headers: &HeaderMap,
-) -> IpAddr {
+fn client_ip(connect_info: Option<&Extension<ConnectInfo<SocketAddr>>>, headers: &HeaderMap) -> IpAddr {
     // 1. Real peer IP — non-spoofable, always wins when present.
     if let Some(Extension(ci)) = connect_info {
         return ci.0.ip();
@@ -149,12 +140,7 @@ pub async fn login(
     }
 }
 
-async fn issue_session_response(
-    st: &AppState,
-    user_id: i64,
-    https: bool,
-    ok: StatusCode,
-) -> Response {
+async fn issue_session_response(st: &AppState, user_id: i64, https: bool, ok: StatusCode) -> Response {
     let ttl = st.config.load().auth.session_ttl_secs;
     let sess = match st.sessions.create(user_id).await {
         Ok(s) => s,

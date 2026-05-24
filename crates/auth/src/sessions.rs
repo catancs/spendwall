@@ -67,21 +67,17 @@ impl SessionStore {
     /// Returns the session if present and unexpired. Throttles `last_seen_at`
     /// updates to at most once per minute. Returns None for missing/expired.
     pub async fn validate(&self, id: &str) -> anyhow::Result<Option<Session>> {
-        let row: Option<(i64, String, String)> = sqlx::query_as(
-            "SELECT user_id, expires_at, last_seen_at FROM sessions WHERE id = ?",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let row: Option<(i64, String, String)> =
+            sqlx::query_as("SELECT user_id, expires_at, last_seen_at FROM sessions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
         let Some((user_id, exp, last_seen)) = row else { return Ok(None) };
         let expires_at = parse_ts(&exp)?;
         let now = Utc::now();
         if now >= expires_at {
             // Opportunistic prune: delete the expired row on discovery (design §3).
-            let _ = sqlx::query("DELETE FROM sessions WHERE id = ?")
-                .bind(id)
-                .execute(&self.pool)
-                .await;
+            let _ = sqlx::query("DELETE FROM sessions WHERE id = ?").bind(id).execute(&self.pool).await;
             return Ok(None);
         }
         if now - parse_ts(&last_seen)? > Duration::minutes(1) {
@@ -167,8 +163,11 @@ mod tests {
         // validate() must return None AND opportunistically delete the row
         assert!(short.validate(&sess.id).await.unwrap().is_none());
         // Row is already gone: prune_expired finds nothing left to delete
-        assert_eq!(short.prune_expired().await.unwrap(), 0,
-            "validate() should have already deleted the expired row");
+        assert_eq!(
+            short.prune_expired().await.unwrap(),
+            0,
+            "validate() should have already deleted the expired row"
+        );
     }
 
     #[tokio::test]

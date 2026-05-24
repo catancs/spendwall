@@ -76,11 +76,7 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
         toml_edit::DocumentMut::new()
     };
 
-    if let Some(hex) = doc
-        .get("session")
-        .and_then(|s| s.get("secret"))
-        .and_then(|v| v.as_str())
-    {
+    if let Some(hex) = doc.get("session").and_then(|s| s.get("secret")).and_then(|v| v.as_str()) {
         if let Ok(bytes) = data_encoding::HEXLOWER_PERMISSIVE.decode(hex.as_bytes()) {
             if bytes.len() == 32 {
                 return Ok(bytes);
@@ -92,9 +88,7 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
     let mut buf = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut buf);
     let hex = data_encoding::HEXLOWER.encode(&buf);
-    let session = doc
-        .entry("session")
-        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+    let session = doc.entry("session").or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
     if let Some(t) = session.as_table_mut() {
         t["secret"] = toml_edit::value(hex);
     } else {
@@ -164,10 +158,7 @@ mod session_secret_tests {
 
         // "ab" decodes to 1 byte — must be rejected
         let err = check_env_secret("ab").unwrap_err();
-        assert!(
-            err.to_string().contains("32 bytes"),
-            "error should mention 32 bytes: {err}"
-        );
+        assert!(err.to_string().contains("32 bytes"), "error should mention 32 bytes: {err}");
 
         // A valid 64-char hex string (32 bytes) must succeed
         let ok = check_env_secret(&"ab".repeat(32)).unwrap();

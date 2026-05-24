@@ -128,8 +128,12 @@ async fn user_create_and_list_over_uds_requires_bearer() {
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
-    let server =
-        tokio::spawn(serve_uds(sock.clone(), app, Arc::new(std::collections::HashMap::new()), cancel.clone()));
+    let server = tokio::spawn(serve_uds(
+        sock.clone(),
+        app,
+        Arc::new(std::collections::HashMap::new()),
+        cancel.clone(),
+    ));
     for _ in 0..50 {
         if sock.exists() {
             break;

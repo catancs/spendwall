@@ -20,8 +20,7 @@ pub fn verify(password: &str, hash: &str) -> bool {
 pub fn dummy_hash() -> &'static str {
     static DUMMY: OnceLock<String> = OnceLock::new();
     DUMMY.get_or_init(|| {
-        bcrypt::hash("timing-equalization-placeholder", COST)
-            .expect("bcrypt of a static string cannot fail")
+        bcrypt::hash("timing-equalization-placeholder", COST).expect("bcrypt of a static string cannot fail")
     })
 }
 

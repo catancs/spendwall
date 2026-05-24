@@ -1,5 +1,5 @@
-use anyhow::Result;
 use crate::cli::{SessionAction, UserAction};
+use anyhow::Result;
 use spendwall_config::Config;
 use std::path::PathBuf;
 
@@ -437,11 +437,7 @@ fn uds_request(
     stream.write_all(req.as_bytes())?;
     let mut raw = String::new();
     stream.read_to_string(&mut raw)?;
-    let status = raw
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(0);
+    let status = raw.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
     let body_start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
     Ok((status, raw[body_start..].to_string()))
 }

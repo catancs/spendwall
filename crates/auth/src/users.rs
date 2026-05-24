@@ -66,9 +66,7 @@ impl UserStore {
     }
 
     pub async fn count(&self) -> anyhow::Result<u64> {
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
-            .fetch_one(&self.pool)
-            .await?;
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&self.pool).await?;
         Ok(n as u64)
     }
 
@@ -106,22 +104,18 @@ impl UserStore {
         .fetch_optional(&self.pool)
         .await?;
         match row {
-            Some((id, username, c, u)) => Ok(Some(User {
-                id,
-                username,
-                created_at: parse_ts(&c)?,
-                updated_at: parse_ts(&u)?,
-            })),
+            Some((id, username, c, u)) => {
+                Ok(Some(User { id, username, created_at: parse_ts(&c)?, updated_at: parse_ts(&u)? }))
+            }
             None => Ok(None),
         }
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<User>> {
-        let rows: Vec<(i64, String, String, String)> = sqlx::query_as(
-            "SELECT id, username, created_at, updated_at FROM users ORDER BY id ASC",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows: Vec<(i64, String, String, String)> =
+            sqlx::query_as("SELECT id, username, created_at, updated_at FROM users ORDER BY id ASC")
+                .fetch_all(&self.pool)
+                .await?;
         rows.into_iter()
             .map(|(id, username, c, u)| {
                 Ok(User { id, username, created_at: parse_ts(&c)?, updated_at: parse_ts(&u)? })
@@ -131,15 +125,13 @@ impl UserStore {
 
     pub async fn set_password(&self, username: &str, password: &str) -> anyhow::Result<bool> {
         let hash = password::hash(password)?;
-        let n = sqlx::query(
-            "UPDATE users SET pw_hash = ?, updated_at = ? WHERE username = ? COLLATE NOCASE",
-        )
-        .bind(&hash)
-        .bind(Utc::now().to_rfc3339())
-        .bind(username)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
+        let n = sqlx::query("UPDATE users SET pw_hash = ?, updated_at = ? WHERE username = ? COLLATE NOCASE")
+            .bind(&hash)
+            .bind(Utc::now().to_rfc3339())
+            .bind(username)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
         Ok(n > 0)
     }
 

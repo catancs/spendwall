@@ -73,7 +73,7 @@ mod tests {
             rl.record_failure(a);
         }
         assert!(!rl.check(a)); // 6th blocked after 5 failures
-        // a different IP is unaffected
+                               // a different IP is unaffected
         assert!(rl.check(ip(2)));
     }
 
