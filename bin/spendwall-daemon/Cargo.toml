@@ -21,6 +21,7 @@ spendwall-core    = { path = "../../crates/core" }
 spendwall-config  = { path = "../../crates/config" }
 spendwall-policy  = { path = "../../crates/policy" }
 spendwall-audit   = { path = "../../crates/audit" }
+spendwall-auth    = { path = "../../crates/auth" }
 spendwall-panel   = { path = "../../crates/panel" }
 spendwall-proxy   = { path = "../../crates/proxy" }
 spendwall-sdk-api = { path = "../../crates/sdk_api" }

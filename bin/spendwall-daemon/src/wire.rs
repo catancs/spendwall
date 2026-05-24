@@ -170,6 +170,14 @@ async fn run_until(
     // logged and ignored, the daemon keeps running with the boot-time caps.
     let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
 
+    let auth_path = dir.join("auth.toml");
+    let session_secret = std::sync::Arc::new(
+        crate::auth_init::load_or_create_session_secret(&auth_path)?,
+    );
+    let rate_limiter = std::sync::Arc::new(spendwall_auth::ratelimit::RateLimiter::new(
+        cfg.auth.login_rate_limit.attempts,
+        cfg.auth.login_rate_limit.window_secs,
+    ));
     let state = AppState {
         config: cfg_handle.clone(),
         policy: policy.clone(),
@@ -177,6 +185,10 @@ async fn run_until(
         events: PanelEventSender::new(),
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
         kill_switch: KillSwitchMap::new(),
+        users: spendwall_auth::UserStore::new(pool.clone()),
+        sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
+        rate_limiter,
+        session_secret,
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();
@@ -189,6 +201,22 @@ async fn run_until(
     let server = axum::serve(listener, make_svc);
     let server_handle = tokio::spawn(async move {
         let _ = server.await;
+    });
+
+    // Periodically prune expired sessions (every hour).
+    let prune_pool = pool.clone();
+    let prune_ttl = cfg.auth.session_ttl_secs;
+    tokio::spawn(async move {
+        let store = spendwall_auth::SessionStore::new(prune_pool, prune_ttl);
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Ok(n) = store.prune_expired().await {
+                if n > 0 {
+                    tracing::debug!("pruned {n} expired sessions");
+                }
+            }
+        }
     });
 
     // ---- proxy listener ------------------------------------------------------
@@ -257,7 +285,7 @@ async fn run_until(
     // ---- sdk_api UDS listener -----------------------------------------------
     // Bearer tokens are required — fail-fast if `auth.toml` is missing or empty
     // because an unauth'd UDS would let any local process spend.
-    let auth_path = dir.join("auth.toml");
+    // `auth_path` was already defined above when loading the session secret.
     let bearers = load_bearers(&auth_path).with_context(|| {
         format!("failed to load bearer tokens from {} — run `spendwall init`", auth_path.display())
     })?;
