@@ -131,3 +131,12 @@ fn config_rejects_mcp_http_zero_port_when_enabled() {
     c.listeners.mcp_http.enabled = false;
     assert!(c.validate().is_ok());
 }
+
+#[test]
+fn auth_cfg_defaults() {
+    let c = Config::default();
+    assert_eq!(c.auth.min_password_len, 12);
+    assert_eq!(c.auth.login_rate_limit.attempts, 5);
+    assert_eq!(c.auth.login_rate_limit.window_secs, 900);
+    assert_eq!(c.auth.session_ttl_secs, 86400);
+}

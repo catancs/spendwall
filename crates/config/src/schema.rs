@@ -31,6 +31,8 @@ pub struct Config {
     /// `spendwall_core::RedactionConfig` for semantics.
     #[serde(default)]
     pub redaction: RedactionConfig,
+    #[serde(default = "default_auth_cfg")]
+    pub auth: AuthCfg,
 }
 
 /// Outbound alerts configuration. Both transports are optional — a Spendwall
@@ -90,6 +92,19 @@ pub struct PanelCfg {
     pub port: u16,
     pub auth_mode: AuthMode,
     pub csrf_ttl_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuthCfg {
+    pub min_password_len: usize,
+    pub session_ttl_secs: i64,
+    pub login_rate_limit: RateLimitCfg,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RateLimitCfg {
+    pub attempts: usize,
+    pub window_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -213,7 +228,16 @@ impl Default for Config {
             tokenizer: TokenizerSection { cache_dir: PathBuf::from("~/.spendwall/tokenizers") },
             alerts: AlertsConfig::default(),
             redaction: RedactionConfig::default(),
+            auth: default_auth_cfg(),
         }
+    }
+}
+
+fn default_auth_cfg() -> AuthCfg {
+    AuthCfg {
+        min_password_len: 12,
+        session_ttl_secs: 86400,
+        login_rate_limit: RateLimitCfg { attempts: 5, window_secs: 900 },
     }
 }
 
