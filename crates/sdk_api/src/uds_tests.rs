@@ -149,7 +149,7 @@ async fn user_create_and_list_over_uds_requires_bearer() {
         .unwrap();
     assert_eq!(client.request(req).await.unwrap().status(), 401);
 
-    // Create a user with a valid bearer token
+    // Create a user with a valid bearer token — expect 201 Created.
     let body = r#"{"username":"admin","password":"passwordpassword"}"#;
     let req = hyper::Request::builder()
         .method("POST")
@@ -158,7 +158,17 @@ async fn user_create_and_list_over_uds_requires_bearer() {
         .header("content-type", "application/json")
         .body(http_body_util::Full::new(bytes::Bytes::from(body)))
         .unwrap();
-    assert_eq!(client.request(req).await.unwrap().status(), 200);
+    assert_eq!(client.request(req).await.unwrap().status(), 201);
+
+    // Creating the same username a second time must return 409 Conflict.
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(UnixUri::new(&sock, "/v1/users"))
+        .header("authorization", "Bearer swk_e2e")
+        .header("content-type", "application/json")
+        .body(http_body_util::Full::new(bytes::Bytes::from(body)))
+        .unwrap();
+    assert_eq!(client.request(req).await.unwrap().status(), 409);
 
     cancel.cancel();
     let _ = server.await;

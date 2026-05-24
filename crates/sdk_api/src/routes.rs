@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use spendwall_audit::reconcile_stripe::InvoiceFinalized;
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
-use spendwall_auth::{SessionStore, UserStore};
+use spendwall_auth::{CreateError, DeleteOutcome, SessionStore, UserStore};
 use spendwall_config::PricingHandle;
 use spendwall_core::{AgentId, CapId, PeerInfo, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
@@ -337,8 +337,13 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
         return r;
     }
     match s.users.create(&b.username, &b.password).await {
-        Ok(u) => Json(serde_json::json!({"id": u.id, "username": u.username})).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, format!("create failed: {e}")).into_response(),
+        Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username}))).into_response(),
+        Err(CreateError::DuplicateUsername) => {
+            (StatusCode::CONFLICT, "username already exists").into_response()
+        }
+        Err(CreateError::Other(e)) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("create failed: {e}")).into_response()
+        }
     }
 }
 
@@ -365,12 +370,12 @@ async fn delete_user(
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
-    if s.users.count().await.unwrap_or(0) <= 1 {
-        return (StatusCode::CONFLICT, "refusing to delete the last user").into_response();
-    }
-    match s.users.delete(&username).await {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, "no such user").into_response(),
+    match s.users.delete_checked(&username).await {
+        Ok(DeleteOutcome::Deleted) => StatusCode::NO_CONTENT.into_response(),
+        Ok(DeleteOutcome::NotFound) => (StatusCode::NOT_FOUND, "no such user").into_response(),
+        Ok(DeleteOutcome::WouldOrphanLastUser) => {
+            (StatusCode::CONFLICT, "refusing to delete the last user").into_response()
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
     }
 }

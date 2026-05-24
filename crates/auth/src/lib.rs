@@ -11,4 +11,4 @@ pub mod users;
 
 pub use sessions::{Session, SessionInfo, SessionStore};
 pub use state::{resolve, AuthState};
-pub use users::{User, UserStore};
+pub use users::{CreateError, DeleteOutcome, User, UserStore};

@@ -4,6 +4,45 @@ use crate::password;
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
+/// Outcome of an atomic last-user-guarded delete.
+#[derive(Debug, PartialEq)]
+pub enum DeleteOutcome {
+    Deleted,
+    NotFound,
+    WouldOrphanLastUser,
+}
+
+/// Typed error returned by [`UserStore::create`].
+///
+/// Separating duplicate-username (a client error) from all other failures
+/// (disk full, DB locked, …) lets callers produce the correct HTTP status
+/// without having to downcast through `anyhow::Error`.
+#[derive(Debug)]
+pub enum CreateError {
+    /// A user with the same username (case-insensitive) already exists.
+    DuplicateUsername,
+    /// Any other database or I/O error.
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for CreateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CreateError::DuplicateUsername => write!(f, "username already exists"),
+            CreateError::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for CreateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CreateError::Other(e) => e.source(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct User {
     pub id: i64,
@@ -33,9 +72,9 @@ impl UserStore {
         Ok(n as u64)
     }
 
-    pub async fn create(&self, username: &str, password: &str) -> anyhow::Result<User> {
+    pub async fn create(&self, username: &str, password: &str) -> Result<User, CreateError> {
         let now = Utc::now();
-        let hash = password::hash(password)?;
+        let hash = password::hash(password).map_err(CreateError::Other)?;
         let id = sqlx::query(
             r#"INSERT INTO users (username, pw_hash, created_at, updated_at)
                VALUES (?, ?, ?, ?)"#,
@@ -45,7 +84,15 @@ impl UserStore {
         .bind(now.to_rfc3339())
         .bind(now.to_rfc3339())
         .execute(&self.pool)
-        .await?
+        .await
+        .map_err(|e| {
+            if let sqlx::Error::Database(ref db) = e {
+                if db.is_unique_violation() {
+                    return CreateError::DuplicateUsername;
+                }
+            }
+            CreateError::Other(e.into())
+        })?
         .last_insert_rowid();
         Ok(User { id, username: username.to_string(), created_at: now, updated_at: now })
     }
@@ -103,6 +150,35 @@ impl UserStore {
             .await?
             .rows_affected();
         Ok(n > 0)
+    }
+
+    /// Atomically delete `username` while refusing to remove the last user.
+    ///
+    /// Uses a single SQL statement that only matches the row when at least two
+    /// users exist, eliminating the TOCTOU race of a separate `count()` query.
+    /// After a miss (0 rows affected) a follow-up existence check distinguishes
+    /// "last user" from "no such user".
+    pub async fn delete_checked(&self, username: &str) -> anyhow::Result<DeleteOutcome> {
+        let n = sqlx::query(
+            "DELETE FROM users WHERE username = ? COLLATE NOCASE \
+             AND (SELECT COUNT(*) FROM users) > 1",
+        )
+        .bind(username)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        if n > 0 {
+            return Ok(DeleteOutcome::Deleted);
+        }
+
+        // 0 rows affected — distinguish last-user from not-found.
+        let exists = self.find_by_username(username).await?.is_some();
+        if exists {
+            Ok(DeleteOutcome::WouldOrphanLastUser)
+        } else {
+            Ok(DeleteOutcome::NotFound)
+        }
     }
 
     /// Verify a login. Returns `Some(user)` on success. On unknown user,
@@ -178,5 +254,41 @@ mod tests {
         assert!(s.delete("carol").await.unwrap());
         assert_eq!(s.count().await.unwrap(), 0);
         assert!(!s.delete("carol").await.unwrap()); // already gone
+    }
+
+    #[tokio::test]
+    async fn delete_checked_with_two_users_deletes_one() {
+        let s = store().await;
+        s.create("dave", "passwordpassword").await.unwrap();
+        s.create("eve", "passwordpassword").await.unwrap();
+        assert_eq!(s.count().await.unwrap(), 2);
+
+        // Deleting one of two users succeeds.
+        let outcome = s.delete_checked("dave").await.unwrap();
+        assert_eq!(outcome, DeleteOutcome::Deleted);
+        assert_eq!(s.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_checked_last_user_returns_would_orphan() {
+        let s = store().await;
+        s.create("frank", "passwordpassword").await.unwrap();
+        assert_eq!(s.count().await.unwrap(), 1);
+
+        // Attempting to delete the only user is rejected atomically.
+        let outcome = s.delete_checked("frank").await.unwrap();
+        assert_eq!(outcome, DeleteOutcome::WouldOrphanLastUser);
+        // User must still exist — the row was NOT deleted.
+        assert_eq!(s.count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_checked_nonexistent_user_returns_not_found() {
+        let s = store().await;
+        s.create("grace", "passwordpassword").await.unwrap();
+
+        // A username that doesn't exist at all.
+        let outcome = s.delete_checked("nobody").await.unwrap();
+        assert_eq!(outcome, DeleteOutcome::NotFound);
     }
 }

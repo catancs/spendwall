@@ -338,27 +338,11 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Minimal HTTP/1.1 GET to `/v1/health` over the daemon's UDS. Returns
-/// the response body when the response status is 2xx OR 503 — both shapes
-/// carry useful JSON; doctor reports the contents either way. Bounded
-/// timeout so a hung daemon doesn't make `spendwall doctor` hang too.
-///
-/// We hand-roll the HTTP request rather than pull in `hyperlocal` or
-/// `reqwest`-with-uds because this is a single 4-line GET; the dep cost
-/// would dwarf the implementation cost.
+/// Probe `/v1/health` over the daemon's UDS and return the response body.
+/// Both 200 and 503 carry the health JSON; doctor surfaces it either way.
 fn probe_health_uds(sock_path: &std::path::Path) -> anyhow::Result<String> {
-    use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
-    let mut stream = UnixStream::connect(sock_path)?;
-    stream.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_millis(500)))?;
-    stream.write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw)?;
-    // Split off headers from body. Both 200 and 503 responses carry the
-    // health JSON we want to surface, so we don't gate on status code.
-    let body_start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
-    Ok(raw[body_start..].to_string())
+    let (_status, body) = uds_request(sock_path, "", "GET", "/v1/health", None)?;
+    Ok(body)
 }
 
 pub fn doctor(dir: &str) -> Result<()> {
@@ -485,9 +469,16 @@ fn sock_path(dir: &std::path::Path) -> std::path::PathBuf {
     // default `spendwall.sock` in `dir`.
     let cfg_path = dir.join("config.toml");
     let configured = if cfg_path.exists() {
-        spendwall_config::Config::load_from_path(&cfg_path)
-            .ok()
-            .map(|c| c.listeners.sdk_uds.path)
+        match spendwall_config::Config::load_from_path(&cfg_path) {
+            Ok(c) => Some(c.listeners.sdk_uds.path),
+            Err(_) => {
+                eprintln!(
+                    "warning: could not read config at {}, using default socket name",
+                    cfg_path.display()
+                );
+                None
+            }
+        }
     } else {
         None
     };
@@ -510,7 +501,7 @@ pub fn user(dir: &str, action: UserAction) -> anyhow::Result<()> {
             let pw = rpassword::prompt_password(format!("Password for {username}: "))?;
             let body = serde_json::json!({"username": username, "password": pw}).to_string();
             let (st, b) = uds_request(&sock, &token, "POST", "/v1/users", Some(&body))?;
-            if st == 200 {
+            if st == 201 {
                 println!("created user {username}");
             } else {
                 anyhow::bail!("server: {st} {b}");
