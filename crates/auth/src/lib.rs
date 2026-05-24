@@ -2,6 +2,7 @@
 //! and tri-state auth resolution. Data + security logic only — the HTTP
 //! layer lives in `spendwall-panel`, the CLI/UDS layer in `spendwall-sdk-api`.
 
+pub mod cookie;
 pub mod password;
 pub mod ratelimit;
 pub mod sessions;
