@@ -7,6 +7,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use spendwall_audit::reconcile_stripe::InvoiceFinalized;
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
+use spendwall_auth::{SessionStore, UserStore};
 use spendwall_config::PricingHandle;
 use spendwall_core::{AgentId, CapId, PeerInfo, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
@@ -38,6 +39,10 @@ pub struct SdkApiState {
     /// "blocked" decision and don't make the upstream call. Sourced from
     /// `[fail_open] sdk_on_daemon_unavailable`.
     pub fail_open_on_policy_unavailable: bool,
+    /// User account store for the bearer-authed UDS management endpoints.
+    pub users: UserStore,
+    /// Session store for the bearer-authed UDS management endpoints.
+    pub sessions: SessionStore,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,6 +96,12 @@ pub fn build_router(state: SdkApiState) -> Router {
         .route("/v1/webhooks/stripe", post(crate::webhooks_stripe::handle_stripe_webhook))
         .route("/v1/about", get(about))
         .route("/v1/health", get(health))
+        // Bearer-authed user/session management (spec §5 / M2 auth).
+        .route("/v1/users", get(list_users).post(create_user))
+        .route("/v1/users/{username}", axum::routing::delete(delete_user))
+        .route("/v1/users/{username}/password", post(set_password))
+        .route("/v1/sessions", get(list_sessions))
+        .route("/v1/sessions/{id}", axum::routing::delete(revoke_session))
         .with_state(state)
 }
 
@@ -307,6 +318,117 @@ async fn about() -> Json<serde_json::Value> {
         "deprecation": null,
     }))
 }
+
+// ---- User/session management endpoints (bearer-authed, spec §5) ------------
+
+#[derive(Deserialize)]
+struct UserBody {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+}
+
+async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): Json<UserBody>) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.users.create(&b.username, &b.password).await {
+        Ok(u) => Json(serde_json::json!({"id": u.id, "username": u.username})).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, format!("create failed: {e}")).into_response(),
+    }
+}
+
+async fn list_users(State(s): State<SdkApiState>, headers: HeaderMap) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.users.list().await {
+        Ok(us) => Json(
+            us.into_iter()
+                .map(|u| serde_json::json!({"username": u.username, "created_at": u.created_at.to_rfc3339()}))
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
+    }
+}
+
+async fn delete_user(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    axum::extract::Path(username): axum::extract::Path<String>,
+) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    if s.users.count().await.unwrap_or(0) <= 1 {
+        return (StatusCode::CONFLICT, "refusing to delete the last user").into_response();
+    }
+    match s.users.delete(&username).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such user").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
+    }
+}
+
+async fn set_password(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    axum::extract::Path(username): axum::extract::Path<String>,
+    Json(b): Json<PasswordBody>,
+) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.users.set_password(&username, &b.password).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such user").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
+    }
+}
+
+async fn list_sessions(State(s): State<SdkApiState>, headers: HeaderMap) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.sessions.list().await {
+        Ok(ss) => Json(
+            ss.into_iter()
+                .map(|x| {
+                    serde_json::json!({
+                        "id": x.id,
+                        "username": x.username,
+                        "created_at": x.created_at.to_rfc3339(),
+                        "expires_at": x.expires_at.to_rfc3339(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
+    }
+}
+
+async fn revoke_session(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.sessions.delete(&id).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such session").into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")).into_response(),
+    }
+}
+
+// ---- End of user/session management endpoints ------------------------------
 
 /// `/v1/health` — operator-facing status probe. Reports whether the
 /// daemon's in-process actors are reachable and whether the daemon is

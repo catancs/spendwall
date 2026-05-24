@@ -182,6 +182,8 @@ mod handler {
             stripe_secret: secret.into(),
             stripe_tx,
             fail_open_on_policy_unavailable: true,
+            users: spendwall_auth::UserStore::new(pool.clone()),
+            sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
         };
         (s, stripe_rx)
     }

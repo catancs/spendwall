@@ -317,6 +317,8 @@ async fn run_until(
         stripe_secret,
         stripe_tx,
         fail_open_on_policy_unavailable: cfg.fail_open.sdk_on_daemon_unavailable,
+        users: spendwall_auth::UserStore::new(pool.clone()),
+        sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();
