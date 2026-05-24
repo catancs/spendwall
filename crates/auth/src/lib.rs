@@ -3,6 +3,7 @@
 //! layer lives in `spendwall-panel`, the CLI/UDS layer in `spendwall-sdk-api`.
 
 pub mod password;
+pub mod ratelimit;
 pub mod sessions;
 pub mod state;
 pub mod users;
