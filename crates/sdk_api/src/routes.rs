@@ -43,6 +43,9 @@ pub struct SdkApiState {
     pub users: UserStore,
     /// Session store for the bearer-authed UDS management endpoints.
     pub sessions: SessionStore,
+    /// Minimum password length enforced by `create_user` and `set_password`
+    /// before touching the store. Sourced from `cfg.auth.min_password_len`.
+    pub min_password_len: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -336,6 +339,10 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
+    if b.password.chars().count() < s.min_password_len {
+        return (StatusCode::BAD_REQUEST, format!("password must be >= {} chars", s.min_password_len))
+            .into_response();
+    }
     match s.users.create(&b.username, &b.password).await {
         Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username})))
             .into_response(),
@@ -389,6 +396,10 @@ async fn set_password(
 ) -> Response {
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
+    }
+    if b.password.chars().count() < s.min_password_len {
+        return (StatusCode::BAD_REQUEST, format!("password must be >= {} chars", s.min_password_len))
+            .into_response();
     }
     match s.users.set_password(&username, &b.password).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),

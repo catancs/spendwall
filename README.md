@@ -28,7 +28,7 @@ remains `open` and no login is required.
 
 ```
 spendwall user add <username>      # create a new user (prompts for password)
-spendwall user list                # list users with creation time and last login
+spendwall user list                # list users with username and creation time
 spendwall user passwd <username>   # change a user's password
 spendwall user rm <username>       # remove a user (refused if it is the last one)
 spendwall session list             # list active sessions

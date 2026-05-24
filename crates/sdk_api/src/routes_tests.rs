@@ -26,6 +26,7 @@ async fn test_state() -> SdkApiState {
         fail_open_on_policy_unavailable: true,
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
+        min_password_len: 12,
     }
 }
 

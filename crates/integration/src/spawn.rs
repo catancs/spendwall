@@ -150,6 +150,7 @@ impl TestDaemon {
             fail_open_on_policy_unavailable: true,
             users: UserStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
+            min_password_len: 12,
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();
