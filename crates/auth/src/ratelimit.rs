@@ -7,6 +7,14 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+/// Per-IP sliding-window rate limiter.
+///
+/// The map retains one entry per source IP address for the lifetime of the
+/// process; entries for idle IPs are never evicted. This is acceptable for
+/// the embedded single-binary use-case where the set of clients is small and
+/// bounded. Eviction of stale entries and trusted `X-Forwarded-For` handling
+/// (for deployments behind a reverse proxy) are deferred to the Docker
+/// sub-project (see design §7).
 pub struct RateLimiter {
     inner: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     max: usize,

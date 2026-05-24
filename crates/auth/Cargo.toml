@@ -8,12 +8,8 @@ license.workspace = true
 [dependencies]
 spendwall-config = { path = "../config" }
 sqlx        = { workspace = true }
-tokio       = { workspace = true }
-serde       = { workspace = true }
 chrono      = { workspace = true }
 anyhow      = { workspace = true }
-thiserror   = { workspace = true }
-tracing     = { workspace = true }
 rand        = { workspace = true }
 hex         = { workspace = true }
 hmac        = { workspace = true }
@@ -22,5 +18,6 @@ bcrypt      = { workspace = true }
 parking_lot = { workspace = true }
 
 [dev-dependencies]
+tokio       = { workspace = true }
 tempfile    = { workspace = true }
 spendwall-audit = { path = "../audit" }
