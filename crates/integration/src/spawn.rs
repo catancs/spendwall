@@ -1,6 +1,7 @@
 use anyhow::Result;
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
+use spendwall_auth::{SessionStore, UserStore};
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, KillSwitchMap, PanelEventSender};
@@ -60,6 +61,10 @@ impl TestDaemon {
             events: PanelEventSender::new(),
             csrf: Arc::new(CsrfStore::new(3600)),
             kill_switch: kill_switch.clone(),
+            users: UserStore::new(pool.clone()),
+            sessions: SessionStore::new(pool.clone(), 86400),
+            rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
+            session_secret: Arc::new(vec![0u8; 32]),
         };
 
         // Panel.
@@ -143,6 +148,8 @@ impl TestDaemon {
             stripe_secret: String::new(),
             stripe_tx,
             fail_open_on_policy_unavailable: true,
+            users: UserStore::new(pool.clone()),
+            sessions: SessionStore::new(pool.clone(), 86400),
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();

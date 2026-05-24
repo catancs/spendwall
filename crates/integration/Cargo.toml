@@ -11,6 +11,7 @@ spendwall-core    = { path = "../core" }
 spendwall-config  = { path = "../config" }
 spendwall-policy  = { path = "../policy" }
 spendwall-audit   = { path = "../audit" }
+spendwall-auth    = { path = "../auth" }
 spendwall-panel   = { path = "../panel" }
 spendwall-proxy   = { path = "../proxy" }
 spendwall-sdk-api = { path = "../sdk_api" }
