@@ -8,6 +8,7 @@ default-members = [
     "crates/core",
     "crates/config",
     "crates/audit",
+    "crates/auth",
     "crates/policy",
     "crates/panel",
     "crates/proxy",
@@ -80,6 +81,7 @@ hex            = "0.4"
 # embed + cli
 rust-embed     = { version = "8", features = ["interpolate-folder-path"] }
 clap           = { version = "4.5", features = ["derive", "env"] }
+rpassword      = "7"
 
 # platform syscalls (peer-cred capture on UDS accept; proc_pidpath on macOS,
 # SO_PEERCRED on Linux). Used only inside cfg(unix) modules; deliberately
@@ -87,6 +89,7 @@ clap           = { version = "4.5", features = ["derive", "env"] }
 libc           = "0.2"
 
 # crypto
+bcrypt         = "0.15"
 sha2           = "0.10"
 hmac           = "0.12"
 subtle         = "2.6"
