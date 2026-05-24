@@ -4,5 +4,7 @@
 
 pub mod password;
 pub mod state;
+pub mod users;
 
 pub use state::{resolve, AuthState};
+pub use users::{User, UserStore};
