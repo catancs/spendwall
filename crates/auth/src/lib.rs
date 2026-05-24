@@ -3,8 +3,10 @@
 //! layer lives in `spendwall-panel`, the CLI/UDS layer in `spendwall-sdk-api`.
 
 pub mod password;
+pub mod sessions;
 pub mod state;
 pub mod users;
 
+pub use sessions::{Session, SessionInfo, SessionStore};
 pub use state::{resolve, AuthState};
 pub use users::{User, UserStore};
