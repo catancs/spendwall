@@ -1,6 +1,7 @@
 pub mod approvals;
 pub mod assets;
 pub mod auth;
+pub mod login;
 pub mod loopback;
 pub mod routes;
 pub mod server;
@@ -20,11 +21,15 @@ mod assets_tests;
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
+mod login_tests;
+#[cfg(test)]
 mod loopback_tests;
 #[cfg(test)]
 mod routes_tests;
 #[cfg(test)]
 mod server_tests;
+#[cfg(test)]
+mod session_mw_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
