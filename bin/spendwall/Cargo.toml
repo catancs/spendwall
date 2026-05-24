@@ -25,6 +25,7 @@ toml        = { workspace = true }
 shellexpand = { workspace = true }
 tokio       = { workspace = true }
 reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rpassword   = { workspace = true }
 spendwall-config = { path = "../../crates/config" }
 spendwall-daemon = { path = "../spendwall-daemon" }
 spendwall-audit  = { path = "../../crates/audit" }

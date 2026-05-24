@@ -87,5 +87,39 @@ pub enum Command {
         #[arg(long, default_value_t = 50)]
         limit: i64,
     },
+    /// Manage daemon users (requires a running daemon).
+    User {
+        #[arg(long, default_value = "~/.spendwall")]
+        dir: String,
+        #[command(subcommand)]
+        action: UserAction,
+    },
+    /// Manage daemon sessions (requires a running daemon).
+    Session {
+        #[arg(long, default_value = "~/.spendwall")]
+        dir: String,
+        #[command(subcommand)]
+        action: SessionAction,
+    },
     Version,
+}
+
+#[derive(clap::Subcommand, Debug, PartialEq)]
+pub enum UserAction {
+    /// Create a new user (prompts for password interactively).
+    Add { username: String },
+    /// List all users.
+    List,
+    /// Change a user's password (prompts interactively).
+    Passwd { username: String },
+    /// Remove a user (refused if it is the last user).
+    Rm { username: String },
+}
+
+#[derive(clap::Subcommand, Debug, PartialEq)]
+pub enum SessionAction {
+    /// List all active sessions.
+    List,
+    /// Revoke a session by its id.
+    Revoke { id: String },
 }

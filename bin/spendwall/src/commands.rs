@@ -1,4 +1,5 @@
 use anyhow::Result;
+use crate::cli::{SessionAction, UserAction};
 use spendwall_config::Config;
 use std::path::PathBuf;
 
@@ -426,6 +427,166 @@ fn format_cents(cents: i64) -> String {
     } else {
         format!("${dollars}.{rem:02}")
     }
+}
+
+/// Send a single HTTP/1.1 request over the daemon's UDS and return
+/// `(status_code, response_body)`. Mirrors `probe_health_uds` but is
+/// generalised to arbitrary method/path/body/bearer combinations.
+fn uds_request(
+    sock_path: &std::path::Path,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> anyhow::Result<(u16, String)> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let mut stream = UnixStream::connect(sock_path)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let body = body.unwrap_or("");
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes())?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw)?;
+    let status = raw
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let body_start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
+    Ok((status, raw[body_start..].to_string()))
+}
+
+/// Read the first bearer token from `<dir>/auth.toml`.
+fn load_token(dir: &std::path::Path) -> anyhow::Result<String> {
+    let auth_path = dir.join("auth.toml");
+    let s = std::fs::read_to_string(&auth_path)?;
+    let parsed: toml::Value = toml::from_str(&s)?;
+    parsed
+        .get("bearer")
+        .and_then(|b| b.get("tokens"))
+        .and_then(|t| t.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| anyhow::anyhow!("no bearer token in {}", auth_path.display()))
+}
+
+/// Return the UDS socket path for `dir`. The daemon binds a relative
+/// `sdk_uds.path` (`"spendwall.sock"`) anchored to the config dir, so
+/// `<dir>/spendwall.sock` is always the canonical path.
+fn sock_path(dir: &std::path::Path) -> std::path::PathBuf {
+    // Read the actual path from config if it exists, fall back to the
+    // default `spendwall.sock` in `dir`.
+    let cfg_path = dir.join("config.toml");
+    let configured = if cfg_path.exists() {
+        spendwall_config::Config::load_from_path(&cfg_path)
+            .ok()
+            .map(|c| c.listeners.sdk_uds.path)
+    } else {
+        None
+    };
+    let raw = configured.unwrap_or_else(|| "spendwall.sock".into());
+    let expanded = shellexpand::tilde(&raw).into_owned();
+    let candidate = std::path::Path::new(&expanded);
+    if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        dir.join(candidate)
+    }
+}
+
+pub fn user(dir: &str, action: UserAction) -> anyhow::Result<()> {
+    let dir = expand(dir);
+    let token = load_token(&dir)?;
+    let sock = sock_path(&dir);
+    match action {
+        UserAction::Add { username } => {
+            let pw = rpassword::prompt_password(format!("Password for {username}: "))?;
+            let body = serde_json::json!({"username": username, "password": pw}).to_string();
+            let (st, b) = uds_request(&sock, &token, "POST", "/v1/users", Some(&body))?;
+            if st == 200 {
+                println!("created user {username}");
+            } else {
+                anyhow::bail!("server: {st} {b}");
+            }
+        }
+        UserAction::List => {
+            let (st, b) = uds_request(&sock, &token, "GET", "/v1/users", None)?;
+            if st != 200 {
+                anyhow::bail!("server: {st} {b}");
+            }
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&b)?;
+            for r in rows {
+                println!(
+                    "{}\t{}",
+                    r["username"].as_str().unwrap_or("?"),
+                    r["created_at"].as_str().unwrap_or("")
+                );
+            }
+        }
+        UserAction::Passwd { username } => {
+            let pw = rpassword::prompt_password(format!("New password for {username}: "))?;
+            let body = serde_json::json!({"password": pw}).to_string();
+            let path = format!("/v1/users/{username}/password");
+            let (st, b) = uds_request(&sock, &token, "POST", &path, Some(&body))?;
+            if st == 204 {
+                println!("password updated for {username}");
+            } else {
+                anyhow::bail!("server: {st} {b}");
+            }
+        }
+        UserAction::Rm { username } => {
+            let path = format!("/v1/users/{username}");
+            let (st, b) = uds_request(&sock, &token, "DELETE", &path, None)?;
+            if st == 204 {
+                println!("removed user {username}");
+            } else {
+                anyhow::bail!("server: {st} {b}");
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn session(dir: &str, action: SessionAction) -> anyhow::Result<()> {
+    let dir = expand(dir);
+    let token = load_token(&dir)?;
+    let sock = sock_path(&dir);
+    match action {
+        SessionAction::List => {
+            let (st, b) = uds_request(&sock, &token, "GET", "/v1/sessions", None)?;
+            if st != 200 {
+                anyhow::bail!("server: {st} {b}");
+            }
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&b)?;
+            for r in rows {
+                let id = r["id"].as_str().unwrap_or("");
+                let short = &id[..id.len().min(12)];
+                println!(
+                    "{}\t{}\t{}",
+                    short,
+                    r["username"].as_str().unwrap_or("?"),
+                    r["expires_at"].as_str().unwrap_or("")
+                );
+            }
+        }
+        SessionAction::Revoke { id } => {
+            let path = format!("/v1/sessions/{id}");
+            let (st, b) = uds_request(&sock, &token, "DELETE", &path, None)?;
+            if st == 204 {
+                println!("revoked session {id}");
+            } else {
+                anyhow::bail!("server: {st} {b}");
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

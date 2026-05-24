@@ -13,6 +13,8 @@ fn main() -> Result<()> {
         Command::Panel { dir, no_open } => commands::panel(&dir, no_open),
         Command::Doctor { dir } => commands::doctor(&dir),
         Command::Ls { dir, by, since, limit } => commands::ls(&dir, by, since, limit),
+        Command::User { dir, action } => commands::user(&dir, action),
+        Command::Session { dir, action } => commands::session(&dir, action),
         Command::Version => commands::version(),
     }
 }
