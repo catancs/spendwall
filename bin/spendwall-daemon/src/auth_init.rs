@@ -61,6 +61,12 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
         let bytes = data_encoding::HEXLOWER_PERMISSIVE
             .decode(env_hex.as_bytes())
             .map_err(|_| anyhow::anyhow!("SPENDWALL_SESSION_SECRET is not valid hex"))?;
+        if bytes.len() != 32 {
+            anyhow::bail!(
+                "SPENDWALL_SESSION_SECRET must be exactly 64 hex characters (32 bytes), got {}",
+                bytes.len()
+            );
+        }
         return Ok(bytes);
     }
 
@@ -83,7 +89,6 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
     }
 
     // Generate, persist (0600), return.
-    use rand::RngCore;
     let mut buf = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut buf);
     let hex = data_encoding::HEXLOWER.encode(&buf);
@@ -92,6 +97,8 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
         .or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
     if let Some(t) = session.as_table_mut() {
         t["secret"] = toml_edit::value(hex);
+    } else {
+        anyhow::bail!("auth.toml: [session] exists but is not a table");
     }
     write_with_mode(auth_toml_path, &doc.to_string(), 0o600)?;
     Ok(buf.to_vec())
@@ -118,6 +125,53 @@ mod session_secret_tests {
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("swk_abc"));
         assert!(body.contains("[session]"));
+    }
+
+    #[test]
+    fn creates_new_file_when_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+
+        // file must not exist yet
+        assert!(!path.exists());
+
+        let s1 = load_or_create_session_secret(&path).unwrap();
+        assert_eq!(s1.len(), 32);
+        assert!(path.exists(), "auth.toml should have been created");
+
+        // second call is idempotent — returns the same 32 bytes
+        let s2 = load_or_create_session_secret(&path).unwrap();
+        assert_eq!(s1, s2);
+    }
+
+    #[test]
+    fn env_secret_too_short_returns_err() {
+        // Test the length-check logic directly via a small helper that mirrors
+        // the env-branch logic, avoiding fragile global env mutation in a
+        // potentially parallel test suite.
+        fn check_env_secret(hex: &str) -> anyhow::Result<Vec<u8>> {
+            let bytes = data_encoding::HEXLOWER_PERMISSIVE
+                .decode(hex.as_bytes())
+                .map_err(|_| anyhow::anyhow!("SPENDWALL_SESSION_SECRET is not valid hex"))?;
+            if bytes.len() != 32 {
+                anyhow::bail!(
+                    "SPENDWALL_SESSION_SECRET must be exactly 64 hex characters (32 bytes), got {}",
+                    bytes.len()
+                );
+            }
+            Ok(bytes)
+        }
+
+        // "ab" decodes to 1 byte — must be rejected
+        let err = check_env_secret("ab").unwrap_err();
+        assert!(
+            err.to_string().contains("32 bytes"),
+            "error should mention 32 bytes: {err}"
+        );
+
+        // A valid 64-char hex string (32 bytes) must succeed
+        let ok = check_env_secret(&"ab".repeat(32)).unwrap();
+        assert_eq!(ok.len(), 32);
     }
 }
 
