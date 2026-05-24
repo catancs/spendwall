@@ -2,7 +2,7 @@
 
 use crate::state::AppState;
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, Extension, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -10,7 +10,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 use spendwall_auth::AuthState;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 pub const SESSION_COOKIE: &str = "spendwall_session";
 
@@ -62,27 +62,54 @@ fn is_https(headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
-fn client_ip(headers: &HeaderMap) -> IpAddr {
-    // Loopback fallback; reverse-proxy XFF handling is a Docker sub-project item.
-    headers
+/// Resolve the client IP for rate-limiting.
+///
+/// Priority:
+///   1. Real peer IP from `ConnectInfo<SocketAddr>` (always present in production
+///      because the daemon binds with `into_make_service_with_connect_info`).
+///   2. `x-spendwall-test-remote` header — honored only when ConnectInfo is absent
+///      (oneshot/unit tests that don't supply connect-info). This header is **not**
+///      consulted in production, so it cannot be used to spoof the rate-limiter key.
+///   3. `127.0.0.1` as a final safety fallback.
+fn client_ip(
+    connect_info: Option<&Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+) -> IpAddr {
+    // 1. Real peer IP — non-spoofable, always wins when present.
+    if let Some(Extension(ci)) = connect_info {
+        return ci.0.ip();
+    }
+    // 2. Test header — only reached in unit/oneshot tests without ConnectInfo.
+    if let Some(ip) = headers
         .get("x-spendwall-test-remote")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(':').next())
         .and_then(|s| s.parse().ok())
-        .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+    {
+        return ip;
+    }
+    // 3. Final fallback.
+    IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
 }
 
 /// POST /api/auth/setup — create the first admin. Allowed only in setup/open.
 pub async fn setup(
     State(st): State<AppState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Response {
+    let ip = client_ip(connect_info.as_ref(), &headers);
+    if !st.rate_limiter.check(ip) {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many attempts").into_response();
+    }
     if st.users.count().await.unwrap_or(0) > 0 {
+        st.rate_limiter.record_failure(ip);
         return (StatusCode::CONFLICT, "already initialized").into_response();
     }
     let min = st.config.load().auth.min_password_len;
     if creds.password.chars().count() < min {
+        st.rate_limiter.record_failure(ip);
         return (StatusCode::BAD_REQUEST, format!("password must be >= {min} chars")).into_response();
     }
     let user = match st.users.create(&creds.username, &creds.password).await {
@@ -98,17 +125,23 @@ pub async fn setup(
 /// POST /api/auth/login
 pub async fn login(
     State(st): State<AppState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(creds): Json<Credentials>,
 ) -> Response {
-    if !st.rate_limiter.check_and_record(client_ip(&headers)) {
+    let ip = client_ip(connect_info.as_ref(), &headers);
+    if !st.rate_limiter.check(ip) {
         return (StatusCode::TOO_MANY_REQUESTS, "too many attempts").into_response();
     }
     match st.users.verify_login(&creds.username, &creds.password).await {
         Ok(Some(user)) => {
+            // Successful login — do NOT record a failure.
             issue_session_response(&st, user.id, is_https(&headers), StatusCode::OK).await
         }
-        Ok(None) => (StatusCode::UNAUTHORIZED, "invalid credentials").into_response(),
+        Ok(None) => {
+            st.rate_limiter.record_failure(ip);
+            (StatusCode::UNAUTHORIZED, "invalid credentials").into_response()
+        }
         Err(e) => {
             tracing::error!("login verify: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "login failed").into_response()

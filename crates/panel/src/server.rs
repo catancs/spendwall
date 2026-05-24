@@ -27,6 +27,11 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn(crate::auth::require_csrf))
         .layer(axum::Extension(csrf_arc))
+        // `require_loopback` currently blocks all non-loopback connections, which means
+        // the login endpoint is only reachable via the loopback opt-in path (e.g. the
+        // test header or a loopback-bound socket). Relaxing this for multi-host Docker
+        // deployments — i.e. a conditional loopback bypass + trusted X-Forwarded-For —
+        // is an explicit dependency of the Docker sub-project.
         .layer(middleware::from_fn(crate::loopback::require_loopback))
         .with_state(state)
 }

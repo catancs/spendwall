@@ -51,10 +51,18 @@ pub async fn require_csrf(req: Request, next: Next) -> Result<Response, StatusCo
 }
 
 /// Paths reachable without a session (avoids bootstrap lockout, spec §4.4).
+///
+/// `/api/auth/logout` is exempt so a user whose session has already expired
+/// can still clear their cookie. Logout is a no-op if no session is present —
+/// it simply clears the cookie — so exempting it is safe.
 fn is_exempt(path: &str) -> bool {
     matches!(
         path,
-        "/api/auth/check" | "/api/auth/setup" | "/api/auth/login" | "/api/health"
+        "/api/auth/check"
+            | "/api/auth/setup"
+            | "/api/auth/login"
+            | "/api/auth/logout"
+            | "/api/health"
     ) || !path.starts_with("/api/") // static SPA assets + fallback
 }
 
