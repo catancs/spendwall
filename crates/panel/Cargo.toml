@@ -10,6 +10,7 @@ spendwall-core   = { path = "../core" }
 spendwall-config = { path = "../config" }
 spendwall-policy = { path = "../policy" }
 spendwall-audit  = { path = "../audit" }
+spendwall-auth   = { path = "../auth" }
 axum       = { workspace = true }
 axum-extra = { workspace = true }
 tower      = { workspace = true }

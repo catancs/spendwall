@@ -12,6 +12,10 @@ pub struct AppState {
     pub events: PanelEventSender,
     pub csrf: Arc<crate::auth::CsrfStore>,
     pub kill_switch: KillSwitchMap,
+    pub users: spendwall_auth::UserStore,
+    pub sessions: spendwall_auth::SessionStore,
+    pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
+    pub session_secret: Arc<Vec<u8>>,
 }
 
 impl AppState {
@@ -23,6 +27,8 @@ impl AppState {
         let pool = spendwall_audit::open_pool(&dir.path().join("test.db")).await.unwrap();
         spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
         std::mem::forget(dir);
+        let users = spendwall_auth::UserStore::new(pool.clone());
+        let sessions = spendwall_auth::SessionStore::new(pool.clone(), 86400);
         Self {
             config: ConfigHandle::new(Config::default()),
             policy: PolicyEngine::spawn(PolicyState::default()),
@@ -30,6 +36,10 @@ impl AppState {
             events: PanelEventSender::new(),
             csrf: Arc::new(crate::auth::CsrfStore::new(3600)),
             kill_switch: KillSwitchMap::new(),
+            users,
+            sessions,
+            rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
+            session_secret: Arc::new(vec![0u8; 32]),
         }
     }
 }
