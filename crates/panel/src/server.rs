@@ -1,17 +1,18 @@
 use crate::AppState;
-use axum::extract::State;
 use axum::{
     middleware,
     routing::{get, post},
-    Json, Router,
+    Router,
 };
-use serde_json::json;
 
 pub fn build_router(state: AppState) -> Router {
     let csrf_arc = state.csrf.clone();
     Router::new()
         .route("/api/health", get(|| async { "ok" }))
-        .route("/api/auth/check", get(auth_check))
+        .route("/api/auth/check", get(crate::login::auth_check))
+        .route("/api/auth/setup", post(crate::login::setup))
+        .route("/api/auth/login", post(crate::login::login))
+        .route("/api/auth/logout", post(crate::login::logout))
         .route("/api/kill_switch", post(crate::routes::post_kill_switch))
         .route("/api/spend/period_total", get(crate::routes::period_total))
         .route("/api/spend/per_agent", get(crate::routes::per_agent))
@@ -20,13 +21,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::require_session,
+        ))
         .layer(middleware::from_fn(crate::auth::require_csrf))
         .layer(axum::Extension(csrf_arc))
         .layer(middleware::from_fn(crate::loopback::require_loopback))
         .with_state(state)
-}
-
-async fn auth_check(State(s): State<AppState>) -> Json<serde_json::Value> {
-    let token = s.csrf.issue();
-    Json(json!({ "mode": "open", "user": serde_json::Value::Null, "csrf_token": token }))
 }

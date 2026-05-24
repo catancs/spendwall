@@ -1,4 +1,4 @@
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{HeaderName, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -47,5 +47,36 @@ pub async fn require_csrf(req: Request, next: Next) -> Result<Response, StatusCo
     match (token, store) {
         (Some(t), Some(s)) if s.verify(&t) => Ok(next.run(req).await),
         _ => Err(StatusCode::FORBIDDEN),
+    }
+}
+
+/// Paths reachable without a session (avoids bootstrap lockout, spec §4.4).
+fn is_exempt(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/auth/check" | "/api/auth/setup" | "/api/auth/login" | "/api/health"
+    ) || !path.starts_with("/api/") // static SPA assets + fallback
+}
+
+/// In `login` state, require a valid session for all non-exempt `/api/*` routes.
+pub async fn require_session(
+    State(st): State<crate::state::AppState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let path = req.uri().path().to_string();
+    if is_exempt(&path) {
+        return Ok(next.run(req).await);
+    }
+    // Only enforce when users exist (i.e. login state). Open/setup => pass.
+    if st.users.count().await.unwrap_or(0) == 0 {
+        return Ok(next.run(req).await);
+    }
+    match crate::login::session_id_from_cookies(req.headers(), &st.session_secret) {
+        Some(id) => match st.sessions.validate(&id).await {
+            Ok(Some(_)) => Ok(next.run(req).await),
+            _ => Err(StatusCode::UNAUTHORIZED),
+        },
+        None => Err(StatusCode::UNAUTHORIZED),
     }
 }
