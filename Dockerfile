@@ -16,11 +16,15 @@ COPY --from=plan /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
 RUN cargo build --release --bin spendwall-daemon --bin spendwall
+RUN mkdir -p /data && chown -R 10001:10001 /data
 
 # ---- runtime: distroless glibc, no shell ------------------------------------
 FROM gcr.io/distroless/cc-debian12 AS runtime
 COPY --from=build /app/target/release/spendwall-daemon /usr/bin/spendwall-daemon
 COPY --from=build /app/target/release/spendwall        /usr/bin/spendwall
+# Seed /data owned by the non-root UID so a fresh named volume is writable
+# (Docker copies the image path's ownership into a new named volume).
+COPY --from=build --chown=10001:10001 /data /data
 # Non-root. /data is the mounted config-dir volume (db, auth.toml, socket, ...).
 USER 10001:10001
 VOLUME ["/data"]
