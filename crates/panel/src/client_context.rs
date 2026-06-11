@@ -36,6 +36,7 @@ impl ClientContext {
             // require_loopback behavior where a missing peer passed).
             return Self { ip: IpAddr::V4(Ipv4Addr::LOCALHOST), is_https: false, peer_allowed: true };
         };
+        let peer = peer.to_canonical();
         let peer_trusted = trusted.iter().any(|n| n.contains(&peer));
         let peer_allowed = peer.is_loopback() || peer_trusted;
         if peer_trusted {
@@ -57,6 +58,7 @@ fn forwarded_client(headers: &HeaderMap, trusted: &[IpNet]) -> Option<IpAddr> {
     raw.split(',')
         .rev()
         .filter_map(|s| s.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
         .find(|ip| !trusted.iter().any(|n| n.contains(ip)))
 }
 
@@ -160,6 +162,23 @@ mod tests {
     fn no_peer_defaults_to_local() {
         let c = ClientContext::resolve(None, &HeaderMap::new(), &[]);
         assert_eq!(c.ip, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(c.peer_allowed);
+    }
+
+    #[test]
+    fn mapped_loopback_peer_is_treated_as_loopback() {
+        let c = ClientContext::resolve(Some(ip("::ffff:127.0.0.1")), &HeaderMap::new(), &[]);
+        assert!(c.peer_allowed);
+        assert!(c.ip.is_loopback());
+    }
+
+    #[test]
+    fn mapped_trusted_proxy_peer_honors_forwarded_headers() {
+        let t = nets(&["172.28.0.0/16"]);
+        let h = hdrs(&[("x-forwarded-for", "203.0.113.9"), ("x-forwarded-proto", "https")]);
+        let c = ClientContext::resolve(Some(ip("::ffff:172.28.0.5")), &h, &t);
+        assert_eq!(c.ip, ip("203.0.113.9"));
+        assert!(c.is_https);
         assert!(c.peer_allowed);
     }
 }
