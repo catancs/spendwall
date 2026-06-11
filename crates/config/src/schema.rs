@@ -92,6 +92,20 @@ pub struct PanelCfg {
     pub port: u16,
     pub auth_mode: AuthMode,
     pub csrf_ttl_secs: u64,
+    /// CIDR blocks whose members are trusted reverse proxies. Forwarded
+    /// headers (`X-Forwarded-For`/`-Proto`) are honored ONLY when the real
+    /// TCP peer is inside one of these. Empty = trust nothing. Validated at
+    /// startup; a malformed CIDR aborts the daemon (fail-closed).
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+}
+
+impl PanelCfg {
+    /// Parse `trusted_proxies` into matchable CIDR nets. `validate()` has
+    /// already guaranteed every entry parses, so bad entries are skipped here.
+    pub fn trusted_nets(&self) -> Vec<ipnet::IpNet> {
+        self.trusted_proxies.iter().filter_map(|s| s.parse().ok()).collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -194,6 +208,7 @@ impl Default for Config {
                     port: 4747,
                     auth_mode: AuthMode::Auto,
                     csrf_ttl_secs: 3600,
+                    trusted_proxies: Vec::new(),
                 },
                 proxy: ProxyCfg { bind: "127.0.0.1".into(), port: 4748 },
                 sdk_uds: SdkUdsCfg { path: "spendwall.sock".into(), mode: "0600".into() },
@@ -261,6 +276,13 @@ impl Config {
         if self.listeners.mcp_http.enabled && self.listeners.mcp_http.port == 0 {
             return Err(ConfigError::Invalid("mcp_http.port == 0 (with enabled = true)".into()));
         }
+        for cidr in &self.listeners.panel.trusted_proxies {
+            if cidr.parse::<ipnet::IpNet>().is_err() {
+                return Err(ConfigError::Invalid(format!(
+                    "listeners.panel.trusted_proxies: invalid CIDR {cidr:?} (use e.g. \"172.28.0.0/16\")"
+                )));
+            }
+        }
         match self.daemon.log_level.as_str() {
             "trace" | "debug" | "info" | "warn" | "error" => {}
             other => return Err(ConfigError::Invalid(format!("invalid log_level: {other}"))),
@@ -276,6 +298,27 @@ impl Config {
         let cow = self.tokenizer.cache_dir.to_string_lossy();
         let s = shellexpand::tilde(&cow);
         Ok(std::path::PathBuf::from(s.into_owned()))
+    }
+
+    /// Apply environment-variable overrides for container deployments.
+    /// Reads the real process environment. Call this after loading config and
+    /// before `validate()`.
+    pub fn apply_env_overrides(&mut self) {
+        self.apply_env_overrides_from(|k| std::env::var(k).ok());
+    }
+
+    /// Override core via an injected getter (testable without touching real env).
+    pub fn apply_env_overrides_from(&mut self, get: impl Fn(&str) -> Option<String>) {
+        if let Some(bind) = get("SPENDWALL_PANEL_BIND") {
+            let bind = bind.trim();
+            if !bind.is_empty() {
+                self.listeners.panel.bind = bind.to_string();
+            }
+        }
+        if let Some(tp) = get("SPENDWALL_TRUSTED_PROXIES") {
+            self.listeners.panel.trusted_proxies =
+                tp.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        }
     }
 }
 
@@ -328,5 +371,47 @@ impl ModelPrice {
         }
         ceil_div_1k(input_tokens, self.input_cents_per_1k)
             + ceil_div_1k(output_tokens, self.output_cents_per_1k)
+    }
+}
+
+#[cfg(test)]
+mod docker_trust_tests {
+    use super::*;
+
+    #[test]
+    fn trusted_proxies_defaults_empty_and_parses() {
+        let c = Config::default();
+        assert!(c.listeners.panel.trusted_proxies.is_empty());
+        assert!(c.listeners.panel.trusted_nets().is_empty());
+    }
+
+    #[test]
+    fn trusted_nets_parses_cidrs() {
+        let mut c = Config::default();
+        c.listeners.panel.trusted_proxies = vec!["172.28.0.0/16".into(), "127.0.0.1/32".into()];
+        let nets = c.listeners.panel.trusted_nets();
+        assert_eq!(nets.len(), 2);
+        assert!(nets.iter().any(|n| n.contains(&"172.28.5.9".parse::<std::net::IpAddr>().unwrap())));
+    }
+
+    #[test]
+    fn validate_rejects_bad_cidr() {
+        let mut c = Config::default();
+        c.listeners.panel.trusted_proxies = vec!["not-a-cidr".into()];
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn env_overrides_bind_and_trusted_proxies() {
+        let mut c = Config::default();
+        // Apply the override logic directly against an injected map to avoid
+        // mutating real process env in a parallel test suite.
+        c.apply_env_overrides_from(|k| match k {
+            "SPENDWALL_PANEL_BIND" => Some("0.0.0.0".into()),
+            "SPENDWALL_TRUSTED_PROXIES" => Some("172.28.0.0/16, 10.0.0.0/8".into()),
+            _ => None,
+        });
+        assert_eq!(c.listeners.panel.bind, "0.0.0.0");
+        assert_eq!(c.listeners.panel.trusted_proxies, vec!["172.28.0.0/16", "10.0.0.0/8"]);
     }
 }
