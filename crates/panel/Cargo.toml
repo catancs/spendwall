@@ -27,6 +27,7 @@ hex        = { workspace = true }
 parking_lot = { workspace = true }
 tracing    = { workspace = true }
 hyper      = { workspace = true }
+ipnet      = { workspace = true }
 
 [dev-dependencies]
 axum-test  = { version = "17", features = ["ws"] }
