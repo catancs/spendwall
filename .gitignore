@@ -2,6 +2,9 @@
 /target
 **/*.rs.bk
 Cargo.lock.bak
+# Stray probe rlib a workspace test transiently writes to the repo root;
+# gitignored so a crashed test can't leave it tracked.
+/libnull.rlib
 
 # Node / Vite
 node_modules
