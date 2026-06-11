@@ -2924,6 +2924,7 @@ name = "spendwall-config"
 version = "0.0.9"
 dependencies = [
  "arc-swap",
+ "ipnet",
  "notify-debouncer-full",
  "parking_lot",
  "serde",
@@ -3059,6 +3060,7 @@ dependencies = [
  "chrono",
  "hex",
  "hyper",
+ "ipnet",
  "mime_guess",
  "parking_lot",
  "rand 0.8.6",
@@ -3070,6 +3072,7 @@ dependencies = [
  "spendwall-config",
  "spendwall-core",
  "spendwall-policy",
+ "subtle",
  "tempfile",
  "tokio",
  "tower",

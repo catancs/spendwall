@@ -1,0 +1,50 @@
+# Single-host Spendwall stack: Caddy terminates TLS; the daemon stays plain HTTP
+# on the internal network only. Bring up with:
+#   SESSION_SECRET=$(openssl rand -hex 32) docker compose up -d
+# The first-admin bootstrap token is printed in the daemon logs:
+#   docker compose logs spendwall | grep bootstrap
+services:
+  spendwall:
+    build: .
+    image: spendwall:dev
+    restart: unless-stopped
+    environment:
+      # Bind all interfaces so Caddy (on the bridge) can reach the panel.
+      SPENDWALL_PANEL_BIND: "0.0.0.0"
+      # Trust the pinned bridge subnet below as the reverse proxy.
+      SPENDWALL_TRUSTED_PROXIES: "172.28.0.0/16"
+      # 32-byte hex; stable across restarts so sessions survive. Required.
+      SPENDWALL_SESSION_SECRET: "${SESSION_SECRET:?set SESSION_SECRET=$(openssl rand -hex 32)}"
+    volumes:
+      - spendwall-data:/data
+    networks:
+      - swnet
+    # No published ports: reachable only via Caddy on the internal network.
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      spendwall:
+        condition: service_healthy
+    ports:
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - swnet
+
+networks:
+  swnet:
+    driver: bridge
+    ipam:
+      config:
+        # Pinned so SPENDWALL_TRUSTED_PROXIES above is a known CIDR.
+        - subnet: 172.28.0.0/16
+
+volumes:
+  spendwall-data:
+  caddy-data:
+  caddy-config:

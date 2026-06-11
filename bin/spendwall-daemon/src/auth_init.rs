@@ -53,6 +53,37 @@ pub fn write_with_mode(path: &Path, content: &str, mode: u32) -> io::Result<()> 
     Ok(())
 }
 
+/// Load the one-time first-admin bootstrap token, honoring the
+/// `SPENDWALL_BOOTSTRAP_TOKEN` env override. Generates + persists a fresh
+/// `swb_<32-byte-base64url>` token (0600) on first call, reuses it on restart,
+/// and hard-fails on a present-but-empty/corrupt file. Mirrors the
+/// session-secret precedence ladder. Logs the token once on first generation.
+pub fn load_or_create_bootstrap_token(path: &Path) -> anyhow::Result<String> {
+    if let Ok(env) = std::env::var("SPENDWALL_BOOTSTRAP_TOKEN") {
+        let env = env.trim().to_string();
+        if env.is_empty() {
+            anyhow::bail!("SPENDWALL_BOOTSTRAP_TOKEN is set but empty");
+        }
+        return Ok(env); // env is authoritative — not persisted, not logged
+    }
+
+    if path.exists() {
+        let body = std::fs::read_to_string(path)?;
+        let tok = body.trim().to_string();
+        if tok.is_empty() {
+            anyhow::bail!("bootstrap token file {} is present but empty/corrupt", path.display());
+        }
+        return Ok(tok);
+    }
+
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let tok = format!("swb_{}", data_encoding::BASE64URL_NOPAD.encode(&bytes));
+    write_with_mode(path, &tok, 0o600)?;
+    tracing::info!("first-admin bootstrap token (use as X-Bootstrap-Token on /api/auth/setup): {tok}");
+    Ok(tok)
+}
+
 /// Load the 32-byte session secret from `auth.toml [session].secret` (hex),
 /// honoring the `SPENDWALL_SESSION_SECRET` env override. Generates + persists
 /// a fresh secret if none exists, preserving the rest of the file.
@@ -163,6 +194,31 @@ mod session_secret_tests {
         // A valid 64-char hex string (32 bytes) must succeed
         let ok = check_env_secret(&"ab".repeat(32)).unwrap();
         assert_eq!(ok.len(), 32);
+    }
+}
+
+#[cfg(test)]
+mod bootstrap_token_tests {
+    use super::*;
+
+    #[test]
+    fn generates_persists_and_reuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bootstrap.token");
+        let t1 = load_or_create_bootstrap_token(&path).unwrap();
+        assert!(t1.starts_with("swb_"), "token must be prefixed: {t1}");
+        assert!(path.exists());
+        // restart before first admin → same token reused
+        let t2 = load_or_create_bootstrap_token(&path).unwrap();
+        assert_eq!(t1, t2);
+    }
+
+    #[test]
+    fn corrupt_file_is_hard_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bootstrap.token");
+        std::fs::write(&path, "   \n").unwrap(); // present but empty/whitespace
+        assert!(load_or_create_bootstrap_token(&path).is_err());
     }
 }
 

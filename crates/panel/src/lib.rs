@@ -1,6 +1,8 @@
 pub mod approvals;
 pub mod assets;
 pub mod auth;
+pub mod bootstrap;
+pub mod client_context;
 pub mod login;
 pub mod loopback;
 pub mod routes;
@@ -9,6 +11,8 @@ pub mod state;
 pub mod ws;
 
 pub use auth::CsrfStore;
+pub use bootstrap::BootstrapToken;
+pub use client_context::ClientContext;
 pub use server::build_router;
 pub use spendwall_policy::kill_switch::KillSwitchMap;
 pub use state::AppState;
