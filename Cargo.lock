@@ -2880,6 +2880,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "spendwall-approvals"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "spendwall-audit",
+ "spendwall-core",
+ "spendwall-panel",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "spendwall-audit"
 version = "0.0.9"
 dependencies = [

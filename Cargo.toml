@@ -8,6 +8,7 @@ default-members = [
     "crates/core",
     "crates/config",
     "crates/audit",
+    "crates/approvals",
     "crates/auth",
     "crates/policy",
     "crates/panel",

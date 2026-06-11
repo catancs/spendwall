@@ -1,0 +1,17 @@
+[package]
+name = "spendwall-approvals"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+spendwall-core  = { path = "../core" }
+spendwall-audit = { path = "../audit" }
+spendwall-panel = { path = "../panel" }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+sqlx   = { workspace = true }
+tokio  = { workspace = true }
+uuid   = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
