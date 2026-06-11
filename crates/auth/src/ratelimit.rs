@@ -1,8 +1,9 @@
 //! Per-IP sliding-window login rate limiter (spec §7). In-memory.
-//! Keys on the real peer IP (ConnectInfo). The test header fallback is honored
-//! only when ConnectInfo is absent (oneshot/unit tests). X-Forwarded-For
-//! handling for deployments behind a reverse proxy is a Docker sub-project
-//! dependency.
+//! Keys on whatever `IpAddr` the caller supplies; it has no IP-resolution
+//! logic of its own. The panel auth handlers pass the resolved
+//! `ClientContext.ip`, which — behind a trusted reverse proxy — is the real
+//! client IP taken from `X-Forwarded-For` (resolved upstream in
+//! `crates/panel/src/client_context.rs`, see `ClientContext::resolve`).
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -19,9 +20,7 @@ use std::time::{Duration, Instant};
 /// The map retains one entry per source IP address for the lifetime of the
 /// process; entries for idle IPs are never evicted. This is acceptable for
 /// the embedded single-binary use-case where the set of clients is small and
-/// bounded. Eviction of stale entries and trusted `X-Forwarded-For` handling
-/// (for deployments behind a reverse proxy) are deferred to the Docker
-/// sub-project (see design §7).
+/// bounded.
 pub struct RateLimiter {
     inner: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     max: usize,
