@@ -1,5 +1,5 @@
 pub mod spawn;
-pub use spawn::TestDaemon;
+pub use spawn::{DaemonOpts, TestDaemon};
 
 #[cfg(test)]
 mod tests {

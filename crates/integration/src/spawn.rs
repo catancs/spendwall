@@ -24,6 +24,15 @@ fn fresh_bearer_token() -> String {
     format!("swk_{b64}")
 }
 
+/// Knobs for `TestDaemon::start_with`. `Default` reproduces `start()`.
+#[derive(Default, Clone)]
+pub struct DaemonOpts {
+    /// CIDRs the panel trusts as reverse proxies.
+    pub trusted_proxies: Vec<String>,
+    /// Bootstrap token to install (None = no gate, loopback-style dev).
+    pub bootstrap_token: Option<String>,
+}
+
 pub struct TestDaemon {
     pub addr: SocketAddr,
     pub proxy_addr: SocketAddr,
@@ -40,6 +49,10 @@ pub struct TestDaemon {
 
 impl TestDaemon {
     pub async fn start() -> Result<Self> {
+        Self::start_with(DaemonOpts::default()).await
+    }
+
+    pub async fn start_with(opts: DaemonOpts) -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let pool = open_pool(&dir.path().join("test.db")).await?;
         run_migrations(&pool).await?;
@@ -49,6 +62,13 @@ impl TestDaemon {
         let mut cfg = Config::default();
         cfg.listeners.panel.port = 0;
         cfg.listeners.proxy.port = 0;
+        cfg.listeners.panel.trusted_proxies = opts.trusted_proxies.clone();
+        // Mimic a network-exposed deployment: when trusted proxies are
+        // configured the panel is not loopback-only, so bound_loopback()
+        // returns false → AuthState::Setup instead of Open for a no-user DB.
+        if !opts.trusted_proxies.is_empty() {
+            cfg.listeners.panel.bind = "0.0.0.0".into();
+        }
         let cfg_handle = ConfigHandle::new(cfg.clone());
 
         let policy = PolicyEngine::spawn(PolicyState::default());
@@ -65,7 +85,7 @@ impl TestDaemon {
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
-            bootstrap: Arc::new(BootstrapToken::new(None, None)),
+            bootstrap: Arc::new(BootstrapToken::new(opts.bootstrap_token.clone(), None)),
         };
 
         // Panel.
