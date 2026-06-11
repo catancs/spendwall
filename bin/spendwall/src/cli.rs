@@ -70,6 +70,10 @@ pub enum Command {
     Doctor {
         #[arg(long, default_value = "~/.spendwall")]
         dir: String,
+        /// Probe the local panel `/api/health` and exit 0 (ok) or 1 (unhealthy).
+        /// Used as the container HEALTHCHECK; prints nothing but the verdict.
+        #[arg(long, default_value_t = false)]
+        health: bool,
     },
     /// List spend grouped by an axis (app, agent). Reads the audit DB
     /// directly — daemon need not be running. Output is a two-column

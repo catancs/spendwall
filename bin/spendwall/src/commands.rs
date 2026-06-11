@@ -345,10 +345,42 @@ fn probe_health_uds(sock_path: &std::path::Path) -> anyhow::Result<String> {
     Ok(body)
 }
 
-pub fn doctor(dir: &str) -> Result<()> {
+pub fn doctor(dir: &str, health: bool) -> Result<()> {
+    if health {
+        return doctor_health(dir);
+    }
     let report = doctor_inner(dir)?;
     println!("{report}");
     Ok(())
+}
+
+/// Container healthcheck: probe the local panel `/api/health` over loopback
+/// (which passes the access guard) and exit non-zero if it is not "ok". Uses a
+/// dependency-free std TCP client so it works on a distroless image (no shell).
+fn doctor_health(dir: &str) -> Result<()> {
+    let dir = expand(dir);
+    let port = spendwall_config::Config::load_from_path(&dir.join("config.toml"))
+        .map(|c| c.listeners.panel.port)
+        .unwrap_or(4747);
+    if probe_panel_health(port)? {
+        println!("ok");
+        Ok(())
+    } else {
+        anyhow::bail!("panel health check failed on 127.0.0.1:{port}")
+    }
+}
+
+fn probe_panel_health(port: u16) -> Result<bool> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    stream.write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?;
+    let mut buf = String::new();
+    stream.read_to_string(&mut buf)?;
+    Ok(buf.contains("200 OK") && buf.trim_end().ends_with("ok"))
 }
 
 /// `spendwall ls --by app|agent --since 1h|1d|7d|30d --limit N`

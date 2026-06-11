@@ -11,7 +11,7 @@ fn main() -> Result<()> {
         Command::Stop { dir } => commands::stop(&dir),
         Command::Status { dir } => commands::status(&dir),
         Command::Panel { dir, no_open } => commands::panel(&dir, no_open),
-        Command::Doctor { dir } => commands::doctor(&dir),
+        Command::Doctor { dir, health } => commands::doctor(&dir, health),
         Command::Ls { dir, by, since, limit } => commands::ls(&dir, by, since, limit),
         Command::User { dir, action } => commands::user(&dir, action),
         Command::Session { dir, action } => commands::session(&dir, action),
