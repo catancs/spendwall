@@ -24,11 +24,12 @@ pub fn build_router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))
         .layer(middleware::from_fn(crate::auth::require_csrf))
         .layer(axum::Extension(csrf_arc))
-        // `require_loopback` currently blocks all non-loopback connections, which means
-        // the login endpoint is only reachable via the loopback opt-in path (e.g. the
-        // test header or a loopback-bound socket). Relaxing this for multi-host Docker
-        // deployments — i.e. a conditional loopback bypass + trusted X-Forwarded-For —
-        // is an explicit dependency of the Docker sub-project.
-        .layer(middleware::from_fn(crate::loopback::require_loopback))
+        // Access guard: allows loopback + trusted-proxy peers, and refuses to
+        // serve Open (no-auth) mode to any non-loopback client.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::loopback::require_access))
+        // OUTERMOST: resolve ClientContext first so every inner layer + handler
+        // reads one audited (ip, is_https, peer_allowed). Layers apply
+        // bottom-up, so this last `.layer()` runs first.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::client_context::client_context))
         .with_state(state)
 }
