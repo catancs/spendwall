@@ -1,0 +1,9 @@
+# Single-host TLS termination in front of the Spendwall panel.
+# Default: Caddy's internal CA (self-signed) — works on an IP / localhost with
+# zero DNS. For a public domain, replace `:443` with your domain name and
+# delete the `tls internal` line; Caddy will provision Let's Encrypt certs.
+:443 {
+	tls internal
+	# Caddy sets X-Forwarded-For / X-Forwarded-Proto by default on reverse_proxy.
+	reverse_proxy spendwall:4747
+}
