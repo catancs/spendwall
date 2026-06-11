@@ -59,7 +59,7 @@ fn forwarded_client(headers: &HeaderMap, trusted: &[IpNet]) -> Option<IpAddr> {
         .rev()
         .filter_map(|s| s.trim().parse::<IpAddr>().ok())
         .map(|ip| ip.to_canonical())
-        .find(|ip| !trusted.iter().any(|n| n.contains(ip)))
+        .find(|ip| !ip.is_loopback() && !trusted.iter().any(|n| n.contains(ip)))
 }
 
 fn forwarded_https(headers: &HeaderMap) -> bool {
@@ -179,6 +179,18 @@ mod tests {
         let c = ClientContext::resolve(Some(ip("::ffff:172.28.0.5")), &h, &t);
         assert_eq!(c.ip, ip("203.0.113.9"));
         assert!(c.is_https);
+        assert!(c.peer_allowed);
+    }
+
+    #[test]
+    fn trusted_peer_forwarded_loopback_does_not_resolve_to_loopback() {
+        // A trusted proxy forwarding a loopback XFF must NOT make ctx.ip loopback
+        // (that would bypass the bootstrap gate + Open-mode guard).
+        let t = nets(&["172.28.0.0/16"]);
+        let h = hdrs(&[("x-forwarded-for", "127.0.0.1")]);
+        let c = ClientContext::resolve(Some(ip("172.28.0.5")), &h, &t);
+        assert!(!c.ip.is_loopback(), "forwarded loopback must be rejected");
+        assert_eq!(c.ip, ip("172.28.0.5")); // falls back to the trusted peer
         assert!(c.peer_allowed);
     }
 }
