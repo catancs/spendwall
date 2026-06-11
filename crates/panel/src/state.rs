@@ -16,6 +16,7 @@ pub struct AppState {
     pub sessions: spendwall_auth::SessionStore,
     pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
     pub session_secret: Arc<Vec<u8>>,
+    pub bootstrap: Arc<crate::bootstrap::BootstrapToken>,
 }
 
 impl AppState {
@@ -40,6 +41,7 @@ impl AppState {
             sessions,
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
+            bootstrap: Arc::new(crate::bootstrap::BootstrapToken::new(None, None)),
         }
     }
 }

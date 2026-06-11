@@ -25,6 +25,7 @@ rand       = { workspace = true }
 base64     = { workspace = true }
 hex        = { workspace = true }
 parking_lot = { workspace = true }
+subtle     = { workspace = true }
 tracing    = { workspace = true }
 hyper      = { workspace = true }
 ipnet      = { workspace = true }

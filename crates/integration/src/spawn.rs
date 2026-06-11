@@ -4,7 +4,7 @@ use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
 use spendwall_auth::{SessionStore, UserStore};
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
-use spendwall_panel::{build_router, AppState, CsrfStore, KillSwitchMap, PanelEventSender};
+use spendwall_panel::{build_router, AppState, BootstrapToken, CsrfStore, KillSwitchMap, PanelEventSender};
 use spendwall_policy::{types::PolicyState, PolicyEngine};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -65,6 +65,7 @@ impl TestDaemon {
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
+            bootstrap: Arc::new(BootstrapToken::new(None, None)),
         };
 
         // Panel.

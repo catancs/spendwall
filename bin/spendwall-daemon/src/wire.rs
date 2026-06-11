@@ -56,6 +56,8 @@ async fn run_until(
     } else {
         Config::default()
     };
+    cfg.apply_env_overrides();
+    cfg.validate().context("config validation after env overrides")?;
     if let Some(p) = panel_port_override {
         // Tests run with port 0 (OS picks); also override proxy port so two
         // tests in parallel never collide on 4748, and force the UDS into
@@ -172,6 +174,16 @@ async fn run_until(
 
     let auth_path = dir.join("auth.toml");
     let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
+    let bootstrap_path = dir.join("bootstrap.token");
+    let bound_loopback =
+        cfg.listeners.panel.bind.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false);
+    let bootstrap_token = if bound_loopback {
+        None
+    } else {
+        Some(crate::auth_init::load_or_create_bootstrap_token(&bootstrap_path)?)
+    };
+    let bootstrap =
+        std::sync::Arc::new(spendwall_panel::BootstrapToken::new(bootstrap_token, Some(bootstrap_path)));
     let rate_limiter = std::sync::Arc::new(spendwall_auth::ratelimit::RateLimiter::new(
         cfg.auth.login_rate_limit.attempts,
         cfg.auth.login_rate_limit.window_secs,
@@ -187,6 +199,7 @@ async fn run_until(
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,
         session_secret,
+        bootstrap,
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();
