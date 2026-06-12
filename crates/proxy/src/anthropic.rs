@@ -1,5 +1,4 @@
 use crate::alert_emit::fire_alert;
-use spendwall_approvals::{create_and_wait, HoldOutcome};
 use crate::body::extract_model_from_anthropic;
 use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
 use crate::responses::blocked_402;
@@ -8,6 +7,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use spendwall_approvals::{create_and_wait, HoldOutcome};
 use spendwall_core::{AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent};
 use spendwall_panel::PanelEvent;
 use spendwall_policy::evaluate::SpendRequest;
