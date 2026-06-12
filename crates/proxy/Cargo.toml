@@ -13,6 +13,7 @@ spendwall-policy  = { path = "../policy" }
 spendwall-audit   = { path = "../audit" }
 spendwall-panel   = { path = "../panel" }
 spendwall-alerts  = { path = "../alerts" }
+spendwall-approvals = { path = "../approvals" }
 
 axum            = { workspace = true }
 tokio           = { workspace = true }
