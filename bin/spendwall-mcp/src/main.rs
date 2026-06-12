@@ -1,13 +1,17 @@
 //! `spendwall-mcp` — MCP server binary speaking JSON-RPC over stdio.
 //!
-//! Reads two env vars:
-//! - `SPENDWALL_UDS_PATH` (required): path to the daemon's SDK UDS socket.
-//! - `SPENDWALL_BEARER`   (required): bearer token, same one the SDK uses.
+//! Zero-config discovery (each falls through to the next; legacy names first):
+//! - socket: `SPENDWALL_UDS_PATH` → `SPENDWALL_SOCKET` → `$SPENDWALL_DIR/spendwall.sock`
+//! - token:  `SPENDWALL_BEARER` → `SPENDWALL_TOKEN` → `$SPENDWALL_DIR/auth.toml`
+//! - `SPENDWALL_DIR` defaults to `~/.spendwall`; `SPENDWALL_AGENT` names the
+//!   agent (default `mcp-agent`).
 //!
-//! Logs go to stderr (stdout is reserved for the MCP wire protocol).
+//! On a default `spendwall init` install, an MCP client config needs zero
+//! env entries.
+
+mod discovery;
 
 use anyhow::Context;
-use std::path::PathBuf;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
@@ -20,14 +24,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let uds_path = std::env::var("SPENDWALL_UDS_PATH").context(
-        "SPENDWALL_UDS_PATH not set — point this at the daemon's SDK UDS \
-        (e.g. ~/.spendwall/spendwall.sock)",
-    )?;
-    let bearer = std::env::var("SPENDWALL_BEARER")
-        .context("SPENDWALL_BEARER not set — copy the token from ~/.spendwall/auth.toml")?;
-
-    let uds_path = PathBuf::from(shellexpand::tilde(&uds_path).into_owned());
+    let uds_path = discovery::resolve_socket();
+    let bearer = discovery::resolve_token().with_context(|| {
+        format!(
+            "no Spendwall token found — set SPENDWALL_BEARER or SPENDWALL_TOKEN, \
+             or run `spendwall init` so {} exists (path honors SPENDWALL_DIR)",
+            discovery::resolve_dir().join("auth.toml").display()
+        )
+    })?;
     let agent = std::env::var("SPENDWALL_AGENT").unwrap_or_else(|_| "mcp-agent".to_string());
     spendwall_mcp::server::run_stdio(uds_path, bearer, agent).await
 }
