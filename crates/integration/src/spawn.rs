@@ -222,6 +222,16 @@ impl TestDaemon {
         format!("http://{}", self.addr)
     }
 
+    /// Path to the SDK API Unix domain socket (for SDK/MCP-style callers).
+    pub fn sdk_socket(&self) -> &std::path::Path {
+        &self.uds_path
+    }
+
+    /// A bearer token accepted by the SDK API.
+    pub fn bearer(&self) -> &str {
+        &self.bearer
+    }
+
     pub fn proxy_url(&self) -> String {
         format!("http://{}", self.proxy_addr)
     }
