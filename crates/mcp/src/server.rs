@@ -1,11 +1,13 @@
-//! rmcp `ServerHandler` implementation that exposes the read-only Spendwall
-//! tools (`get_remaining_budget`, `estimate_cost`) over MCP JSON-RPC stdio.
+//! rmcp `ServerHandler` implementation that exposes the Spendwall MCP tools
+//! over JSON-RPC stdio: `get_remaining_budget` and `estimate_cost` (read-only
+//! snapshots), plus `request_preapproval` — a BLOCKING human-in-the-loop spend
+//! approval request that holds until a human resolves it in the panel.
 //!
 //! Implementation note: this uses the **manual** `ServerHandler` impl rather
 //! than rmcp 0.1's `#[tool]` proc macros. Reasons:
 //! 1. The macro pipeline depends on `schemars` derives + a specific param
-//!    encoding (`#[tool(param)]` extracting top-level kwargs); for two
-//!    tools it's less code to write the input schema as a literal
+//!    encoding (`#[tool(param)]` extracting top-level kwargs); for this
+//!    handful of tools it's less code to write the input schema as a literal
 //!    `serde_json::json!{}` and dispatch by name.
 //! 2. The manual route keeps `client::SnapshotClient` trait-object-friendly
 //!    so the integration e2e can swap in a fake — macro-generated
@@ -33,18 +35,21 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::client::{SnapshotClient, UdsSnapshotClient};
-use crate::tools::{handle_estimate_cost, handle_get_remaining_budget, ToolError};
+use crate::tools::{
+    handle_estimate_cost, handle_get_remaining_budget, handle_request_preapproval, ToolError,
+};
 
 /// rmcp service for Spendwall. Cheap to clone — the inner snapshot client is
 /// `Arc`-wrapped because rmcp's `Service` requires `Clone`.
 #[derive(Clone)]
 pub struct SpendwallMcpService {
     client: Arc<dyn SnapshotClient>,
+    agent_id: String,
 }
 
 impl SpendwallMcpService {
-    pub fn new(client: Arc<dyn SnapshotClient>) -> Self {
-        Self { client }
+    pub fn new(client: Arc<dyn SnapshotClient>, agent_id: String) -> Self {
+        Self { client, agent_id }
     }
 }
 
@@ -66,6 +71,20 @@ struct EstimateCostArgs {
     output_tokens: Option<u64>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RequestPreapprovalArgs {
+    /// Human-readable description of the spend you want approved.
+    requested_action: String,
+    /// Estimated cost in US dollars (e.g. 12.50).
+    estimated_cost_usd: f64,
+    /// Optional rationale shown to the human approver.
+    #[serde(default)]
+    justification: Option<String>,
+    /// How long to wait for a human, in seconds (default 300).
+    #[serde(default)]
+    ttl_seconds: Option<u64>,
+}
+
 impl SpendwallMcpService {
     fn tool_descriptors() -> Vec<Tool> {
         vec![
@@ -84,6 +103,16 @@ impl SpendwallMcpService {
                     the pricing table."
                     .into(),
                 input_schema: cached_schema_for_type::<EstimateCostArgs>(),
+            },
+            Tool {
+                name: "request_preapproval".into(),
+                description: "Request human approval for a planned spend BEFORE \
+                    incurring it. BLOCKS until a human approves or denies in the \
+                    admin panel, or until ttl_seconds elapses (default 300). \
+                    Returns {\"decision\": \"granted\"|\"denied\"|\"timeout\", \
+                    \"approval_id\": \"swa_...\"}."
+                    .into(),
+                input_schema: cached_schema_for_type::<RequestPreapprovalArgs>(),
             },
         ]
     }
@@ -122,6 +151,25 @@ impl SpendwallMcpService {
                     Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
                 }
             }
+            "request_preapproval" => {
+                let args = args.ok_or_else(|| {
+                    McpError::invalid_params("request_preapproval requires arguments", None)
+                })?;
+                let parsed: RequestPreapprovalArgs = parse_json_object(args)?;
+                match handle_request_preapproval(
+                    &*self.client,
+                    &self.agent_id,
+                    &parsed.requested_action,
+                    parsed.estimated_cost_usd,
+                    parsed.justification,
+                    parsed.ttl_seconds,
+                )
+                .await
+                {
+                    Ok(json) => Ok(CallToolResult::success(vec![Content::text(json)])),
+                    Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+                }
+            }
             other => Err(McpError::invalid_params(format!("unknown tool: {other}"), None)),
         }
     }
@@ -136,9 +184,11 @@ impl ServerHandler for SpendwallMcpService {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             instructions: Some(
-                "Read-only Spendwall tools. Use get_remaining_budget before \
-                spending; use estimate_cost to predict the cost of a model \
-                call from token counts."
+                "Spendwall cost-control tools. Use get_remaining_budget before \
+                spending and estimate_cost to predict a model call's cost from \
+                token counts (both read-only). Use request_preapproval to ask a \
+                human to approve a planned spend before incurring it — it BLOCKS \
+                until the human approves or denies, or it times out."
                     .into(),
             ),
             ..ServerInfo::default()
@@ -170,12 +220,12 @@ impl ServerHandler for SpendwallMcpService {
 /// `uds_path` and `bearer` are the SDK API socket + token; both must exist
 /// before calling this — the function does not retry. Failures here surface
 /// as `anyhow::Error` so the binary `main` can print a helpful diagnostic.
-pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String) -> Result<()> {
+pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String, agent_id: String) -> Result<()> {
     if !uds_path.exists() {
         return Err(anyhow!("SDK UDS not found at {} — is `spendwall daemon` running?", uds_path.display()));
     }
     let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
-    let service = SpendwallMcpService::new(client);
+    let service = SpendwallMcpService::new(client, agent_id);
     let running = service.serve(stdio()).await.with_context(|| "rmcp serve over stdio")?;
     running.waiting().await.with_context(|| "rmcp service join")?;
     Ok(())

@@ -1,13 +1,12 @@
-//! Hold-and-poll consumer for `PolicyDecision::ApprovalRequired`
-//! (Plan-2 Phase 4 Task 26).
+//! Shared human-in-the-loop approval engine. Inserts a pending approval,
+//! broadcasts `PanelEvent::ApprovalCreated`, then polls the DB every 100ms
+//! until the row reaches a terminal status or its TTL elapses. The single
+//! owner of the hold/poll loop, used by both the proxy (inline
+//! `ApprovalRequired` holds) and the SDK API (`request_preapproval`).
 //!
-//! When the policy engine returns `ApprovalRequired`, the proxy doesn't
-//! immediately reject the request. Instead it inserts a pending row into
-//! the `approvals` table, broadcasts `PanelEvent::ApprovalCreated` so the
-//! UI can prompt the human, then polls `audit::approvals::get_status` at
-//! 100ms intervals until the row leaves the `pending` state or the TTL
-//! elapses. The three terminal states map to `HoldOutcome::Granted /
-//! Denied / Timeout`.
+//! This engine does NOT fire Slack alerts — callers fire their own,
+//! appropriately-shaped alert (the proxy's is cap-specific; the MCP
+//! pre-approval's is not).
 
 use anyhow::Result;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -26,16 +25,19 @@ pub enum HoldOutcome {
 }
 
 /// Insert a pending approval, broadcast `ApprovalCreated`, then poll the DB
-/// every 100ms for up to `ttl`. Returns the terminal `HoldOutcome`.
+/// every 100ms for up to `ttl`. Returns the generated approval id and the
+/// terminal `HoldOutcome`.
+#[allow(clippy::too_many_arguments)]
 pub async fn create_and_wait(
     pool: &SqlitePool,
     agent_id: &AgentId,
     requested_action: &str,
     estimated_cents: i64,
+    justification: Option<String>,
     scope_predicate_json: String,
     ttl: Duration,
     events: &PanelEventSender,
-) -> Result<HoldOutcome> {
+) -> Result<(String, HoldOutcome)> {
     // UUIDv7 is time-ordered; prefix mirrors the panel/SDK naming convention.
     let id = format!("swa_{}", Uuid::now_v7());
     let row = ApprovalRow {
@@ -44,7 +46,7 @@ pub async fn create_and_wait(
         agent_id: agent_id.to_string(),
         requested_action: requested_action.into(),
         estimated_cost_cents: estimated_cents,
-        justification: None,
+        justification,
         scope_predicate_json,
         ttl_seconds: ttl.as_secs() as i64,
         expires_at: Utc::now() + ChronoDuration::from_std(ttl)?,
@@ -62,21 +64,21 @@ pub async fn create_and_wait(
                     approval_id: id.clone(),
                     decision: "granted".into(),
                 });
-                return Ok(HoldOutcome::Granted);
+                return Ok((id, HoldOutcome::Granted));
             }
             Some("denied") => {
                 events.send(PanelEvent::ApprovalResolved {
                     approval_id: id.clone(),
                     decision: "denied".into(),
                 });
-                return Ok(HoldOutcome::Denied);
+                return Ok((id, HoldOutcome::Denied));
             }
-            Some("timeout") => {
-                // Expirer task swept the row before we noticed the TTL.
-                return Ok(HoldOutcome::Timeout);
-            }
+            Some("timeout") => return Ok((id, HoldOutcome::Timeout)),
             _ => {}
         }
     }
-    Ok(HoldOutcome::Timeout)
+    Ok((id, HoldOutcome::Timeout))
 }
+
+#[cfg(test)]
+mod tests;

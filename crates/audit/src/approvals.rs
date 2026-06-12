@@ -3,7 +3,8 @@
 //! Wraps the `approvals` table created in the Plan-1 initial migration.
 //! Functions used by:
 //!   - `panel::approvals` HTTP routes (list / resolve)
-//!   - `proxy::approval_hold` (insert pending + poll status)
+//!   - `approvals::create_and_wait` (insert pending + poll status; the shared
+//!     hold engine used by both the proxy and the sdk_api pre-approval route)
 //!   - `daemon::expirer` (background sweep of stale rows)
 
 use anyhow::Result;

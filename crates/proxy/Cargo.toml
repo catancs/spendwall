@@ -13,6 +13,7 @@ spendwall-policy  = { path = "../policy" }
 spendwall-audit   = { path = "../audit" }
 spendwall-panel   = { path = "../panel" }
 spendwall-alerts  = { path = "../alerts" }
+spendwall-approvals = { path = "../approvals" }
 
 axum            = { workspace = true }
 tokio           = { workspace = true }
@@ -23,7 +24,6 @@ serde_json      = { workspace = true }
 anyhow          = { workspace = true }
 thiserror       = { workspace = true }
 chrono          = { workspace = true }
-uuid            = { workspace = true }
 reqwest         = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 tower           = { workspace = true }
 tower-http      = { workspace = true, features = ["trace"] }

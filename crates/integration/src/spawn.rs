@@ -172,6 +172,15 @@ impl TestDaemon {
             users: UserStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             min_password_len: 12,
+            pool: pool.clone(),
+            events: PanelEventSender::new(),
+            // No transports → approval alerts fire (spawn-detached) but deliver
+            // to no one, keeping integration tests hermetic.
+            alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+                Vec::new(),
+                pool.clone(),
+                spendwall_alerts::DispatcherConfig::default(),
+            )),
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();
@@ -211,6 +220,16 @@ impl TestDaemon {
 
     pub fn base_url(&self) -> String {
         format!("http://{}", self.addr)
+    }
+
+    /// Path to the SDK API Unix domain socket (for SDK/MCP-style callers).
+    pub fn sdk_socket(&self) -> &std::path::Path {
+        &self.uds_path
+    }
+
+    /// A bearer token accepted by the SDK API.
+    pub fn bearer(&self) -> &str {
+        &self.bearer
     }
 
     pub fn proxy_url(&self) -> String {

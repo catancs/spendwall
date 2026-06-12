@@ -1,5 +1,4 @@
 use crate::alert_emit::fire_alert;
-use crate::approval_hold::{create_and_wait, HoldOutcome};
 use crate::body::extract_model_from_anthropic;
 use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
 use crate::responses::blocked_402;
@@ -8,6 +7,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use spendwall_approvals::{create_and_wait, HoldOutcome};
 use spendwall_core::{AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent};
 use spendwall_panel::PanelEvent;
 use spendwall_policy::evaluate::SpendRequest;
@@ -157,19 +157,20 @@ pub(crate) async fn serve(
                 &agent_id,
                 &format!("{provider}/{}", preview.model),
                 estimated_cents,
+                None,
                 scope_pred_json,
                 s.approval_ttl,
                 &s.events,
             )
             .await;
             match outcome {
-                Ok(HoldOutcome::Granted) => {
+                Ok((_, HoldOutcome::Granted)) => {
                     // Forward to upstream below. Audit decision becomes
                     // `approval_granted` and outcome is `ApprovalGranted`
                     // unless the upstream call later supersedes it.
                     approval_audit_override = Some(("approval_granted", Outcome::ApprovalGranted));
                 }
-                Ok(HoldOutcome::Denied) => {
+                Ok((_, HoldOutcome::Denied)) => {
                     let cap = approval_caps
                         .first()
                         .cloned()
@@ -201,7 +202,7 @@ pub(crate) async fn serve(
                     let _ = s.audit_tx.try_send(ev);
                     return resp;
                 }
-                Ok(HoldOutcome::Timeout) => {
+                Ok((_, HoldOutcome::Timeout)) => {
                     let cap = approval_caps.first().cloned();
                     let elapsed_ms = elapsed_ms_i64(started_total);
                     let ev = AuditEvent {

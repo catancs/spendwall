@@ -46,6 +46,12 @@ pub struct SdkApiState {
     /// Minimum password length enforced by `create_user` and `set_password`
     /// before touching the store. Sourced from `cfg.auth.min_password_len`.
     pub min_password_len: usize,
+    /// SQLite pool for approval persistence (the audit DB).
+    pub pool: spendwall_audit::AuditPool,
+    /// Panel event broadcaster — the approval engine emits ApprovalCreated/Resolved.
+    pub events: spendwall_panel::PanelEventSender,
+    /// Alert dispatcher — the approvals route fires ApprovalRequested out-of-band.
+    pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,6 +97,7 @@ pub fn build_router(state: SdkApiState) -> Router {
         .route("/v1/policy/snapshot", get(policy_snapshot))
         .route("/v1/pricing/lookup", get(pricing_lookup))
         .route("/v1/spend/observe", post(spend_observe))
+        .route("/v1/approvals", post(create_approval))
         // Stripe webhooks (HMAC-SHA256 signed). NOTE: M1 keeps this on the
         // existing UDS — Stripe POSTs over the public internet in
         // production and will need a reverse proxy in front of the UDS;
@@ -266,6 +273,100 @@ async fn spend_observe(
     // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
     let _ = s.audit_tx.try_send(ev);
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct CreateApprovalRequest {
+    pub agent_id: String,
+    pub requested_action: String,
+    pub estimated_cost_cents: i64,
+    #[serde(default)]
+    pub justification: Option<String>,
+    #[serde(default = "default_approval_ttl_seconds")]
+    pub ttl_seconds: u64,
+}
+
+fn default_approval_ttl_seconds() -> u64 {
+    300
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct CreateApprovalResponse {
+    pub decision: String,
+    pub approval_id: String,
+}
+
+/// POST /v1/approvals — create a pending approval and BLOCK until a human
+/// resolves it in the panel or the TTL elapses. Server-side long-poll.
+async fn create_approval(
+    State(s): State<SdkApiState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateApprovalRequest>,
+) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    let agent_id = match AgentId::parse(&req.agent_id) {
+        Ok(a) => a,
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid agent_id").into_response(),
+    };
+    if req.estimated_cost_cents < 0 {
+        return (StatusCode::BAD_REQUEST, "estimated_cost_cents must be >= 0").into_response();
+    }
+
+    // Notify a human out-of-band (non-blocking). The panel WS ApprovalCreated
+    // event is emitted by the engine itself; this is the Slack side.
+    {
+        let alerts = s.alerts.clone();
+        let alert = spendwall_alerts::Alert {
+            ts: chrono::Utc::now(),
+            kind: spendwall_alerts::AlertKind::ApprovalRequested,
+            severity: spendwall_alerts::Severity::Warning,
+            payload: serde_json::json!({
+                "agent_id": agent_id.to_string(),
+                "message": format!("pre-approval requested: {}", req.requested_action),
+            }),
+        };
+        tokio::spawn(async move {
+            alerts.dispatch(&alert).await;
+        });
+    }
+
+    // Nothing consumes a grant in v1, so store a permissive ("{}") scope.
+    let scope_json =
+        serde_json::to_string(&spendwall_core::ScopePredicate::default()).unwrap_or_else(|_| "{}".into());
+    // Clamp the caller-supplied TTL so one request can't pin a held task for an
+    // unreasonable span. The proxy path uses a server-fixed TTL; this route
+    // trusts a local caller but still bounds it. 1h is generous for a
+    // human-in-the-loop approval.
+    let ttl = std::time::Duration::from_secs(req.ttl_seconds.min(3600));
+
+    match spendwall_approvals::create_and_wait(
+        &s.pool,
+        &agent_id,
+        &req.requested_action,
+        req.estimated_cost_cents,
+        req.justification.clone(),
+        scope_json,
+        ttl,
+        &s.events,
+    )
+    .await
+    {
+        Ok((approval_id, outcome)) => {
+            let decision = match outcome {
+                spendwall_approvals::HoldOutcome::Granted => "granted",
+                spendwall_approvals::HoldOutcome::Denied => "denied",
+                spendwall_approvals::HoldOutcome::Timeout => "timeout",
+            };
+            (StatusCode::OK, Json(CreateApprovalResponse { decision: decision.into(), approval_id }))
+                .into_response()
+        }
+        Err(e) => {
+            tracing::error!("create_approval: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "approval flow error").into_response()
+        }
+    }
 }
 
 /// `/v1/policy/snapshot` returns the current cap configuration plus the

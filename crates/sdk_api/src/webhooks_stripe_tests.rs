@@ -185,6 +185,13 @@ mod handler {
             users: spendwall_auth::UserStore::new(pool.clone()),
             sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
             min_password_len: 12,
+            pool: pool.clone(),
+            events: spendwall_panel::PanelEventSender::new(),
+            alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+                vec![],
+                pool.clone(),
+                spendwall_alerts::DispatcherConfig::default(),
+            )),
         };
         (s, stripe_rx)
     }

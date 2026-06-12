@@ -28,5 +28,6 @@ async fn main() -> anyhow::Result<()> {
         .context("SPENDWALL_BEARER not set — copy the token from ~/.spendwall/auth.toml")?;
 
     let uds_path = PathBuf::from(shellexpand::tilde(&uds_path).into_owned());
-    spendwall_mcp::server::run_stdio(uds_path, bearer).await
+    let agent = std::env::var("SPENDWALL_AGENT").unwrap_or_else(|_| "mcp-agent".to_string());
+    spendwall_mcp::server::run_stdio(uds_path, bearer, agent).await
 }
