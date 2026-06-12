@@ -7,7 +7,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, openSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, openSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { delimiter, join } from "node:path";
 import { resolveDir, resolveSocketPath } from "./discovery.js";
@@ -89,7 +89,13 @@ export function findDaemonBinary(): string {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (dir.length === 0) continue;
     const candidate = join(dir, "spendwall-daemon");
-    if (existsSync(candidate)) return candidate;
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      continue; // missing, not a regular file, or not executable
+    }
   }
   throw new DaemonSpawnError(
     "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN or install spendwall",
@@ -110,8 +116,16 @@ export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<Ensu
   }
   if (!autoSpawn) throw new DaemonNotRunningError();
 
-  const bin = findDaemonBinary();
   const dir = resolveDir();
+  const boundSocket = join(dir, "spendwall.sock");
+  if (socketPath !== boundSocket) {
+    throw new DaemonSpawnError(
+      `cannot auto-spawn for a custom socket path (${socketPath}) — the daemon binds ` +
+        `$SPENDWALL_DIR/spendwall.sock (${boundSocket}); unset SPENDWALL_SOCKET or align SPENDWALL_DIR`,
+    );
+  }
+
+  const bin = findDaemonBinary();
   const logPath = join(dir, "daemon.log");
   let logFd: number;
   try {
@@ -119,12 +133,20 @@ export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<Ensu
   } catch (e) {
     throw new DaemonSpawnError(`cannot open ${logPath} for daemon logs`, { cause: e });
   }
-  const child = spawn(bin, ["--config-dir", dir], {
-    detached: true,
-    stdio: ["ignore", logFd, logFd],
-  });
-  child.on("error", () => {
-    /* surfaced via the health timeout below */
+  let child;
+  try {
+    child = spawn(bin, ["--config-dir", dir], {
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+    });
+  } finally {
+    // uv_spawn dups stdio fds synchronously, so the child already holds its
+    // own copy — close the parent's now to avoid leaking one fd per attempt.
+    closeSync(logFd);
+  }
+  let spawnErr: Error | undefined;
+  child.on("error", (e) => {
+    spawnErr = e; // surfaced via the health timeout below
   });
   child.unref();
 
@@ -137,5 +159,6 @@ export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<Ensu
   }
   throw new DaemonSpawnError(
     `spendwall-daemon did not become healthy within ${timeoutMs}ms — check ${logPath}`,
+    { cause: spawnErr },
   );
 }

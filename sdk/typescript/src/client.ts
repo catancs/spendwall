@@ -13,9 +13,14 @@
  */
 
 import { request as httpRequest, type IncomingMessage } from "node:http";
-import { ApprovalRequiredError, BlockedError, DaemonNotRunningError } from "./errors.js";
+import {
+  ApprovalRequiredError,
+  BlockedError,
+  DaemonNotRunningError,
+  SpendwallError,
+} from "./errors.js";
 import { resolveSocketPath, resolveToken, warnNoTokenOnce } from "./discovery.js";
-import { ensureDaemon, envAutoSpawn } from "./lifecycle.js";
+import { ensureDaemon, envAutoSpawn, type EnsureDaemonResult } from "./lifecycle.js";
 
 /** Arguments to {@link SpendwallClient.policyCheck}. */
 export interface PolicyCheckArgs {
@@ -70,6 +75,7 @@ export class SpendwallClient {
   readonly failOpen: boolean;
   readonly autoSpawn: boolean;
   private ensureAttempted = false;
+  private ensureInFlight?: Promise<EnsureDaemonResult>;
   private warnedDaemonDown = false;
 
   constructor(opts: SpendwallClientOptions = {}) {
@@ -93,25 +99,47 @@ export class SpendwallClient {
     return code === "ECONNREFUSED" || code === "ENOENT";
   }
 
-  /** Warn once per client instance when failing open on a down daemon. */
+  /** Warn once per client instance when failing open on a down daemon —
+   *  covers raw connection failures and Spendwall-level failures from the
+   *  auto-spawn path (e.g. DaemonSpawnError, SpendwallVersionMismatch). */
   private noteDaemonDown(e: unknown): void {
-    if (this.warnedDaemonDown || !this.isConnFailure(e)) return;
-    this.warnedDaemonDown = true;
-    process.emitWarning(
-      "Spendwall daemon unreachable; failing open — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
-      "SpendwallWarning",
-    );
+    if (this.warnedDaemonDown) return;
+    if (this.isConnFailure(e)) {
+      this.warnedDaemonDown = true;
+      process.emitWarning(
+        "Spendwall daemon unreachable; failing open — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+        "SpendwallWarning",
+      );
+    } else if (e instanceof SpendwallError) {
+      this.warnedDaemonDown = true;
+      process.emitWarning(
+        `Spendwall daemon unavailable; failing open — ${e.message}`,
+        "SpendwallWarning",
+      );
+    }
   }
 
   /** Lazy esbuild-style auto-spawn: one ensure attempt per client instance,
-   *  triggered by the first connection-level failure, then a single retry. */
+   *  triggered by the first connection-level failure, then a single retry.
+   *  Concurrent in-flight requests share the same ensure promise so all of
+   *  them retry after the single spawn instead of failing raw. */
   private async req<T>(method: string, path: string, body?: unknown): Promise<RawResponse<T>> {
     try {
       return await this.reqOnce<T>(method, path, body);
     } catch (e) {
-      if (!this.autoSpawn || this.ensureAttempted || !this.isConnFailure(e)) throw e;
-      this.ensureAttempted = true;
-      await ensureDaemon({ autoSpawn: true, socketPath: this.socketPath });
+      if (!this.autoSpawn || !this.isConnFailure(e)) throw e;
+      if (!this.ensureAttempted) {
+        this.ensureAttempted = true;
+        this.ensureInFlight = ensureDaemon({
+          autoSpawn: true,
+          socketPath: this.socketPath,
+        }).finally(() => {
+          this.ensureInFlight = undefined;
+        });
+      }
+      // The one ensure attempt already settled: don't retry, surface raw.
+      if (!this.ensureInFlight) throw e;
+      await this.ensureInFlight;
       return this.reqOnce<T>(method, path, body);
     }
   }

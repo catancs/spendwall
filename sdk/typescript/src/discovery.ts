@@ -46,7 +46,7 @@ export function parseBearerToken(text: string): string | undefined {
 
 /** Read + parse an auth.toml; any I/O or parse failure resolves to undefined —
  * a config file must never crash client construction. */
-export function readAuthTomlToken(path: string): string | undefined {
+function readAuthTomlToken(path: string): string | undefined {
   try {
     return parseBearerToken(readFileSync(path, "utf8"));
   } catch {

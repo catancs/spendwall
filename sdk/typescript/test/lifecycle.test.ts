@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDaemon } from "../src/lifecycle.js";
@@ -51,6 +51,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const dir = process.argv[process.argv.indexOf("--config-dir") + 1];
 const sock = path.join(dir, "spendwall.sock");
+fs.appendFileSync(path.join(dir, "spawn.count"), "x"); // one byte per process start
 const delayMs = Number(process.env.FAKE_DAEMON_DELAY_MS || "0");
 const apiVersions = JSON.parse(process.env.FAKE_DAEMON_API_VERSIONS || '["v1"]');
 setTimeout(() => process.exit(0), 30000);
@@ -165,6 +166,20 @@ describe("ensureDaemon", () => {
       SpendwallVersionMismatch,
     );
   });
+
+  it("refuses to auto-spawn for a custom socket path (and does not spawn)", async () => {
+    writeFakeDaemon(); // a working binary exists — the guard must fire first
+    process.env.SPENDWALL_SOCKET = join(swDir, "elsewhere", "x.sock");
+    const err = await ensureDaemon({ autoSpawn: true }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(DaemonSpawnError);
+    expect((err as Error).message).toMatch(/custom socket path/);
+    expect((err as Error).message).toMatch(/SPENDWALL_SOCKET/);
+    // The fake daemon writes spawn.count on every start — it must not exist.
+    expect(existsSync(join(swDir, "spawn.count"))).toBe(false);
+  });
 });
 
 describe("SpendwallClient lazy autoSpawn", () => {
@@ -184,6 +199,55 @@ describe("SpendwallClient lazy autoSpawn", () => {
     });
     expect(d.decision).toBe("allowed");
     expect(existsSync(join(swDir, "spendwall.sock"))).toBe(true);
+  });
+
+  it("shares one ensure across concurrent in-flight connection failures", async () => {
+    writeFakeDaemon();
+    const client = new SpendwallClient({
+      socketPath: join(swDir, "spendwall.sock"),
+      bearer: "swk_test",
+      autoSpawn: true,
+      failOpen: false,
+    });
+    const args = {
+      agentId: "a",
+      provider: "openai",
+      model: "gpt-4o",
+      estimatedCostCents: 1,
+    };
+    // Both start before the daemon exists; both must fail over to the same
+    // ensure and then retry — neither may surface a raw ECONNREFUSED/ENOENT.
+    const [d1, d2] = await Promise.all([client.policyCheck(args), client.policyCheck(args)]);
+    expect(d1.decision).toBe("allowed");
+    expect(d2.decision).toBe("allowed");
+    // Exactly one daemon process was spawned for the two failures.
+    expect(readFileSync(join(swDir, "spawn.count"), "utf8")).toBe("x");
+  });
+
+  it("fails open with a warning when auto-spawn itself is broken", async () => {
+    process.env.SPENDWALL_DAEMON_BIN = join(swDir, "no-such-daemon");
+    const spy = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const client = new SpendwallClient({
+        socketPath: join(swDir, "spendwall.sock"),
+        bearer: "swk_test",
+        autoSpawn: true,
+        failOpen: true,
+      });
+      const d = await client.policyCheck({
+        agentId: "a",
+        provider: "openai",
+        model: "gpt-4o",
+        estimatedCostCents: 1,
+      });
+      expect(d.decision).toBe("allowed"); // fail-open held, no throw
+      const messages = spy.mock.calls.map((c) => String(c[0]));
+      expect(
+        messages.some((m) => m.includes("failing open") && m.includes("does not exist")),
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("surfaces DaemonNotRunningError in strict mode without autoSpawn", async () => {
