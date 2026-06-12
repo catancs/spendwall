@@ -1,0 +1,141 @@
+/**
+ * Daemon lifecycle contract: detect → health → reuse-else-spawn.
+ *
+ * Spawning is safe by construction: the daemon holds an exclusive flock on
+ * its PID file and a second start exits 0 ("already running"), so N
+ * concurrent `ensureDaemon` calls yield exactly one daemon.
+ */
+
+import { spawn } from "node:child_process";
+import { existsSync, openSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { delimiter, join } from "node:path";
+import { resolveDir, resolveSocketPath } from "./discovery.js";
+import { DaemonNotRunningError, DaemonSpawnError, SpendwallVersionMismatch } from "./errors.js";
+
+export interface EnsureDaemonOptions {
+  /** Spawn the daemon if missing. Default: $SPENDWALL_AUTOSPAWN (else false). */
+  autoSpawn?: boolean;
+  /** Max wait for a spawned daemon to become healthy. Default 5000 ms. */
+  timeoutMs?: number;
+  /** Socket override; defaults to discovery. */
+  socketPath?: string;
+}
+
+export interface EnsureDaemonResult {
+  /** True when this call spawned the daemon; false = reused a healthy one. */
+  spawned: boolean;
+  daemonVersion: string;
+}
+
+const POLL_INTERVAL_MS = 100;
+const PROBE_TIMEOUT_MS = 1000;
+const DEFAULT_ENSURE_TIMEOUT_MS = 5000;
+
+export function envAutoSpawn(): boolean {
+  const v = process.env.SPENDWALL_AUTOSPAWN;
+  return v === "1" || v === "true";
+}
+
+/** One GET over the UDS; resolves undefined instead of throwing. */
+function probe(socketPath: string, path: string): Promise<unknown | undefined> {
+  return new Promise((resolve) => {
+    const req = httpRequest(
+      { socketPath, method: "GET", path, timeout: PROBE_TIMEOUT_MS },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          if ((res.statusCode ?? 0) !== 200) return resolve(undefined);
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch {
+            resolve(undefined);
+          }
+        });
+        res.on("error", () => resolve(undefined));
+      },
+    );
+    req.on("error", () => resolve(undefined));
+    req.on("timeout", () => req.destroy());
+    req.end();
+  });
+}
+
+interface About {
+  daemon_version?: string;
+  api_versions_supported?: string[];
+}
+
+/** Verify /v1/about advertises v1; returns the daemon version. */
+async function checkAbout(socketPath: string): Promise<string> {
+  const about = (await probe(socketPath, "/v1/about")) as About | undefined;
+  const version = about?.daemon_version ?? "unknown";
+  const supported = about?.api_versions_supported;
+  if (supported !== undefined && !supported.includes("v1")) {
+    throw new SpendwallVersionMismatch(version, "v1");
+  }
+  return version;
+}
+
+export function findDaemonBinary(): string {
+  const env = process.env.SPENDWALL_DAEMON_BIN;
+  if (env && env.length > 0) {
+    if (!existsSync(env)) {
+      throw new DaemonSpawnError(`SPENDWALL_DAEMON_BIN=${env} does not exist`);
+    }
+    return env;
+  }
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir.length === 0) continue;
+    const candidate = join(dir, "spendwall-daemon");
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new DaemonSpawnError(
+    "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN or install spendwall",
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<EnsureDaemonResult> {
+  const socketPath = opts.socketPath ?? resolveSocketPath();
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_ENSURE_TIMEOUT_MS;
+  const autoSpawn = opts.autoSpawn ?? envAutoSpawn();
+
+  if ((await probe(socketPath, "/v1/health")) !== undefined) {
+    return { spawned: false, daemonVersion: await checkAbout(socketPath) };
+  }
+  if (!autoSpawn) throw new DaemonNotRunningError();
+
+  const bin = findDaemonBinary();
+  const dir = resolveDir();
+  const logPath = join(dir, "daemon.log");
+  let logFd: number;
+  try {
+    logFd = openSync(logPath, "a");
+  } catch (e) {
+    throw new DaemonSpawnError(`cannot open ${logPath} for daemon logs`, { cause: e });
+  }
+  const child = spawn(bin, ["--config-dir", dir], {
+    detached: true,
+    stdio: ["ignore", logFd, logFd],
+  });
+  child.on("error", () => {
+    /* surfaced via the health timeout below */
+  });
+  child.unref();
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await probe(socketPath, "/v1/health")) !== undefined) {
+      return { spawned: true, daemonVersion: await checkAbout(socketPath) };
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  throw new DaemonSpawnError(
+    `spendwall-daemon did not become healthy within ${timeoutMs}ms — check ${logPath}`,
+  );
+}

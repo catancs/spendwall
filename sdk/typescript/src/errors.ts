@@ -84,3 +84,20 @@ export class SpendwallVersionMismatch extends SpendwallError {
     );
   }
 }
+
+/** Raised when no healthy daemon is reachable and auto-spawn is not enabled. */
+export class DaemonNotRunningError extends SpendwallError {
+  override name = "DaemonNotRunningError";
+
+  constructor(options: SpendwallErrorOptions = {}) {
+    super(
+      "Spendwall daemon not running — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+      options,
+    );
+  }
+}
+
+/** Raised when auto-spawn could not produce a healthy daemon. */
+export class DaemonSpawnError extends SpendwallError {
+  override name = "DaemonSpawnError";
+}
