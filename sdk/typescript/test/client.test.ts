@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { dirname } from "node:path";
 
 import { SpendwallClient } from "../src/client.js";
 import { ApprovalRequiredError, BlockedError } from "../src/errors.js";
@@ -161,6 +162,12 @@ describe("SpendwallClient", () => {
         body: '{"daemon_version":"0.0.2","api_versions_supported":["v1"]}',
       },
     ]);
+    // Env hygiene: token discovery must not pick up an ambient SPENDWALL_TOKEN
+    // or a real ~/.spendwall/auth.toml — this test asserts "no token sent".
+    const savedToken = process.env.SPENDWALL_TOKEN;
+    const savedDir = process.env.SPENDWALL_DIR;
+    delete process.env.SPENDWALL_TOKEN;
+    process.env.SPENDWALL_DIR = dirname(sock); // fresh tmp dir, no auth.toml
     try {
       const c = new SpendwallClient({ socketPath: sock });
       const info = await c.about();
@@ -172,6 +179,10 @@ describe("SpendwallClient", () => {
       // No bearer token sent for about().
       expect(req.headers["authorization"]).toBeUndefined();
     } finally {
+      if (savedToken === undefined) delete process.env.SPENDWALL_TOKEN;
+      else process.env.SPENDWALL_TOKEN = savedToken;
+      if (savedDir === undefined) delete process.env.SPENDWALL_DIR;
+      else process.env.SPENDWALL_DIR = savedDir;
       await server.close();
     }
   });

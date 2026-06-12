@@ -8,6 +8,11 @@ See `docs/superpowers/specs/2026-04-30-spendwall-design.md` for the full design.
 
 M2 auth implemented. See `docs/superpowers/plans/`.
 
+## Quickstart
+
+New here? **[docs/quickstart.md](docs/quickstart.md)** gets any agent —
+proxy, TypeScript/Python SDK, or MCP — metered in under five minutes.
+
 ## Multi-user / team mode
 
 Spendwall ships with zero auth friction for solo, local use. Auth activates

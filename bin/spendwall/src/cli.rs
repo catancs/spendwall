@@ -41,11 +41,11 @@ impl LsSince {
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum Command {
     Init {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
     },
     Start {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         /// Run the daemon in the foreground with logs to stderr instead of
         /// double-forking. Useful for `spendwall start --foreground` during
@@ -54,21 +54,21 @@ pub enum Command {
         foreground: bool,
     },
     Stop {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
     },
     Status {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
     },
     Panel {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         #[arg(long, default_value_t = false)]
         no_open: bool,
     },
     Doctor {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         /// Probe the local panel `/api/health` and exit 0 (ok) or 1 (unhealthy).
         /// Used as the container HEALTHCHECK; prints nothing but the verdict.
@@ -79,7 +79,7 @@ pub enum Command {
     /// directly — daemon need not be running. Output is a two-column
     /// table sorted by cost descending.
     Ls {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         /// Grouping axis.
         #[arg(long, value_enum, default_value_t = LsBy::App)]
@@ -93,14 +93,14 @@ pub enum Command {
     },
     /// Manage daemon users (requires a running daemon).
     User {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         #[command(subcommand)]
         action: UserAction,
     },
     /// Manage daemon sessions (requires a running daemon).
     Session {
-        #[arg(long, default_value = "~/.spendwall")]
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
         dir: String,
         #[command(subcommand)]
         action: SessionAction,

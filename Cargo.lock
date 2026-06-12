@@ -3057,9 +3057,12 @@ name = "spendwall-mcp-bin"
 version = "0.0.9"
 dependencies = [
  "anyhow",
+ "serde",
  "shellexpand",
  "spendwall-mcp",
+ "tempfile",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]

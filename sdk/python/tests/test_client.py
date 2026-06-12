@@ -17,7 +17,11 @@ from typing import Iterator
 import pytest
 
 from spendwall.client import SpendwallClient
-from spendwall.errors import ApprovalRequiredError, BlockedError
+from spendwall.errors import (
+    ApprovalRequiredError,
+    BlockedError,
+    DaemonNotRunningError,
+)
 
 
 @pytest.fixture
@@ -176,8 +180,7 @@ def test_observe_swallows_connection_error_when_fail_open(short_tmp_path):
 def test_observe_raises_when_fail_open_disabled(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
     c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False)
-    import requests as _requests
-    with pytest.raises(_requests.RequestException):
+    with pytest.raises(DaemonNotRunningError):
         c.observe({"agent_id": "a1"})
 
 
@@ -195,8 +198,7 @@ def test_policy_check_fail_open_returns_allowed_when_daemon_down(short_tmp_path)
 def test_policy_check_raises_when_fail_open_disabled(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
     c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False)
-    import requests as _requests
-    with pytest.raises(_requests.RequestException):
+    with pytest.raises(DaemonNotRunningError):
         c.policy_check(
             agent_id="a1", provider="openai", model="gpt-4o",
             estimated_cost_cents=1,
