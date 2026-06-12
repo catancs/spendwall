@@ -133,7 +133,7 @@ async fn initialize(p: &mut McpProc) {
 }
 
 #[tokio::test]
-async fn mcp_e2e__lists_both_tools() {
+async fn mcp_e2e__lists_tools() {
     let d = TestDaemon::start().await.unwrap();
     let mut p = McpProc::spawn(&d.uds_path, &d.bearer).await;
     initialize(&mut p).await;
@@ -144,6 +144,7 @@ async fn mcp_e2e__lists_both_tools() {
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert!(names.contains(&"get_remaining_budget"), "tools listed: {names:?}");
     assert!(names.contains(&"estimate_cost"), "tools listed: {names:?}");
+    assert!(names.contains(&"request_preapproval"), "tools listed: {names:?}");
 
     drop(p);
     d.shutdown().await;

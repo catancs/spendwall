@@ -7,7 +7,7 @@
 //! the rmcp transport. This keeps the contract identical regardless of
 //! whether the daemon is reachable or not.
 
-use crate::client::{PriceRow, SnapshotClient};
+use crate::client::{PriceRow, ReqApproval, SnapshotClient};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -68,6 +68,35 @@ pub async fn handle_estimate_cost<C: SnapshotClient + ?Sized>(
     Ok(body.to_string())
 }
 
+/// MCP `request_preapproval` tool: ask a human to approve/deny a planned
+/// spend before it happens.
+///
+/// Block until a human approves/denies a pre-approval, or the TTL elapses.
+pub async fn handle_request_preapproval<C: SnapshotClient + ?Sized>(
+    client: &C,
+    agent_id: &str,
+    requested_action: &str,
+    estimated_cost_usd: f64,
+    justification: Option<String>,
+    ttl_seconds: Option<u64>,
+) -> Result<String, ToolError> {
+    // Reject negatives and NaN (NaN fails every ordered comparison).
+    if estimated_cost_usd.is_nan() || estimated_cost_usd < 0.0 {
+        return Err(ToolError::Daemon("estimated_cost_usd must be >= 0".into()));
+    }
+    let cents = (estimated_cost_usd * 100.0).round() as i64;
+    let req = ReqApproval {
+        agent_id: agent_id.to_string(),
+        requested_action: requested_action.to_string(),
+        estimated_cost_cents: cents,
+        justification,
+        ttl_seconds: ttl_seconds.unwrap_or(300),
+    };
+    let out = client.request_approval(req).await.map_err(|e| ToolError::Daemon(e.to_string()))?;
+    let body = serde_json::json!({ "decision": out.decision, "approval_id": out.approval_id });
+    Ok(body.to_string())
+}
+
 /// Ceil-1k pricing: matches `ModelPrice::estimate_cents` semantics in the
 /// config crate. Kept duplicated rather than depending on `spendwall-config`
 /// from the MCP crate, because we want the MCP runtime to be a thin shim
@@ -83,4 +112,20 @@ fn compute_cents(input_tokens: u64, output_tokens: u64, price: PriceRow) -> i64 
     }
     ceil_div_1k(input_tokens, price.input_cents_per_1k)
         + ceil_div_1k(output_tokens, price.output_cents_per_1k)
+}
+
+#[cfg(test)]
+mod preapproval_tests {
+    use super::*;
+    use crate::client::FakeSnapshotClient;
+
+    #[tokio::test]
+    async fn request_preapproval_returns_decision_json() {
+        let client = FakeSnapshotClient::with_approval("granted", "swa_test");
+        let json =
+            handle_request_preapproval(&client, "agent-1", "do thing", 12.50, None, Some(60)).await.unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["decision"], "granted");
+        assert_eq!(v["approval_id"], "swa_test");
+    }
 }

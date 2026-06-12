@@ -10,7 +10,26 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use http_body_util::{BodyExt, Full};
 use hyperlocal::{UnixClientExt, UnixConnector, Uri as UnixUri};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// Pre-approval request payload sent to the daemon's `POST /v1/approvals`
+/// route. Serialized 1:1 to the frozen wire contract.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReqApproval {
+    pub agent_id: String,
+    pub requested_action: String,
+    pub estimated_cost_cents: i64,
+    pub justification: Option<String>,
+    pub ttl_seconds: u64,
+}
+
+/// Outcome returned by `POST /v1/approvals`: a decision plus the approval id.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApprovalOutcome {
+    pub decision: String,
+    pub approval_id: String,
+}
 
 /// Per-1k-token pricing for a (provider, model) pair, as returned by
 /// `/v1/pricing/lookup`. Mirrors `spendwall_config::schema::ModelPrice` but
@@ -30,6 +49,7 @@ pub struct PriceRow {
 pub trait SnapshotClient: Send + Sync {
     async fn snapshot(&self) -> Result<serde_json::Value>;
     async fn lookup_price(&self, provider: &str, model: &str) -> Result<Option<PriceRow>>;
+    async fn request_approval(&self, req: ReqApproval) -> Result<ApprovalOutcome>;
 }
 
 /// Production HTTP-over-UDS client. Cheap to construct; safe to clone (the
@@ -54,6 +74,22 @@ impl UdsSnapshotClient {
             .header("authorization", format!("Bearer {}", self.bearer))
             .body(Full::new(bytes::Bytes::new()))
             .with_context(|| "build GET request")?;
+        let resp =
+            self.client.request(req).await.with_context(|| format!("daemon UDS call to {path_and_query}"))?;
+        let status = resp.status();
+        let body = resp.into_body().collect().await.with_context(|| "read response body")?.to_bytes();
+        Ok((status, body))
+    }
+
+    async fn post(&self, path_and_query: &str, body: Vec<u8>) -> Result<(http::StatusCode, bytes::Bytes)> {
+        let url: hyper::Uri = UnixUri::new(&self.uds_path, path_and_query).into();
+        let req = hyper::Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("authorization", format!("Bearer {}", self.bearer))
+            .header("content-type", "application/json")
+            .body(Full::new(bytes::Bytes::from(body)))
+            .with_context(|| "build POST request")?;
         let resp =
             self.client.request(req).await.with_context(|| format!("daemon UDS call to {path_and_query}"))?;
         let status = resp.status();
@@ -100,6 +136,20 @@ impl SnapshotClient for UdsSnapshotClient {
             output_cents_per_1k: r.output_cents_per_1k,
         }))
     }
+
+    async fn request_approval(&self, req: ReqApproval) -> Result<ApprovalOutcome> {
+        let body = serde_json::to_vec(&req).with_context(|| "serialize approval request")?;
+        let (status, bytes) = self.post("/v1/approvals", body).await?;
+        if !status.is_success() {
+            return Err(anyhow!(
+                "daemon returned {status} for /v1/approvals: {}",
+                String::from_utf8_lossy(&bytes)
+            ));
+        }
+        let out: ApprovalOutcome =
+            serde_json::from_slice(&bytes).with_context(|| "parse /v1/approvals JSON")?;
+        Ok(out)
+    }
 }
 
 /// Minimal percent-encode for query values: only escapes characters outside
@@ -133,6 +183,7 @@ pub struct FakeSnapshotClient {
     snapshot: Option<serde_json::Value>,
     pricing: std::collections::HashMap<(String, String), PriceRow>,
     fail_with: Option<String>,
+    approval_outcome: Option<ApprovalOutcome>,
 }
 
 impl FakeSnapshotClient {
@@ -156,6 +207,16 @@ impl FakeSnapshotClient {
     pub fn failing(msg: &str) -> Self {
         Self { fail_with: Some(msg.to_string()), ..Self::default() }
     }
+
+    pub fn with_approval(decision: &str, approval_id: &str) -> Self {
+        Self {
+            approval_outcome: Some(ApprovalOutcome {
+                decision: decision.into(),
+                approval_id: approval_id.into(),
+            }),
+            ..Self::default()
+        }
+    }
 }
 
 #[async_trait]
@@ -175,5 +236,12 @@ impl SnapshotClient for FakeSnapshotClient {
             return Err(anyhow!(m.clone()));
         }
         Ok(self.pricing.get(&(provider.to_string(), model.to_string())).copied())
+    }
+
+    async fn request_approval(&self, _req: ReqApproval) -> Result<ApprovalOutcome> {
+        if let Some(m) = &self.fail_with {
+            return Err(anyhow!(m.clone()));
+        }
+        self.approval_outcome.clone().ok_or_else(|| anyhow!("no approval outcome configured"))
     }
 }
