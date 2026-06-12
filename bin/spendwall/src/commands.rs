@@ -110,8 +110,9 @@ pub fn start(dir: &str, foreground: bool) -> Result<()> {
     if foreground {
         // Replace the current process with the daemon so logs go straight to
         // the operator's terminal and Ctrl-C terminates the whole thing
-        // cleanly. We `status(0)` immediately after `exec` if it returns —
-        // exec only returns on error.
+        // cleanly. On unix, `exec` only returns on error, which we surface as
+        // an Err; on non-unix we run the daemon as a child and exit with its
+        // status.
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("--config-dir").arg(&dir);
         println!("spendwall-daemon starting in foreground (Ctrl-C to stop)");
@@ -138,14 +139,30 @@ pub fn start(dir: &str, foreground: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn stop(dir: &str) -> Result<()> {
+/// What `spendwall stop` decided to do. Split out (like `status_inner`) so
+/// tests can pin the dead-PID path without observing signals.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// No PID file, or the recorded PID is not alive — nothing signaled.
+    NotRunning,
+    /// SIGTERM sent to the live recorded PID.
+    Signaled(u32),
+}
+
+pub fn stop_inner(dir: &str) -> Result<StopOutcome> {
     let dir = expand(dir);
     let pid_path = dir.join("spendwall.pid");
     if !pid_path.exists() {
-        println!("no daemon running");
-        return Ok(());
+        return Ok(StopOutcome::NotRunning);
     }
     let pid: u32 = std::fs::read_to_string(&pid_path)?.trim().parse()?;
+    // Stale PID content is steady-state now that stop keeps the file (see
+    // below) — never signal a dead PID: claiming "sent SIGTERM" would be
+    // misleading, and the number could have been recycled by an unrelated
+    // process between daemon death and now.
+    if !pid_alive(pid) {
+        return Ok(StopOutcome::NotRunning);
+    }
     #[cfg(unix)]
     // SAFETY: kill(pid, SIGTERM) sends a normal termination signal; no
     // memory or thread invariants are involved.
@@ -157,7 +174,14 @@ pub fn stop(dir: &str) -> Result<()> {
     // an old daemon still holds the lock on its inode would let a new daemon
     // lock a fresh inode → two daemons. Dead-PID content is already handled
     // by the pid_alive() checks on every read side.
-    println!("sent SIGTERM to pid={pid}");
+    Ok(StopOutcome::Signaled(pid))
+}
+
+pub fn stop(dir: &str) -> Result<()> {
+    match stop_inner(dir)? {
+        StopOutcome::NotRunning => println!("no daemon running"),
+        StopOutcome::Signaled(pid) => println!("sent SIGTERM to pid={pid}"),
+    }
     Ok(())
 }
 

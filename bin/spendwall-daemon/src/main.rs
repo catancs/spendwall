@@ -1,7 +1,7 @@
 // `auth_init` lives in the daemon library (`spendwall_daemon::auth_init`) so
 // `spendwall init` (CLI) can call into it; this binary doesn't use it
 // directly today, hence no `use` here.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -23,12 +23,14 @@ fn main() -> Result<()> {
     let _ = spendwall_daemon::runtime::build_subscriber(&cli.log_level);
 
     let dir = PathBuf::from(shellexpand::tilde(&cli.config_dir).into_owned());
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("create config dir {}", dir.display()))?;
 
     // Self-singleton: hold an exclusive flock on spendwall.pid for the whole
     // daemon lifetime. A second start — CLI, SDK auto-spawn, supervisor retry,
     // anything — attaches: it reports the live daemon and exits 0.
-    let _guard = match spendwall_daemon::pid::acquire(&dir)? {
+    let _guard = match spendwall_daemon::pid::acquire(&dir)
+        .with_context(|| format!("lock {}/spendwall.pid", dir.display()))?
+    {
         spendwall_daemon::pid::Acquire::Acquired(g) => g,
         spendwall_daemon::pid::Acquire::AlreadyRunning(pid) => {
             match pid {
