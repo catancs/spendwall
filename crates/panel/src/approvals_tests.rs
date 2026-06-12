@@ -15,6 +15,7 @@ async fn seed_pending(state: &AppState, id: &str) {
         scope_predicate_json: "{}".into(),
         ttl_seconds: 300,
         expires_at: Utc::now() + Duration::seconds(300),
+        valid_for_seconds: 600,
     };
     insert_pending(state.audit.pool(), &row).await.unwrap();
 }
@@ -30,6 +31,7 @@ async fn seed_expired(state: &AppState, id: &str) {
         scope_predicate_json: "{}".into(),
         ttl_seconds: 60,
         expires_at: Utc::now() - Duration::seconds(3540),
+        valid_for_seconds: 600,
     };
     insert_pending(state.audit.pool(), &row).await.unwrap();
 }

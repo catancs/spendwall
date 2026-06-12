@@ -487,6 +487,7 @@ async fn approval_required_grants_within_ttl_then_forwards() {
                     &pool_for_grant,
                     &id,
                     spendwall_audit::approvals::ResolveAction::Granted,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -529,6 +530,7 @@ async fn approval_required_denied_returns_402() {
                     &pool_for_deny,
                     &id,
                     spendwall_audit::approvals::ResolveAction::Denied,
+                    None,
                 )
                 .await
                 .unwrap();

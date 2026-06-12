@@ -49,6 +49,7 @@ pub async fn create_and_wait(
         justification,
         scope_predicate_json,
         ttl_seconds: ttl.as_secs() as i64,
+        valid_for_seconds: 3600,
         expires_at: Utc::now() + ChronoDuration::from_std(ttl)?,
     };
     insert_pending(pool, &row).await?;

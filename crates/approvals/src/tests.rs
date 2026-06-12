@@ -59,7 +59,7 @@ async fn unblocks_granted_when_human_resolves() {
     loop {
         let pending = list_pending(&pool).await.unwrap();
         if let Some(row) = pending.first() {
-            mark_resolved(&pool, &row.id, ResolveAction::Granted).await.unwrap();
+            mark_resolved(&pool, &row.id, ResolveAction::Granted, None).await.unwrap();
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -85,7 +85,7 @@ async fn unblocks_denied_when_human_resolves() {
     loop {
         let pending = list_pending(&pool).await.unwrap();
         if let Some(row) = pending.first() {
-            mark_resolved(&pool, &row.id, ResolveAction::Denied).await.unwrap();
+            mark_resolved(&pool, &row.id, ResolveAction::Denied, None).await.unwrap();
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

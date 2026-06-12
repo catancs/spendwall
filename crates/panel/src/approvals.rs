@@ -82,7 +82,7 @@ pub async fn post_resolve(
         ResolveAction::Granted => "granted",
         ResolveAction::Denied => "denied",
     };
-    if let Err(e) = mark_resolved(s.audit.pool(), &id, action).await {
+    if let Err(e) = mark_resolved(s.audit.pool(), &id, action, None).await {
         tracing::error!("mark_resolved: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, "audit error").into_response();
     }
