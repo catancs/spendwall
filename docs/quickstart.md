@@ -34,7 +34,10 @@ Open the panel — every request shows up in the ledger.
 ## 2. TypeScript SDK
 
 ```bash
-npm install @spendwall/client   # (local checkout: npm install ./sdk/typescript)
+npm install @spendwall/client
+# local checkout: build first, then install the folder
+#   npm --prefix sdk/typescript install && npm --prefix sdk/typescript run build
+#   npm install ./sdk/typescript
 ```
 
 ```ts

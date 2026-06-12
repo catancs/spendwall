@@ -167,6 +167,19 @@ def test_timeout_points_at_daemon_log(sw_dir, monkeypatch):
         ensure_daemon(auto_spawn=True, timeout_seconds=0.8)
 
 
+def test_autospawn_refuses_custom_socket(sw_dir, monkeypatch):
+    # Guard mirrors the TypeScript SDK: the daemon binds only
+    # $SPENDWALL_DIR/spendwall.sock, so auto-spawn for a custom socket would
+    # start a daemon we can never reach. Must fail fast without spawning.
+    write_fake_daemon(sw_dir, monkeypatch)
+    custom = os.path.join(sw_dir, "elsewhere.sock")
+    with pytest.raises(DaemonSpawnError, match="custom socket path"):
+        ensure_daemon(auto_spawn=True, socket_path=custom)
+    # No spawn happened: ensure_daemon creates daemon.log just before Popen,
+    # so its absence proves the guard fired first.
+    assert not os.path.exists(os.path.join(sw_dir, "daemon.log"))
+
+
 def test_missing_daemon_bin_fails_fast(sw_dir, monkeypatch):
     monkeypatch.setenv("SPENDWALL_DAEMON_BIN", os.path.join(sw_dir, "nope"))
     with pytest.raises(DaemonSpawnError):

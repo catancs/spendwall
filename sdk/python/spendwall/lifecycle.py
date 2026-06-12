@@ -90,8 +90,20 @@ def ensure_daemon(
         if not auto_spawn:
             raise DaemonNotRunningError()
 
-        binary = find_daemon_binary()
+        # Auto-spawn only works for the default socket: the daemon binds
+        # $SPENDWALL_DIR/spendwall.sock and never reads SPENDWALL_SOCKET, so
+        # spawning for a custom socket would start a daemon we then can't
+        # reach. Mirrors the TypeScript SDK's guard.
         config_dir = resolve_dir()
+        bound_socket = os.path.join(config_dir, "spendwall.sock")
+        if sock != bound_socket:
+            raise DaemonSpawnError(
+                f"cannot auto-spawn for a custom socket path ({sock}) — the daemon "
+                f"binds $SPENDWALL_DIR/spendwall.sock ({bound_socket}); unset "
+                "SPENDWALL_SOCKET or align SPENDWALL_DIR"
+            )
+
+        binary = find_daemon_binary()
         os.makedirs(config_dir, exist_ok=True)
         log_path = os.path.join(config_dir, "daemon.log")
         with open(log_path, "ab") as log:
