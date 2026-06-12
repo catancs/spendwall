@@ -172,6 +172,15 @@ impl TestDaemon {
             users: UserStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             min_password_len: 12,
+            pool: pool.clone(),
+            events: PanelEventSender::new(),
+            // No transports → approval alerts fire (spawn-detached) but deliver
+            // to no one, keeping integration tests hermetic.
+            alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+                Vec::new(),
+                pool.clone(),
+                spendwall_alerts::DispatcherConfig::default(),
+            )),
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();
