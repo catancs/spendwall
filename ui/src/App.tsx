@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchAuthCheck, fetchPeriodTotal } from "./api";
+import { Approvals } from "./Approvals";
 
 export function App() {
   const [mode, setMode] = useState<string>("loading");
@@ -15,9 +16,13 @@ export function App() {
   return (
     <div style={{ fontFamily: "system-ui", padding: 24 }}>
       <h1>Spendwall</h1>
-      <p>Auth mode: <strong>{mode}</strong></p>
-      <p>Last 60 minutes: <strong>${(total / 100).toFixed(2)}</strong></p>
-      <p>Zero events yet — once instrumented agents run, they will appear here.</p>
+      <p>
+        Auth mode: <strong>{mode}</strong>
+      </p>
+      <p>
+        Last 60 minutes: <strong>${(total / 100).toFixed(2)}</strong>
+      </p>
+      <Approvals />
     </div>
   );
 }
