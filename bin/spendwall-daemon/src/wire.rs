@@ -282,7 +282,7 @@ async fn run_until(
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer,
         anthropic_count_cfg,
-        alerts,
+        alerts: alerts.clone(),
         fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
@@ -331,6 +331,9 @@ async fn run_until(
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         min_password_len: cfg.auth.min_password_len,
+        pool: pool.clone(),
+        events: panel_events.clone(),
+        alerts: alerts.clone(),
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();

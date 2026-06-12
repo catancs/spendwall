@@ -26,6 +26,13 @@ async fn uds_listener_creates_socket_with_0600_mode() {
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
         min_password_len: 12,
+        pool: pool.clone(),
+        events: spendwall_panel::PanelEventSender::new(),
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            vec![],
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -72,6 +79,13 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
         min_password_len: 12,
+        pool: pool.clone(),
+        events: spendwall_panel::PanelEventSender::new(),
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            vec![],
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -128,6 +142,13 @@ async fn user_create_and_list_over_uds_requires_bearer() {
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
         min_password_len: 12,
+        pool: pool.clone(),
+        events: spendwall_panel::PanelEventSender::new(),
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            vec![],
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -207,6 +228,13 @@ async fn make_uds_harness() -> (
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), 86400),
         min_password_len: 12,
+        pool: pool.clone(),
+        events: spendwall_panel::PanelEventSender::new(),
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            vec![],
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
     };
     std::mem::forget(dir); // keep tempdir alive for the lifetime of the test
     let app = build_router(state);
