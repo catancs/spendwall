@@ -25,10 +25,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let uds_path = discovery::resolve_socket();
-    let bearer = discovery::resolve_token().context(
-        "no Spendwall token found — set SPENDWALL_BEARER or SPENDWALL_TOKEN, \
-        or run `spendwall init` so ~/.spendwall/auth.toml exists",
-    )?;
+    let bearer = discovery::resolve_token().with_context(|| {
+        format!(
+            "no Spendwall token found — set SPENDWALL_BEARER or SPENDWALL_TOKEN, \
+             or run `spendwall init` so {} exists (path honors SPENDWALL_DIR)",
+            discovery::resolve_dir().join("auth.toml").display()
+        )
+    })?;
     let agent = std::env::var("SPENDWALL_AGENT").unwrap_or_else(|_| "mcp-agent".to_string());
     spendwall_mcp::server::run_stdio(uds_path, bearer, agent).await
 }
