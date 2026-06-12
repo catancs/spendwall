@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(name = "spendwall-daemon", version)]
 struct Cli {
-    #[arg(long, default_value = "~/.spendwall")]
+    #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
     config_dir: String,
     #[arg(long, default_value = "info")]
     log_level: String,
@@ -24,6 +24,20 @@ fn main() -> Result<()> {
 
     let dir = PathBuf::from(shellexpand::tilde(&cli.config_dir).into_owned());
     std::fs::create_dir_all(&dir)?;
+
+    // Self-singleton: hold an exclusive flock on spendwall.pid for the whole
+    // daemon lifetime. A second start — CLI, SDK auto-spawn, supervisor retry,
+    // anything — attaches: it reports the live daemon and exits 0.
+    let _guard = match spendwall_daemon::pid::acquire(&dir)? {
+        spendwall_daemon::pid::Acquire::Acquired(g) => g,
+        spendwall_daemon::pid::Acquire::AlreadyRunning(pid) => {
+            match pid {
+                Some(p) => eprintln!("spendwall-daemon already running (pid {p})"),
+                None => eprintln!("spendwall-daemon already running"),
+            }
+            return Ok(());
+        }
+    };
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(spendwall_daemon::wire::run(dir))

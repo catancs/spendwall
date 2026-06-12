@@ -114,9 +114,6 @@ pub fn start(dir: &str, foreground: bool) -> Result<()> {
         // exec only returns on error.
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("--config-dir").arg(&dir);
-        // Best-effort PID file: we write our own pid since exec keeps it.
-        // Cleanup happens in `stop`.
-        std::fs::write(&pid_path, std::process::id().to_string())?;
         println!("spendwall-daemon starting in foreground (Ctrl-C to stop)");
         #[cfg(unix)]
         {
@@ -137,7 +134,6 @@ pub fn start(dir: &str, foreground: bool) -> Result<()> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-    std::fs::write(&pid_path, child.id().to_string())?;
     println!("spendwall-daemon started (pid={})", child.id());
     Ok(())
 }
@@ -156,7 +152,11 @@ pub fn stop(dir: &str) -> Result<()> {
     unsafe {
         libc::kill(pid as i32, libc::SIGTERM);
     }
-    let _ = std::fs::remove_file(&pid_path);
+    // Deliberately do NOT remove the PID file: the daemon's flock — not the
+    // file's existence — is the source of truth, and deleting the path while
+    // an old daemon still holds the lock on its inode would let a new daemon
+    // lock a fresh inode → two daemons. Dead-PID content is already handled
+    // by the pid_alive() checks on every read side.
     println!("sent SIGTERM to pid={pid}");
     Ok(())
 }
