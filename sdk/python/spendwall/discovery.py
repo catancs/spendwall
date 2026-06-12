@@ -70,6 +70,11 @@ def resolve_token() -> Optional[str]:
     return read_auth_toml_token(os.path.join(resolve_dir(), "auth.toml"))
 
 
+def env_auto_spawn() -> bool:
+    """True when ``SPENDWALL_AUTOSPAWN`` opts in to auto-spawn ("1"/"true")."""
+    return os.environ.get("SPENDWALL_AUTOSPAWN", "") in ("1", "true")
+
+
 _warned_no_token = False
 
 

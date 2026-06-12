@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import threading
 import warnings
 from typing import Any, Optional
 from urllib.parse import quote
@@ -10,12 +10,18 @@ from urllib.parse import quote
 import requests
 import requests_unixsocket
 
-from spendwall.discovery import resolve_socket_path, resolve_token, warn_no_token_once
-from spendwall.errors import ApprovalRequiredError, BlockedError, DaemonNotRunningError
-
-
-def _env_auto_spawn() -> bool:
-    return os.environ.get("SPENDWALL_AUTOSPAWN", "") in ("1", "true")
+from spendwall.discovery import (
+    env_auto_spawn,
+    resolve_socket_path,
+    resolve_token,
+    warn_no_token_once,
+)
+from spendwall.errors import (
+    ApprovalRequiredError,
+    BlockedError,
+    DaemonNotRunningError,
+    SpendwallError,
+)
 
 
 class SpendwallClient:
@@ -46,8 +52,9 @@ class SpendwallClient:
             warn_no_token_once()
         self.timeout_seconds = timeout_seconds
         self.fail_open = fail_open
-        self.auto_spawn = _env_auto_spawn() if auto_spawn is None else auto_spawn
+        self.auto_spawn = env_auto_spawn() if auto_spawn is None else auto_spawn
         self._ensure_attempted = False
+        self._ensure_lock = threading.Lock()
         self._warned_daemon_down = False
         self._session = requests_unixsocket.Session()
         self._base = f"http+unix://{quote(self.socket_path, safe='')}"
@@ -81,12 +88,16 @@ class SpendwallClient:
         try:
             return self._session.post(f"{self._base}{path}", **kwargs)
         except requests.exceptions.ConnectionError:
-            if not self.auto_spawn or self._ensure_attempted:
+            if not self.auto_spawn:
                 raise
-            self._ensure_attempted = True
-            from spendwall.lifecycle import ensure_daemon
+            # One ensure per client instance. Concurrent losers block on the
+            # lock until the winner's ensure finishes, then retry the POST.
+            with self._ensure_lock:
+                if not self._ensure_attempted:
+                    self._ensure_attempted = True
+                    from spendwall.lifecycle import ensure_daemon
 
-            ensure_daemon(auto_spawn=True, socket_path=self.socket_path)
+                    ensure_daemon(auto_spawn=True, socket_path=self.socket_path)
             return self._session.post(f"{self._base}{path}", **kwargs)
 
     def policy_check(
@@ -114,6 +125,14 @@ class SpendwallClient:
                 self._note_daemon_down()
                 return {"decision": "allowed", "alert_caps": []}
             raise DaemonNotRunningError() from e
+        except SpendwallError:
+            # Auto-spawn failures (DaemonSpawnError, SpendwallVersionMismatch)
+            # surface here via _post; fail-open MUST swallow them too — a
+            # broken spawn path must never bring down a user agent.
+            if self.fail_open:
+                self._note_daemon_down()
+                return {"decision": "allowed", "alert_caps": []}
+            raise
         except (requests.RequestException, ValueError):
             if self.fail_open:
                 return {"decision": "allowed", "alert_caps": []}
@@ -141,6 +160,12 @@ class SpendwallClient:
                 self._note_daemon_down()
                 return
             raise DaemonNotRunningError() from e
+        except SpendwallError:
+            # Auto-spawn failures (see policy_check): fail-open drops the event.
+            if self.fail_open:
+                self._note_daemon_down()
+                return
+            raise
         except requests.RequestException:
             if not self.fail_open:
                 raise

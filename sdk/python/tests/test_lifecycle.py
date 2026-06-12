@@ -13,6 +13,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +29,7 @@ from spendwall.errors import (
 )
 from spendwall.lifecycle import ensure_daemon
 
-FAKE_DAEMON = '''#!/usr/bin/env python3
+FAKE_DAEMON = '''
 import json, os, socket, sys, threading, time
 
 dir_idx = sys.argv.index("--config-dir")
@@ -111,7 +112,9 @@ def sw_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 def write_fake_daemon(sw_dir: str, monkeypatch: pytest.MonkeyPatch) -> str:
     bin_path = os.path.join(sw_dir, "fake-spendwall-daemon")
     with open(bin_path, "w", encoding="utf-8") as f:
-        f.write(FAKE_DAEMON)
+        # Pin the shebang to the test interpreter, not whatever python3 is
+        # ambient on PATH.
+        f.write(f"#!{sys.executable}{FAKE_DAEMON}")
     os.chmod(bin_path, os.stat(bin_path).st_mode | stat.S_IXUSR)
     monkeypatch.setenv("SPENDWALL_DAEMON_BIN", bin_path)
     return bin_path
@@ -130,6 +133,7 @@ def test_reuses_healthy_daemon(sw_dir, monkeypatch):
         assert r["daemon_version"] == "9.9.9"
     finally:
         proc.terminate()
+        proc.wait(timeout=5)
 
 
 def test_raises_daemon_not_running_without_autospawn(sw_dir):
@@ -211,6 +215,60 @@ def test_client_strict_raises_daemon_not_running(sw_dir):
         fail_open=False,
     )
     with pytest.raises(DaemonNotRunningError):
+        client.policy_check(
+            agent_id="a", provider="openai", model="gpt-4o", estimated_cost_cents=1
+        )
+
+
+def test_fail_open_survives_broken_autospawn(sw_dir, monkeypatch):
+    """A broken auto-spawn path (DaemonSpawnError) must not crash a fail-open
+    client — the documented "MUST NOT bring down user agents" guarantee."""
+    monkeypatch.setenv("SPENDWALL_DAEMON_BIN", os.path.join(sw_dir, "nope"))
+    client = SpendwallClient(
+        socket_path=os.path.join(sw_dir, "spendwall.sock"),
+        bearer="swk_test",
+        auto_spawn=True,
+        fail_open=True,
+    )
+    d = client.policy_check(
+        agent_id="a", provider="openai", model="gpt-4o", estimated_cost_cents=1
+    )
+    assert d == {"decision": "allowed", "alert_caps": []}
+    assert (
+        client.observe(
+            {"agent_id": "a", "provider": "openai", "outcome": "success"}
+        )
+        is None
+    )
+
+
+def test_fail_open_observe_first_survives_broken_autospawn(sw_dir, monkeypatch):
+    """Same guarantee when observe() is the call that triggers the ensure."""
+    monkeypatch.setenv("SPENDWALL_DAEMON_BIN", os.path.join(sw_dir, "nope"))
+    client = SpendwallClient(
+        socket_path=os.path.join(sw_dir, "spendwall.sock"),
+        bearer="swk_test",
+        auto_spawn=True,
+        fail_open=True,
+    )
+    assert (
+        client.observe(
+            {"agent_id": "a", "provider": "openai", "outcome": "success"}
+        )
+        is None
+    )
+
+
+def test_strict_broken_autospawn_raises_spawn_error(sw_dir, monkeypatch):
+    """Strict clients keep the informative DaemonSpawnError."""
+    monkeypatch.setenv("SPENDWALL_DAEMON_BIN", os.path.join(sw_dir, "nope"))
+    client = SpendwallClient(
+        socket_path=os.path.join(sw_dir, "spendwall.sock"),
+        bearer="swk_test",
+        auto_spawn=True,
+        fail_open=False,
+    )
+    with pytest.raises(DaemonSpawnError):
         client.policy_check(
             agent_id="a", provider="openai", model="gpt-4o", estimated_cost_cents=1
         )

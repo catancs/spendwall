@@ -33,8 +33,9 @@ class ApprovalRequiredError(SpendwallError):
 
 
 class SpendwallVersionMismatch(SpendwallError):
-    """Raised once when the daemon's API version does not match the SDK's.
-    SDK falls back to fail-open `observe` mode for the rest of the process."""
+    """Raised when the daemon's ``/v1/about`` does not advertise the API
+    version this SDK speaks (v1). Surfaces from ``ensure_daemon``; clients
+    constructed with ``fail_open=True`` swallow it like any daemon failure."""
 
 
 class DaemonNotRunningError(SpendwallError):

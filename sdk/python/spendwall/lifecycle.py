@@ -7,6 +7,7 @@ PID file and a second start exits 0 ("already running"), so N concurrent
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from urllib.parse import quote
 import requests
 import requests_unixsocket
 
-from spendwall.discovery import resolve_dir, resolve_socket_path
+from spendwall.discovery import env_auto_spawn, resolve_dir, resolve_socket_path
 from spendwall.errors import (
     DaemonNotRunningError,
     DaemonSpawnError,
@@ -28,9 +29,9 @@ _POLL_INTERVAL_SECONDS = 0.1
 _PROBE_TIMEOUT_SECONDS = 1.0
 DEFAULT_ENSURE_TIMEOUT_SECONDS = 5.0
 
-
-def _env_auto_spawn() -> bool:
-    return os.environ.get("SPENDWALL_AUTOSPAWN", "") in ("1", "true")
+# Spawned daemons outlive us (start_new_session=True); keep the Popen handles
+# referenced so GC never warns about a discarded running subprocess.
+_SPAWNED: list[subprocess.Popen] = []
 
 
 def _probe(session: requests.Session, base: str, path: str) -> Optional[dict[str, Any]]:
@@ -80,33 +81,34 @@ def ensure_daemon(
     ``{"spawned": bool, "daemon_version": str}``."""
     sock = socket_path or resolve_socket_path()
     if auto_spawn is None:
-        auto_spawn = _env_auto_spawn()
-    session = requests_unixsocket.Session()
+        auto_spawn = env_auto_spawn()
     base = f"http+unix://{quote(sock, safe='')}"
 
-    if _probe(session, base, "/v1/health") is not None:
-        return {"spawned": False, "daemon_version": _check_about(session, base)}
-    if not auto_spawn:
-        raise DaemonNotRunningError()
-
-    binary = find_daemon_binary()
-    config_dir = resolve_dir()
-    os.makedirs(config_dir, exist_ok=True)
-    log_path = os.path.join(config_dir, "daemon.log")
-    with open(log_path, "ab") as log:
-        subprocess.Popen(
-            [binary, "--config-dir", config_dir],
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=log,
-            start_new_session=True,
-        )
-
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
+    with contextlib.closing(requests_unixsocket.Session()) as session:
         if _probe(session, base, "/v1/health") is not None:
-            return {"spawned": True, "daemon_version": _check_about(session, base)}
-        time.sleep(_POLL_INTERVAL_SECONDS)
+            return {"spawned": False, "daemon_version": _check_about(session, base)}
+        if not auto_spawn:
+            raise DaemonNotRunningError()
+
+        binary = find_daemon_binary()
+        config_dir = resolve_dir()
+        os.makedirs(config_dir, exist_ok=True)
+        log_path = os.path.join(config_dir, "daemon.log")
+        with open(log_path, "ab") as log:
+            proc = subprocess.Popen(
+                [binary, "--config-dir", config_dir],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+        _SPAWNED.append(proc)
+
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            if _probe(session, base, "/v1/health") is not None:
+                return {"spawned": True, "daemon_version": _check_about(session, base)}
+            time.sleep(_POLL_INTERVAL_SECONDS)
     raise DaemonSpawnError(
         f"spendwall-daemon did not become healthy within {timeout_seconds}s "
         f"— check {log_path}"
