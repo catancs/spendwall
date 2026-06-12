@@ -18,8 +18,14 @@ async fn times_out_when_no_human_resolves() {
     let events = PanelEventSender::new();
     let agent = AgentId::parse("test-agent").unwrap();
     let (id, outcome) = create_and_wait(
-        &pool, &agent, "do thing", 1000, None, "{}".into(),
-        Duration::from_millis(300), &events,
+        &pool,
+        &agent,
+        "do thing",
+        1000,
+        None,
+        "{}".into(),
+        Duration::from_millis(300),
+        &events,
     )
     .await
     .unwrap();
@@ -37,8 +43,14 @@ async fn unblocks_granted_when_human_resolves() {
     let handle = tokio::spawn(async move {
         let agent = AgentId::parse("test-agent").unwrap();
         create_and_wait(
-            &pool2, &agent, "do thing", 1000, Some("because".into()),
-            "{}".into(), Duration::from_secs(5), &events2,
+            &pool2,
+            &agent,
+            "do thing",
+            1000,
+            Some("because".into()),
+            "{}".into(),
+            Duration::from_secs(5),
+            &events2,
         )
         .await
     });
@@ -66,11 +78,8 @@ async fn unblocks_denied_when_human_resolves() {
     let events2 = events.clone();
     let handle = tokio::spawn(async move {
         let agent = AgentId::parse("test-agent").unwrap();
-        create_and_wait(
-            &pool2, &agent, "do thing", 1000, None, "{}".into(),
-            Duration::from_secs(5), &events2,
-        )
-        .await
+        create_and_wait(&pool2, &agent, "do thing", 1000, None, "{}".into(), Duration::from_secs(5), &events2)
+            .await
     });
 
     loop {
