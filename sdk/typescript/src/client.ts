@@ -13,7 +13,14 @@
  */
 
 import { request as httpRequest, type IncomingMessage } from "node:http";
-import { ApprovalRequiredError, BlockedError } from "./errors.js";
+import {
+  ApprovalRequiredError,
+  BlockedError,
+  DaemonNotRunningError,
+  SpendwallError,
+} from "./errors.js";
+import { resolveSocketPath, resolveToken, warnNoTokenOnce } from "./discovery.js";
+import { ensureDaemon, envAutoSpawn, type EnsureDaemonResult } from "./lifecycle.js";
 
 /** Arguments to {@link SpendwallClient.policyCheck}. */
 export interface PolicyCheckArgs {
@@ -49,6 +56,9 @@ export interface SpendwallClientOptions {
   timeoutSeconds?: number;
   /** When true (default), transport errors yield synthetic-allowed responses instead of throwing. */
   failOpen?: boolean;
+  /** When true, lazily spawn the daemon on the first connection failure
+   *  (once per client). Defaults to $SPENDWALL_AUTOSPAWN. */
+  autoSpawn?: boolean;
 }
 
 interface RawResponse<T> {
@@ -58,22 +68,21 @@ interface RawResponse<T> {
 
 const DEFAULT_TIMEOUT_MS = 2000;
 
-function defaultSocketPath(): string {
-  const env = process.env.SPENDWALL_SOCKET;
-  if (env && env.length > 0) return env;
-  const home = process.env.HOME ?? "";
-  return `${home}/.spendwall/spendwall.sock`;
-}
-
 export class SpendwallClient {
   readonly socketPath: string;
   readonly bearer?: string;
   readonly timeoutMs: number;
   readonly failOpen: boolean;
+  readonly autoSpawn: boolean;
+  private ensureAttempted = false;
+  private ensureInFlight?: Promise<EnsureDaemonResult>;
+  private warnedDaemonDown = false;
 
   constructor(opts: SpendwallClientOptions = {}) {
-    this.socketPath = opts.socketPath ?? defaultSocketPath();
-    this.bearer = opts.bearer ?? process.env.SPENDWALL_TOKEN;
+    this.socketPath = opts.socketPath ?? resolveSocketPath();
+    const bearer = opts.bearer ?? resolveToken();
+    if (bearer === undefined) warnNoTokenOnce();
+    this.bearer = bearer;
     if (typeof opts.timeoutMs === "number") {
       this.timeoutMs = opts.timeoutMs;
     } else if (typeof opts.timeoutSeconds === "number") {
@@ -82,9 +91,60 @@ export class SpendwallClient {
       this.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
     this.failOpen = opts.failOpen ?? true;
+    this.autoSpawn = opts.autoSpawn ?? envAutoSpawn();
   }
 
-  private req<T>(method: string, path: string, body?: unknown): Promise<RawResponse<T>> {
+  private isConnFailure(e: unknown): boolean {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code;
+    return code === "ECONNREFUSED" || code === "ENOENT";
+  }
+
+  /** Warn once per client instance when failing open on a down daemon —
+   *  covers raw connection failures and Spendwall-level failures from the
+   *  auto-spawn path (e.g. DaemonSpawnError, SpendwallVersionMismatch). */
+  private noteDaemonDown(e: unknown): void {
+    if (this.warnedDaemonDown) return;
+    if (this.isConnFailure(e)) {
+      this.warnedDaemonDown = true;
+      process.emitWarning(
+        "Spendwall daemon unreachable; failing open — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+        "SpendwallWarning",
+      );
+    } else if (e instanceof SpendwallError) {
+      this.warnedDaemonDown = true;
+      process.emitWarning(
+        `Spendwall daemon unavailable; failing open — ${e.message}`,
+        "SpendwallWarning",
+      );
+    }
+  }
+
+  /** Lazy esbuild-style auto-spawn: one ensure attempt per client instance,
+   *  triggered by the first connection-level failure, then a single retry.
+   *  Concurrent in-flight requests share the same ensure promise so all of
+   *  them retry after the single spawn instead of failing raw. */
+  private async req<T>(method: string, path: string, body?: unknown): Promise<RawResponse<T>> {
+    try {
+      return await this.reqOnce<T>(method, path, body);
+    } catch (e) {
+      if (!this.autoSpawn || !this.isConnFailure(e)) throw e;
+      if (!this.ensureAttempted) {
+        this.ensureAttempted = true;
+        this.ensureInFlight = ensureDaemon({
+          autoSpawn: true,
+          socketPath: this.socketPath,
+        }).finally(() => {
+          this.ensureInFlight = undefined;
+        });
+      }
+      // The one ensure attempt already settled: don't retry, surface raw.
+      if (!this.ensureInFlight) throw e;
+      await this.ensureInFlight;
+      return this.reqOnce<T>(method, path, body);
+    }
+  }
+
+  private reqOnce<T>(method: string, path: string, body?: unknown): Promise<RawResponse<T>> {
     return new Promise<RawResponse<T>>((resolve, reject) => {
       let payload: string | undefined;
       if (body !== undefined && body !== null) {
@@ -155,7 +215,11 @@ export class SpendwallClient {
       });
       return data;
     } catch (e) {
-      if (this.failOpen) return { decision: "allowed", alert_caps: [] };
+      if (this.failOpen) {
+        this.noteDaemonDown(e);
+        return { decision: "allowed", alert_caps: [] };
+      }
+      if (this.isConnFailure(e)) throw new DaemonNotRunningError({ cause: e });
       throw e;
     }
   }
@@ -184,7 +248,12 @@ export class SpendwallClient {
     try {
       await this.req<unknown>("POST", "/v1/spend/observe", event);
     } catch (e) {
-      if (!this.failOpen) throw e;
+      if (this.failOpen) {
+        this.noteDaemonDown(e);
+        return;
+      }
+      if (this.isConnFailure(e)) throw new DaemonNotRunningError({ cause: e });
+      throw e;
     }
   }
 
