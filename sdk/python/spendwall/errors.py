@@ -35,3 +35,17 @@ class ApprovalRequiredError(SpendwallError):
 class SpendwallVersionMismatch(SpendwallError):
     """Raised once when the daemon's API version does not match the SDK's.
     SDK falls back to fail-open `observe` mode for the rest of the process."""
+
+
+class DaemonNotRunningError(SpendwallError):
+    """No healthy daemon reachable and auto-spawn is not enabled."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Spendwall daemon not running — run `spendwall start` "
+            "(or set SPENDWALL_AUTOSPAWN=1)"
+        )
+
+
+class DaemonSpawnError(SpendwallError):
+    """Auto-spawn could not produce a healthy daemon."""
