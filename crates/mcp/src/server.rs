@@ -1,11 +1,13 @@
-//! rmcp `ServerHandler` implementation that exposes the read-only Spendwall
-//! tools (`get_remaining_budget`, `estimate_cost`) over MCP JSON-RPC stdio.
+//! rmcp `ServerHandler` implementation that exposes the Spendwall MCP tools
+//! over JSON-RPC stdio: `get_remaining_budget` and `estimate_cost` (read-only
+//! snapshots), plus `request_preapproval` — a BLOCKING human-in-the-loop spend
+//! approval request that holds until a human resolves it in the panel.
 //!
 //! Implementation note: this uses the **manual** `ServerHandler` impl rather
 //! than rmcp 0.1's `#[tool]` proc macros. Reasons:
 //! 1. The macro pipeline depends on `schemars` derives + a specific param
-//!    encoding (`#[tool(param)]` extracting top-level kwargs); for two
-//!    tools it's less code to write the input schema as a literal
+//!    encoding (`#[tool(param)]` extracting top-level kwargs); for this
+//!    handful of tools it's less code to write the input schema as a literal
 //!    `serde_json::json!{}` and dispatch by name.
 //! 2. The manual route keeps `client::SnapshotClient` trait-object-friendly
 //!    so the integration e2e can swap in a fake — macro-generated
@@ -182,9 +184,11 @@ impl ServerHandler for SpendwallMcpService {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             instructions: Some(
-                "Read-only Spendwall tools. Use get_remaining_budget before \
-                spending; use estimate_cost to predict the cost of a model \
-                call from token counts."
+                "Spendwall cost-control tools. Use get_remaining_budget before \
+                spending and estimate_cost to predict a model call's cost from \
+                token counts (both read-only). Use request_preapproval to ask a \
+                human to approve a planned spend before incurring it — it BLOCKS \
+                until the human approves or denies, or it times out."
                     .into(),
             ),
             ..ServerInfo::default()
