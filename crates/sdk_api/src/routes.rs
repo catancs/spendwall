@@ -335,7 +335,11 @@ async fn create_approval(
     // Nothing consumes a grant in v1, so store a permissive ("{}") scope.
     let scope_json =
         serde_json::to_string(&spendwall_core::ScopePredicate::default()).unwrap_or_else(|_| "{}".into());
-    let ttl = std::time::Duration::from_secs(req.ttl_seconds);
+    // Clamp the caller-supplied TTL so one request can't pin a held task for an
+    // unreasonable span. The proxy path uses a server-fixed TTL; this route
+    // trusts a local caller but still bounds it. 1h is generous for a
+    // human-in-the-loop approval.
+    let ttl = std::time::Duration::from_secs(req.ttl_seconds.min(3600));
 
     match spendwall_approvals::create_and_wait(
         &s.pool,

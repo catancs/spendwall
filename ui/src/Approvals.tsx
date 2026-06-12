@@ -22,7 +22,13 @@ export function Approvals() {
 
   const act = async (id: string, action: "granted" | "denied") => {
     setRows((rs) => rs.filter((r) => r.id !== id)); // optimistic remove
-    await resolveApproval(id, action);
+    try {
+      await resolveApproval(id, action);
+    } catch {
+      // Resolve failed — re-fetch to restore the row we optimistically removed.
+      refresh();
+      return;
+    }
     refresh();
   };
 

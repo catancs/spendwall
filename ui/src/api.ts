@@ -31,9 +31,12 @@ export async function resolveApproval(
   reason?: string,
 ): Promise<void> {
   const { csrf_token } = await fetchAuthCheck();
-  await fetch(`/api/approvals/${encodeURIComponent(id)}/resolve`, {
+  const r = await fetch(`/api/approvals/${encodeURIComponent(id)}/resolve`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
     body: JSON.stringify({ action, reason }),
   });
+  if (!r.ok) {
+    throw new Error(`resolve failed: ${r.status}`);
+  }
 }
