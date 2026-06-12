@@ -285,6 +285,39 @@ async fn expire_granted_sweeps_only_stale_granted() {
 }
 
 #[tokio::test]
+async fn expire_granted_leaves_legacy_unarmed_rows_alone() {
+    let pool = test_pool().await;
+    // Legacy M1 shape: granted directly (never armed), expiry long past.
+    insert_pending(&pool, &grant_fixture("swa_leg1", "a1", "{}", 100)).await.unwrap();
+    sqlx::query("UPDATE approvals SET status='granted', expires_at=? WHERE id='swa_leg1'")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(5)).to_rfc3339())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(expire_granted(&pool).await.unwrap(), 0);
+    let s: (String,) =
+        sqlx::query_as("SELECT status FROM approvals WHERE id='swa_leg1'").fetch_one(&pool).await.unwrap();
+    assert_eq!(s.0, "granted", "legacy unarmed rows are historical records, not budgets");
+}
+
+#[tokio::test]
+async fn cas_decrement_rejects_non_positive_amounts() {
+    let pool = test_pool().await;
+    insert_pending(&pool, &grant_fixture("swa_n1", "a1", "{}", 500)).await.unwrap();
+    mark_resolved(&pool, "swa_n1", ResolveAction::Granted, None).await.unwrap();
+
+    assert!(cas_decrement(&pool, "swa_n1", -300, None).await.unwrap().is_none());
+    assert!(cas_decrement(&pool, "swa_n1", 0, None).await.unwrap().is_none());
+    let r: (Option<i64>, String) =
+        sqlx::query_as("SELECT remaining_cents, status FROM approvals WHERE id='swa_n1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(r.0, Some(500), "budget must be untouched");
+    assert_eq!(r.1, "granted");
+}
+
+#[tokio::test]
 async fn list_grants_for_panel_returns_active_then_recent_terminal() {
     let pool = test_pool().await;
     insert_pending(&pool, &grant_fixture("swa_p1", "a1", "{}", 100)).await.unwrap();

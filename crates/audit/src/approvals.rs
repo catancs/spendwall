@@ -245,6 +245,11 @@ pub async fn cas_decrement(
     amount: i64,
     request_id: Option<&str>,
 ) -> Result<Option<DecrementResult>> {
+    // Reject non-positive draws: a negative amount would pass `remaining_cents >= ?1`
+    // and inflate the budget; a zero draw would pointlessly consume a zero-cent grant.
+    if amount <= 0 {
+        return Ok(None);
+    }
     let now = Utc::now().to_rfc3339();
     let row: Option<(i64, String)> = sqlx::query_as(
         r#"UPDATE approvals
@@ -316,14 +321,18 @@ pub async fn link_consumption_event(
 }
 
 /// Sweep granted rows past their consume-by deadline to 'expired'.
+/// Only armed budgets (`remaining_cents IS NOT NULL`) can "expire unconsumed";
+/// legacy unarmed rows are historical records and are left untouched.
 /// Returns the number of rows updated.
 pub async fn expire_granted(pool: &SqlitePool) -> Result<u64> {
     let now = Utc::now().to_rfc3339();
-    let res =
-        sqlx::query("UPDATE approvals SET status = 'expired' WHERE status = 'granted' AND expires_at < ?")
-            .bind(&now)
-            .execute(pool)
-            .await?;
+    let res = sqlx::query(
+        r#"UPDATE approvals SET status = 'expired'
+           WHERE status = 'granted' AND remaining_cents IS NOT NULL AND expires_at < ?"#,
+    )
+    .bind(&now)
+    .execute(pool)
+    .await?;
     Ok(res.rows_affected())
 }
 
