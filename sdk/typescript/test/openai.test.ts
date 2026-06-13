@@ -167,4 +167,29 @@ describe("createSpendwallOpenAI", () => {
     expect(responsesSpy).toHaveBeenCalledOnce();
     expect(sw.observe).toHaveBeenCalledOnce();
   });
+
+  it("enforce mode: threads consumption_id from check into observe and sends `decision`", async () => {
+    process.env.SPENDWALL_MODE = "enforce";
+    const oa = fakeOpenAI();
+    const sw = fakeSwClient();
+    sw.policyCheckStrict.mockResolvedValue({
+      decision: "allowed",
+      consumed_approval: {
+        approval_id: "swa_1",
+        consumption_id: "swc_42",
+        amount_cents: 100,
+        remaining_cents: 900,
+      },
+    });
+    const wrapped = createSpendwallOpenAI(oa, {
+      // @ts-expect-error — fake structural client
+      swClient: sw,
+      agentId: "a1",
+    });
+    await wrapped.chat.completions.create({ model: "gpt-4o", messages: [] });
+    const observed = sw.observe.mock.calls[0]![0] as Record<string, unknown>;
+    expect(observed["consumption_id"]).toBe("swc_42");
+    expect(observed["decision"]).toBe("allowed");
+    expect(observed["decision_str"]).toBeUndefined();
+  });
 });
