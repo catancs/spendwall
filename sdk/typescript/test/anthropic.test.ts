@@ -139,4 +139,43 @@ describe("createSpendwallAnthropic", () => {
     expect(sw.observe).toHaveBeenCalledOnce();
     expect(sw.observe.mock.calls[0]![0]).toMatchObject({ outcome: "upstream_error" });
   });
+
+  it("enforce mode: threads consumption_id from check into observe and sends `decision`", async () => {
+    process.env.SPENDWALL_MODE = "enforce";
+    const an = fakeAnthropic();
+    const sw = fakeSwClient();
+    sw.policyCheckStrict.mockResolvedValue({
+      decision: "allowed",
+      consumed_approval: {
+        approval_id: "swa_1",
+        consumption_id: "swc_42",
+        amount_cents: 100,
+        remaining_cents: 900,
+      },
+    });
+    const wrapped = createSpendwallAnthropic(an, {
+      // @ts-expect-error — fake structural client
+      swClient: sw,
+      agentId: "a1",
+    });
+    await wrapped.messages.create({ model: "claude-3-5-sonnet-20241022", messages: [] });
+    const observed = sw.observe.mock.calls[0]![0] as Record<string, unknown>;
+    expect(observed["consumption_id"]).toBe("swc_42");
+    expect(observed["decision"]).toBe("allowed");
+    expect(observed["decision_str"]).toBeUndefined();
+  });
+
+  it("enforce mode without consumption: observe carries null consumption_id", async () => {
+    process.env.SPENDWALL_MODE = "enforce";
+    const an = fakeAnthropic();
+    const sw = fakeSwClient(); // policyCheckStrict resolves { decision: "allowed" }
+    const wrapped = createSpendwallAnthropic(an, {
+      // @ts-expect-error — fake structural client
+      swClient: sw,
+      agentId: "a1",
+    });
+    await wrapped.messages.create({ model: "claude-3-5-sonnet-20241022", messages: [] });
+    const observed = sw.observe.mock.calls[0]![0] as Record<string, unknown>;
+    expect(observed["consumption_id"]).toBeNull();
+  });
 });

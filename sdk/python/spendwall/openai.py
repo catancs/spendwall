@@ -52,17 +52,19 @@ def wrap(
             )
             # Daemon does pricing lookup; SDK sends estimated_cost_cents=0
             # to defer cost estimation to the daemon side.
+            check: Optional[dict[str, Any]] = None
             if call_mode == "enforce":
-                sw.policy_check_strict(
+                check = sw.policy_check_strict(
                     agent_id=agent_id, provider="openai", model=model,
                     estimated_cost_cents=0, tags=tags or {},
                 )
             elif call_mode == "advisory":
-                sw.policy_check(
+                check = sw.policy_check(
                     agent_id=agent_id, provider="openai", model=model,
                     estimated_cost_cents=0, tags=tags or {},
                 )
             # observe-mode skips policy_check entirely (zero added latency).
+            consumption_id = ((check or {}).get("consumed_approval") or {}).get("consumption_id")
             try:
                 result = original(*args, **kwargs)
             except Exception:
@@ -70,7 +72,8 @@ def wrap(
                     "agent_id": agent_id, "provider": "openai", "model": model,
                     "source": "sdk_python", "input_tokens": est_input_tokens,
                     "output_tokens": None, "estimated_cost_cents": 0,
-                    "actual_cost_cents": None, "decision_str": "allowed",
+                    "actual_cost_cents": None, "decision": "allowed",
+                    "consumption_id": consumption_id,
                     "binding_caps": [], "tags": tags or {},
                     "outcome": "upstream_error",
                 })
@@ -83,7 +86,8 @@ def wrap(
                 "agent_id": agent_id, "provider": "openai", "model": model,
                 "source": "sdk_python", "input_tokens": input_tokens,
                 "output_tokens": output_tokens, "estimated_cost_cents": 0,
-                "actual_cost_cents": None, "decision_str": "allowed",
+                "actual_cost_cents": None, "decision": "allowed",
+                "consumption_id": consumption_id,
                 "binding_caps": [], "tags": tags or {},
                 "outcome": "success",
             })

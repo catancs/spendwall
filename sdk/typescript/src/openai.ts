@@ -80,24 +80,27 @@ export function createSpendwallOpenAI<T extends OpenAILike>(
       const callMode = resolveMode(undefined, configuredMode);
       const estInput = approxBytesToTokens(first.messages ?? first.input);
 
+      let consumptionId: string | null = null;
       if (callMode === "enforce") {
-        await sw.policyCheckStrict({
+        const d = await sw.policyCheckStrict({
           agentId,
           provider: "openai",
           model,
           estimatedCostCents: 0,
           tags,
         });
+        consumptionId = d.consumed_approval?.consumption_id ?? null;
       } else if (callMode === "advisory") {
         // Never raise from advisory pre-flight: best-effort + log.
         try {
-          await sw.policyCheck({
+          const d = await sw.policyCheck({
             agentId,
             provider: "openai",
             model,
             estimatedCostCents: 0,
             tags,
           });
+          consumptionId = d.consumed_approval?.consumption_id ?? null;
         } catch {
           /* swallow */
         }
@@ -115,7 +118,8 @@ export function createSpendwallOpenAI<T extends OpenAILike>(
           output_tokens: usage?.completion_tokens ?? null,
           estimated_cost_cents: 0,
           actual_cost_cents: null,
-          decision_str: "allowed",
+          decision: "allowed",
+          consumption_id: consumptionId,
           binding_caps: [],
           tags,
           outcome: "success",
@@ -132,7 +136,8 @@ export function createSpendwallOpenAI<T extends OpenAILike>(
           output_tokens: null,
           estimated_cost_cents: 0,
           actual_cost_cents: null,
-          decision_str: "allowed",
+          decision: "allowed",
+          consumption_id: consumptionId,
           binding_caps: [],
           tags,
           outcome: "upstream_error",

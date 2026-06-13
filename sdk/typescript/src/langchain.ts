@@ -47,6 +47,8 @@ interface InFlight {
   startedAt: number;
   provider: string;
   model: string;
+  /** consumption_id from the pre-flight check, echoed into observe. */
+  consumptionId: string | null;
 }
 
 export class SpendwallCallbackHandler extends BaseCallbackHandler {
@@ -96,7 +98,8 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
       (typeof fromRunName === "string" && fromRunName) ||
       "unknown";
 
-    this.inFlight.set(runId, { startedAt: Date.now(), provider, model });
+    const fly: InFlight = { startedAt: Date.now(), provider, model, consumptionId: null };
+    this.inFlight.set(runId, fly);
 
     // Re-resolve per call so SPENDWALL_MODE env changes apply to
     // long-lived handlers without re-instantiation, matching the
@@ -104,22 +107,24 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
     const mode = resolveMode(undefined, this.configuredMode);
 
     if (mode === "enforce") {
-      await this.swClient.policyCheckStrict({
+      const d = await this.swClient.policyCheckStrict({
         agentId: this.agentId,
         provider,
         model,
         estimatedCostCents: this.estimatedCostCents,
         tags: this.tags,
       });
+      fly.consumptionId = d.consumed_approval?.consumption_id ?? null;
     } else if (mode === "advisory") {
       try {
-        await this.swClient.policyCheck({
+        const d = await this.swClient.policyCheck({
           agentId: this.agentId,
           provider,
           model,
           estimatedCostCents: this.estimatedCostCents,
           tags: this.tags,
         });
+        fly.consumptionId = d.consumed_approval?.consumption_id ?? null;
       } catch {
         /* advisory: never block */
       }
@@ -154,7 +159,8 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
         estimated_cost_cents: this.estimatedCostCents,
         actual_cost_cents: null,
         tags: this.tags,
-        decision_str: "allowed",
+        decision: "allowed",
+        consumption_id: fly.consumptionId,
         binding_caps: [],
         upstream_status: 200,
         duration_ms: Date.now() - fly.startedAt,
@@ -183,7 +189,8 @@ export class SpendwallCallbackHandler extends BaseCallbackHandler {
         estimated_cost_cents: this.estimatedCostCents,
         actual_cost_cents: null,
         tags: this.tags,
-        decision_str: "allowed",
+        decision: "allowed",
+        consumption_id: fly.consumptionId,
         binding_caps: [],
         upstream_status: 0,
         duration_ms: Date.now() - fly.startedAt,

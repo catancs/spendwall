@@ -59,23 +59,26 @@ export function createSpendwallAnthropic<T extends AnthropicLike>(
     const callMode = resolveMode(undefined, configuredMode);
     const estInput = approxBytesToTokens(first.messages);
 
+    let consumptionId: string | null = null;
     if (callMode === "enforce") {
-      await sw.policyCheckStrict({
+      const d = await sw.policyCheckStrict({
         agentId,
         provider: "anthropic",
         model,
         estimatedCostCents: 0,
         tags,
       });
+      consumptionId = d.consumed_approval?.consumption_id ?? null;
     } else if (callMode === "advisory") {
       try {
-        await sw.policyCheck({
+        const d = await sw.policyCheck({
           agentId,
           provider: "anthropic",
           model,
           estimatedCostCents: 0,
           tags,
         });
+        consumptionId = d.consumed_approval?.consumption_id ?? null;
       } catch {
         /* swallow */
       }
@@ -93,7 +96,8 @@ export function createSpendwallAnthropic<T extends AnthropicLike>(
         output_tokens: usage?.output_tokens ?? null,
         estimated_cost_cents: 0,
         actual_cost_cents: null,
-        decision_str: "allowed",
+        decision: "allowed",
+        consumption_id: consumptionId,
         binding_caps: [],
         tags,
         outcome: "success",
@@ -110,7 +114,8 @@ export function createSpendwallAnthropic<T extends AnthropicLike>(
         output_tokens: null,
         estimated_cost_cents: 0,
         actual_cost_cents: null,
-        decision_str: "allowed",
+        decision: "allowed",
+        consumption_id: consumptionId,
         binding_caps: [],
         tags,
         outcome: "upstream_error",
