@@ -9,6 +9,14 @@ export async function fetchPeriodTotal(sinceMinutes: number): Promise<number> {
   return j.total_cents ?? 0;
 }
 
+export interface ScopePredicate {
+  agent_id?: string;
+  provider?: string;
+  model_glob?: string;
+  app?: string;
+  tags?: Record<string, string>;
+}
+
 export interface Approval {
   id: string;
   created_at: string;
@@ -17,12 +25,30 @@ export interface Approval {
   estimated_cost_cents: number;
   justification: string | null;
   expires_at: string;
+  scope_predicate: ScopePredicate;
+  valid_for_seconds: number;
 }
 
-export async function fetchApprovals(): Promise<Approval[]> {
+export interface Grant {
+  id: string;
+  agent_id: string;
+  requested_action: string;
+  scope_predicate: ScopePredicate;
+  estimated_cost_cents: number;
+  remaining_cents: number | null;
+  expires_at: string;
+  status: "granted" | "consumed" | "expired";
+}
+
+export interface ApprovalsResponse {
+  rows: Approval[];
+  grants: Grant[];
+}
+
+export async function fetchApprovals(): Promise<ApprovalsResponse> {
   const r = await fetch("/api/approvals");
   const j = await r.json();
-  return j.rows ?? [];
+  return { rows: j.rows ?? [], grants: j.grants ?? [] };
 }
 
 export async function resolveApproval(
