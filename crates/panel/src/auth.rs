@@ -62,6 +62,14 @@ fn is_exempt(path: &str) -> bool {
     ) || !path.starts_with("/api/") // static SPA assets + fallback
 }
 
+/// The authenticated user behind the validated session cookie, inserted
+/// into request extensions by `require_session` so handlers can attribute
+/// actions (e.g. who granted an approval). Absent in open/no-users mode.
+#[derive(Debug, Clone, Copy)]
+pub struct ResolvedSessionUser {
+    pub user_id: i64,
+}
+
 /// In `login` state, require a valid session for all non-exempt `/api/*` routes.
 pub async fn require_session(
     State(st): State<crate::state::AppState>,
@@ -78,7 +86,11 @@ pub async fn require_session(
     }
     match crate::login::session_id_from_cookies(req.headers(), &st.session_secret) {
         Some(id) => match st.sessions.validate(&id).await {
-            Ok(Some(_)) => Ok(next.run(req).await),
+            Ok(Some(session)) => {
+                let mut req = req;
+                req.extensions_mut().insert(ResolvedSessionUser { user_id: session.user_id });
+                Ok(next.run(req).await)
+            }
             _ => Err(StatusCode::UNAUTHORIZED),
         },
         None => Err(StatusCode::UNAUTHORIZED),

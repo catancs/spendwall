@@ -8,10 +8,28 @@ use tokio::sync::broadcast;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PanelEvent {
     Heartbeat,
-    SpendObserved { agent_id: String, cost_cents: i64 },
-    KillSwitchChanged { on: bool, reason: String },
-    ApprovalCreated { approval_id: String },
-    ApprovalResolved { approval_id: String, decision: String },
+    SpendObserved {
+        agent_id: String,
+        cost_cents: i64,
+    },
+    KillSwitchChanged {
+        on: bool,
+        reason: String,
+    },
+    ApprovalCreated {
+        approval_id: String,
+    },
+    ApprovalResolved {
+        approval_id: String,
+        decision: String,
+    },
+    /// A budget draw against a granted pre-approval (consume-later
+    /// enforcement). `remaining_cents` is the post-draw balance so the UI
+    /// can decrement in place without a refetch.
+    ApprovalConsumed {
+        approval_id: String,
+        remaining_cents: i64,
+    },
 }
 
 #[derive(Clone)]

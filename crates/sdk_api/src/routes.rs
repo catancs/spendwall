@@ -349,6 +349,7 @@ async fn create_approval(
         req.justification.clone(),
         scope_json,
         ttl,
+        3600,
         &s.events,
     )
     .await

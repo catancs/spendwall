@@ -12,11 +12,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use spendwall_audit::approvals::{expire_stale, list_pending, mark_resolved, ResolveAction};
+use spendwall_audit::approvals::{
+    expire_granted, expire_stale, list_grants_for_panel, list_pending, mark_resolved, ResolveAction,
+};
 
 #[derive(Debug, Serialize)]
 pub struct ApprovalsList {
     pub rows: Vec<ApprovalSummary>,
+    pub grants: Vec<GrantSummary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,6 +31,25 @@ pub struct ApprovalSummary {
     pub estimated_cost_cents: i64,
     pub justification: Option<String>,
     pub expires_at: String,
+    /// What a grant would authorize — shown before the human clicks.
+    pub scope_predicate: serde_json::Value,
+    pub valid_for_seconds: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GrantSummary {
+    pub id: String,
+    pub agent_id: String,
+    pub requested_action: String,
+    pub scope_predicate: serde_json::Value,
+    pub estimated_cost_cents: i64,
+    pub remaining_cents: Option<i64>,
+    pub expires_at: String,
+    pub status: String,
+}
+
+fn parse_scope(json: &str) -> serde_json::Value {
+    serde_json::from_str(json).unwrap_or_else(|_| serde_json::json!({}))
 }
 
 pub async fn get_approvals(State(s): State<AppState>) -> Response {
@@ -36,10 +58,20 @@ pub async fn get_approvals(State(s): State<AppState>) -> Response {
     if let Err(e) = expire_stale(s.audit.pool()).await {
         tracing::warn!("expire_stale: {e}");
     }
+    if let Err(e) = expire_granted(s.audit.pool()).await {
+        tracing::warn!("expire_granted: {e}");
+    }
     let rows = match list_pending(s.audit.pool()).await {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("list_pending: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "audit error").into_response();
+        }
+    };
+    let grants = match list_grants_for_panel(s.audit.pool(), 20).await {
+        Ok(g) => g,
+        Err(e) => {
+            tracing::error!("list_grants_for_panel: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "audit error").into_response();
         }
     };
@@ -53,9 +85,24 @@ pub async fn get_approvals(State(s): State<AppState>) -> Response {
             estimated_cost_cents: r.estimated_cost_cents,
             justification: r.justification,
             expires_at: r.expires_at.to_rfc3339(),
+            scope_predicate: parse_scope(&r.scope_predicate_json),
+            valid_for_seconds: r.valid_for_seconds,
         })
         .collect();
-    Json(ApprovalsList { rows: summaries }).into_response()
+    let grant_summaries = grants
+        .into_iter()
+        .map(|g| GrantSummary {
+            id: g.id,
+            agent_id: g.agent_id,
+            requested_action: g.requested_action,
+            scope_predicate: parse_scope(&g.scope_predicate_json),
+            estimated_cost_cents: g.estimated_cost_cents,
+            remaining_cents: g.remaining_cents,
+            expires_at: g.expires_at.to_rfc3339(),
+            status: g.status,
+        })
+        .collect();
+    Json(ApprovalsList { rows: summaries, grants: grant_summaries }).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +115,7 @@ pub struct ResolveBody {
 pub async fn post_resolve(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
     Json(body): Json<ResolveBody>,
 ) -> Response {
     // CSRF is enforced by the global `require_csrf` middleware applied in
@@ -82,7 +130,8 @@ pub async fn post_resolve(
         ResolveAction::Granted => "granted",
         ResolveAction::Denied => "denied",
     };
-    if let Err(e) = mark_resolved(s.audit.pool(), &id, action, None).await {
+    let resolver = user.map(|axum::extract::Extension(u)| u.user_id.to_string());
+    if let Err(e) = mark_resolved(s.audit.pool(), &id, action, resolver.as_deref()).await {
         tracing::error!("mark_resolved: {e}");
         return (StatusCode::INTERNAL_SERVER_ERROR, "audit error").into_response();
     }

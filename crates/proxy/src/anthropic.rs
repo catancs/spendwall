@@ -160,6 +160,7 @@ pub(crate) async fn serve(
                 None,
                 scope_pred_json,
                 s.approval_ttl,
+                300,
                 &s.events,
             )
             .await;

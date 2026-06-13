@@ -2,7 +2,7 @@ use crate::server::build_router;
 use crate::AppState;
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use spendwall_audit::approvals::{insert_pending, ApprovalRow};
+use spendwall_audit::approvals::{insert_pending, mark_resolved, ApprovalRow, ResolveAction};
 
 async fn seed_pending(state: &AppState, id: &str) {
     let row = ApprovalRow {
@@ -50,6 +50,32 @@ async fn get_approvals_returns_pending_list() {
     assert_eq!(rows[0]["id"], "swa_p1");
     assert_eq!(rows[0]["agent_id"], "agent-1");
     assert_eq!(rows[0]["estimated_cost_cents"], 500);
+    // Pending rows now carry scope + validity for the grant-time UI.
+    assert!(rows[0]["scope_predicate"].is_object());
+    assert_eq!(rows[0]["valid_for_seconds"], 600);
+    // The response now always carries a (possibly empty) grants list.
+    assert!(v["grants"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn get_approvals_surfaces_active_grants() {
+    let state = AppState::for_test().await;
+    seed_pending(&state, "swa_g1").await;
+    // Grant it: arms remaining_cents and re-arms expires_at to the consume-by window.
+    mark_resolved(state.audit.pool(), "swa_g1", ResolveAction::Granted, Some("7")).await.unwrap();
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/approvals").await;
+    resp.assert_status_ok();
+    let v = resp.json::<serde_json::Value>();
+    assert!(v["rows"].as_array().unwrap().is_empty(), "granted row leaves the pending list");
+    let grants = v["grants"].as_array().unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0]["id"], "swa_g1");
+    assert_eq!(grants[0]["agent_id"], "agent-1");
+    assert_eq!(grants[0]["status"], "granted");
+    assert_eq!(grants[0]["remaining_cents"], 500);
+    assert!(grants[0]["scope_predicate"].is_object());
 }
 
 #[tokio::test]
