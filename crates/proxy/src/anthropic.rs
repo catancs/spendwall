@@ -111,6 +111,10 @@ pub(crate) async fn serve(
     // branch — overrides the default mapping derived from `decision` only.
     let mut approval_audit_override: Option<(&'static str, Outcome)> = None;
 
+    // Advisory anomaly flag attached to the response header. Computed in the
+    // Allowed arm below; injected into whichever response branch returns.
+    let mut anomaly_header: Option<&'static str> = None;
+
     match &decision {
         PolicyDecision::Blocked { cap_id, projected_cents, limit_cents, .. } => {
             crate::audit_emit::emit_blocked_audit(
@@ -330,6 +334,43 @@ pub(crate) async fn serve(
                     }),
                 );
             }
+
+            // Advisory per-event cost-outlier check (read-only; never blocks).
+            if let Some(det) = s.anomaly.check_event(agent_id.as_str(), estimated_cents) {
+                anomaly_header = Some("cost_outlier");
+                if s.anomaly.should_alert(
+                    agent_id.as_str(),
+                    spendwall_anomaly::AnomalyKind::EventCost,
+                    chrono::Utc::now().timestamp_millis(),
+                ) {
+                    fire_alert(
+                        s.alerts.clone(),
+                        spendwall_alerts::AlertKind::SpendAnomaly,
+                        det.severity,
+                        agent_id.to_string(),
+                        det.message.clone(),
+                        serde_json::json!({
+                            "kind": "event_cost",
+                            "z_score": det.z_score,
+                            "observed_cents": det.observed_cents,
+                        }),
+                    );
+                }
+                // Persist the detection off the hot path.
+                let pool = s.pool.clone();
+                let aid = agent_id.to_string();
+                let rid = request_id.as_str().to_string();
+                tokio::spawn(async move {
+                    let id = uuid::Uuid::now_v7().to_string();
+                    if let Err(e) = spendwall_anomaly::baselines::insert_detection(
+                        &pool, &id, chrono::Utc::now(), &aid, &det, Some(&rid), None,
+                    )
+                    .await
+                    {
+                        tracing::warn!("anomaly: insert_detection: {e}");
+                    }
+                });
+            }
         }
     }
 
@@ -542,6 +583,11 @@ pub(crate) async fn serve(
         let mut response = Response::new(response_body);
         *response.status_mut() = status;
         *response.headers_mut() = upstream_headers;
+        if let Some(v) = anomaly_header {
+            response
+                .headers_mut()
+                .insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
+        }
         return response;
     }
 
@@ -596,7 +642,28 @@ pub(crate) async fn serve(
 
     let mut resp = Response::new(Body::from(resp_bytes));
     *resp.status_mut() = status;
+    if let Some(v) = anomaly_header {
+        resp.headers_mut()
+            .insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
+    }
     resp
+}
+
+/// Pure helper: does this agent+estimate trip the advisory cost-outlier flag?
+/// Returns the header value to attach, if any. Extracted as a thin tested
+/// wrapper around `check_event` so the detection→header decision can be
+/// unit-tested without driving a full upstream request. The production path in
+/// `serve` deliberately does NOT call this (it runs `check_event` once inline,
+/// reusing the `Detection` for the alert + persistence), so there is no
+/// redundant detector call on the hot path — hence `#[cfg(test)]`: it exists
+/// solely for the unit test and would be dead code in the release build.
+#[cfg(test)]
+pub(crate) fn anomaly_header_for(
+    detector: &spendwall_anomaly::AnomalyDetector,
+    agent_id: &str,
+    estimated_cents: i64,
+) -> Option<&'static str> {
+    detector.check_event(agent_id, estimated_cents).map(|_| "cost_outlier")
 }
 
 fn elapsed_ms_i64(started: std::time::Instant) -> i64 {
