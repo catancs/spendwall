@@ -5,7 +5,16 @@ export type PanelEvent =
   | { kind: "kill_switch_changed"; on: boolean; reason: string }
   | { kind: "approval_created"; approval_id: string }
   | { kind: "approval_resolved"; approval_id: string; decision: string }
-  | { kind: "approval_consumed"; approval_id: string; remaining_cents: number };
+  | { kind: "approval_consumed"; approval_id: string; remaining_cents: number }
+  // NOTE: the detector kind is on the wire as `anomaly_kind`, NOT `kind`.
+  // `kind` is the event-type discriminator ("anomaly_detected"); the Rust
+  // field `kind` serializes as `anomaly_kind` to avoid colliding with it.
+  | {
+      kind: "anomaly_detected";
+      agent_id: string;
+      anomaly_kind: "event_cost" | "daily_spend";
+      severity: "info" | "warning" | "critical";
+    };
 
 /// Connect to the panel event stream (/api/events). Reconnects with backoff.
 /// Returns a disconnect function.

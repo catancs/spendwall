@@ -83,6 +83,20 @@ impl AuditQuery {
     }
 }
 
+/// One row from `anomaly_detections`, newest first.
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
+pub struct DetectionRow {
+    pub id: String,
+    pub ts: String,
+    pub agent_id: String,
+    pub kind: String,
+    pub severity: String,
+    pub observed_cents: i64,
+    pub baseline_mean_cents: i64,
+    pub z_score: f64,
+    pub message: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct EventRow {
     pub id: String,
@@ -129,6 +143,20 @@ impl AuditQuery {
                 outcome,
             })
             .collect())
+    }
+
+    /// Recent anomaly detections, newest first. Read-only feed for the panel
+    /// `/api/anomalies` route; `request_id`/`window_start` are intentionally
+    /// omitted since the UI list only renders the summary columns.
+    pub async fn list_recent_detections(&self, limit: i64) -> Result<Vec<DetectionRow>, sqlx::Error> {
+        sqlx::query_as::<_, DetectionRow>(
+            "SELECT id, ts, agent_id, kind, severity, observed_cents,
+                    baseline_mean_cents, z_score, message
+             FROM anomaly_detections ORDER BY ts DESC LIMIT ?",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
     }
 
     pub async fn tag_filter(

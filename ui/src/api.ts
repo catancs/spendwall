@@ -51,6 +51,28 @@ export async function fetchApprovals(): Promise<ApprovalsResponse> {
   return { rows: j.rows ?? [], grants: j.grants ?? [] };
 }
 
+/// One row of GET /api/anomalies, mirroring crates/audit DetectionRow.
+/// `kind` here is the detector kind ("event_cost" | "daily_spend"), which is
+/// also the column name in the DB. (On the WS wire the same value is exposed
+/// as `anomaly_kind` — see ws.ts.)
+export interface Detection {
+  id: string;
+  ts: string;
+  agent_id: string;
+  kind: "event_cost" | "daily_spend";
+  severity: "info" | "warning" | "critical";
+  observed_cents: number;
+  baseline_mean_cents: number;
+  z_score: number;
+  message: string;
+}
+
+export async function fetchAnomalies(): Promise<Detection[]> {
+  const r = await fetch("/api/anomalies");
+  const j = await r.json();
+  return Array.isArray(j) ? j : [];
+}
+
 export async function resolveApproval(
   id: string,
   action: "granted" | "denied",

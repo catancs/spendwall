@@ -19,6 +19,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/spend/recent", get(crate::routes::recent_non_allowed))
         .route("/api/approvals", get(crate::approvals::get_approvals))
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
+        .route("/api/anomalies", get(crate::anomalies::get_anomalies))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))
