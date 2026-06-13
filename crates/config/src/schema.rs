@@ -26,6 +26,8 @@ pub struct Config {
     pub tokenizer: TokenizerSection,
     #[serde(default)]
     pub alerts: AlertsConfig,
+    #[serde(default)]
+    pub anomaly: AnomalyDetectorCfg,
     /// Privacy redaction for tag values that get persisted to the audit
     /// DB. Default = no redaction (all tag values stored as-is). See
     /// `spendwall_core::RedactionConfig` for semantics.
@@ -45,6 +47,31 @@ pub struct AlertsConfig {
     pub slack_webhook: Option<String>,
     #[serde(default)]
     pub email: Option<EmailAlertConfig>,
+}
+
+/// Spend-anomaly detector tuning. All fields env-overridable. Defaults are
+/// conservative so the detector is useful out of the box without false alarms.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnomalyDetectorCfg {
+    pub enabled: bool,
+    pub ewma_alpha: f64,
+    pub sensitivity_k: f64,
+    pub min_observations: u64,
+    pub tick_interval_secs: u64,
+    pub alert_cooldown_secs: u64,
+}
+
+impl Default for AnomalyDetectorCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ewma_alpha: 0.3,
+            sensitivity_k: 3.0,
+            min_observations: 20,
+            tick_interval_secs: 300,
+            alert_cooldown_secs: 3600,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -242,6 +269,7 @@ impl Default for Config {
             retention: Retention { spend_events_keep_days: 365 },
             tokenizer: TokenizerSection { cache_dir: PathBuf::from("~/.spendwall/tokenizers") },
             alerts: AlertsConfig::default(),
+            anomaly: AnomalyDetectorCfg::default(),
             redaction: RedactionConfig::default(),
             auth: default_auth_cfg(),
         }
@@ -324,6 +352,38 @@ impl Config {
         if let Some(tp) = get("SPENDWALL_TRUSTED_PROXIES") {
             self.listeners.panel.trusted_proxies =
                 tp.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_ENABLED") {
+            match v.trim() {
+                "true" | "1" => self.anomaly.enabled = true,
+                "false" | "0" => self.anomaly.enabled = false,
+                _ => {}
+            }
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_EWMA_ALPHA") {
+            if let Ok(f) = v.trim().parse::<f64>() {
+                self.anomaly.ewma_alpha = f;
+            }
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_SENSITIVITY_K") {
+            if let Ok(f) = v.trim().parse::<f64>() {
+                self.anomaly.sensitivity_k = f;
+            }
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_MIN_OBSERVATIONS") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                self.anomaly.min_observations = n;
+            }
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_TICK_INTERVAL_SECS") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                self.anomaly.tick_interval_secs = n;
+            }
+        }
+        if let Some(v) = get("SPENDWALL_ANOMALY_ALERT_COOLDOWN_SECS") {
+            if let Ok(n) = v.trim().parse::<u64>() {
+                self.anomaly.alert_cooldown_secs = n;
+            }
         }
     }
 }
@@ -440,5 +500,44 @@ mod docker_trust_tests {
             _ => None,
         });
         assert_eq!(c.listeners.proxy.bind, "127.0.0.1"); // unchanged
+    }
+}
+
+#[cfg(test)]
+mod anomaly_cfg_tests {
+    use super::*;
+
+    #[test]
+    fn anomaly_defaults_are_conservative() {
+        let c = Config::default();
+        assert!(c.anomaly.enabled);
+        assert_eq!(c.anomaly.sensitivity_k, 3.0);
+        assert_eq!(c.anomaly.min_observations, 20);
+        assert_eq!(c.anomaly.tick_interval_secs, 300);
+        assert_eq!(c.anomaly.alert_cooldown_secs, 3600);
+    }
+
+    #[test]
+    fn env_overrides_anomaly_fields() {
+        let mut c = Config::default();
+        c.apply_env_overrides_from(|k| match k {
+            "SPENDWALL_ANOMALY_ENABLED" => Some("false".into()),
+            "SPENDWALL_ANOMALY_SENSITIVITY_K" => Some("4.5".into()),
+            "SPENDWALL_ANOMALY_MIN_OBSERVATIONS" => Some("50".into()),
+            _ => None,
+        });
+        assert!(!c.anomaly.enabled);
+        assert_eq!(c.anomaly.sensitivity_k, 4.5);
+        assert_eq!(c.anomaly.min_observations, 50);
+    }
+
+    #[test]
+    fn env_override_anomaly_ignores_garbage() {
+        let mut c = Config::default();
+        c.apply_env_overrides_from(|k| match k {
+            "SPENDWALL_ANOMALY_SENSITIVITY_K" => Some("not-a-number".into()),
+            _ => None,
+        });
+        assert_eq!(c.anomaly.sensitivity_k, 3.0); // unchanged
     }
 }

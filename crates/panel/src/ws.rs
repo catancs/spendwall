@@ -30,6 +30,19 @@ pub enum PanelEvent {
         approval_id: String,
         remaining_cents: i64,
     },
+    /// A spend anomaly was detected. `kind` is "event_cost" | "daily_spend",
+    /// `severity` is "info" | "warning" | "critical".
+    ///
+    /// NOTE: the Rust field is `kind` but it serializes as `anomaly_kind`
+    /// on the wire — the enum's serde discriminator is already `tag = "kind"`,
+    /// so an internal field literally named `kind` collides with it. The rename
+    /// keeps the frozen `{"kind": "anomaly_detected", ...}` envelope intact.
+    AnomalyDetected {
+        agent_id: String,
+        #[serde(rename = "anomaly_kind")]
+        kind: String,
+        severity: String,
+    },
 }
 
 #[derive(Clone)]
