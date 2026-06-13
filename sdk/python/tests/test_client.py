@@ -121,6 +121,38 @@ def test_policy_check_returns_decision_dict(short_tmp_path):
         assert d["decision"] == "allowed"
 
 
+def test_policy_check_surfaces_anomaly_when_present(short_tmp_path):
+    sp = os.path.join(short_tmp_path, "t.sock")
+    body = (
+        b'{"decision":"allowed","alert_caps":[],'
+        b'"anomaly":{"kind":"cost_outlier","z_score":4.2,"observed_cents":1500}}'
+    )
+    with fake_uds_server(sp, [(200, body)]):
+        c = SpendwallClient(socket_path=sp, bearer="swk_test")
+        d = c.policy_check(
+            agent_id="a1", provider="openai", model="gpt-4o",
+            estimated_cost_cents=1,
+        )
+        assert d["decision"] == "allowed"
+        assert d["anomaly"]["kind"] == "cost_outlier"
+        assert d["anomaly"]["z_score"] == 4.2
+        assert d["anomaly"]["observed_cents"] == 1500
+
+
+def test_policy_check_omits_anomaly_when_absent(short_tmp_path):
+    sp = os.path.join(short_tmp_path, "t.sock")
+    body = b'{"decision":"allowed","alert_caps":[]}'
+    with fake_uds_server(sp, [(200, body)]):
+        c = SpendwallClient(socket_path=sp, bearer="swk_test")
+        d = c.policy_check(
+            agent_id="a1", provider="openai", model="gpt-4o",
+            estimated_cost_cents=1,
+        )
+        assert d["decision"] == "allowed"
+        assert "anomaly" not in d
+        assert d.get("anomaly") is None
+
+
 def test_policy_check_strict_raises_blocked(short_tmp_path):
     sp = os.path.join(short_tmp_path, "t.sock")
     body = (
