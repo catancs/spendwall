@@ -2885,12 +2885,14 @@ version = "0.0.9"
 dependencies = [
  "anyhow",
  "chrono",
+ "serde_json",
  "spendwall-audit",
  "spendwall-core",
  "spendwall-panel",
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -3187,6 +3189,7 @@ dependencies = [
  "spendwall-core",
  "spendwall-panel",
  "spendwall-policy",
+ "sqlx",
  "subtle",
  "tempfile",
  "thiserror",

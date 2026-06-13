@@ -56,24 +56,27 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
     }): Promise<unknown> {
       const mode = resolveMode(undefined, configuredMode);
 
+      let consumptionId: string | null = null;
       if (mode === "enforce") {
-        await swClient.policyCheckStrict({
+        const d = await swClient.policyCheckStrict({
           agentId,
           provider: args.params.providerMetadata.provider,
           model: args.params.model,
           estimatedCostCents: opts.estimatedCostCents ?? 0,
           tags,
         });
+        consumptionId = d.consumed_approval?.consumption_id ?? null;
       } else if (mode === "advisory") {
         // Advisory: consult policy but never block — best-effort, swallow errors.
         try {
-          await swClient.policyCheck({
+          const d = await swClient.policyCheck({
             agentId,
             provider: args.params.providerMetadata.provider,
             model: args.params.model,
             estimatedCostCents: opts.estimatedCostCents ?? 0,
             tags,
           });
+          consumptionId = d.consumed_approval?.consumption_id ?? null;
         } catch { /* advisory: never block */ }
       }
       // observe mode: skip pre-flight entirely.
@@ -96,7 +99,8 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
           estimated_cost_cents: opts.estimatedCostCents ?? 0,
           actual_cost_cents: null,
           tags,
-          decision_str: "allowed",
+          decision: "allowed",
+          consumption_id: consumptionId,
           binding_caps: [],
           upstream_status: 200,
           duration_ms: null,
@@ -113,24 +117,27 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
     }): Promise<unknown> {
       const mode = resolveMode(undefined, configuredMode);
 
+      let consumptionId: string | null = null;
       if (mode === "enforce") {
-        await swClient.policyCheckStrict({
+        const d = await swClient.policyCheckStrict({
           agentId,
           provider: args.params.providerMetadata.provider,
           model: args.params.model,
           estimatedCostCents: opts.estimatedCostCents ?? 0,
           tags,
         });
+        consumptionId = d.consumed_approval?.consumption_id ?? null;
       } else if (mode === "advisory") {
         // Advisory: consult policy but never block — best-effort, swallow errors.
         try {
-          await swClient.policyCheck({
+          const d = await swClient.policyCheck({
             agentId,
             provider: args.params.providerMetadata.provider,
             model: args.params.model,
             estimatedCostCents: opts.estimatedCostCents ?? 0,
             tags,
           });
+          consumptionId = d.consumed_approval?.consumption_id ?? null;
         } catch { /* advisory: never block */ }
       }
       // observe mode: skip pre-flight entirely.
@@ -153,7 +160,8 @@ export function createSpendwallVercelMiddleware(opts: VercelMwOptions) {
             estimated_cost_cents: opts.estimatedCostCents ?? 0,
             actual_cost_cents: null,
             tags,
-            decision_str: "allowed",
+            decision: "allowed",
+            consumption_id: consumptionId,
             binding_caps: [],
             upstream_status: 200,
             duration_ms: null,

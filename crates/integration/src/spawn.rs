@@ -5,7 +5,7 @@ use spendwall_auth::{SessionStore, UserStore};
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
 use spendwall_panel::{build_router, AppState, BootstrapToken, CsrfStore, KillSwitchMap, PanelEventSender};
-use spendwall_policy::{types::PolicyState, PolicyEngine};
+use spendwall_policy::PolicyEngine;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +31,8 @@ pub struct DaemonOpts {
     pub trusted_proxies: Vec<String>,
     /// Bootstrap token to install (None = no gate, loopback-style dev).
     pub bootstrap_token: Option<String>,
+    /// Caps loaded into the policy engine (empty = no caps, as before).
+    pub caps: Vec<spendwall_policy::types::Cap>,
 }
 
 pub struct TestDaemon {
@@ -71,7 +73,10 @@ impl TestDaemon {
         }
         let cfg_handle = ConfigHandle::new(cfg.clone());
 
-        let policy = PolicyEngine::spawn(PolicyState::default());
+        let policy = PolicyEngine::spawn(spendwall_policy::types::PolicyState {
+            caps: opts.caps.clone(),
+            kill_switch_global: false,
+        });
         let kill_switch = KillSwitchMap::new();
 
         let state = AppState {
@@ -173,7 +178,7 @@ impl TestDaemon {
             sessions: SessionStore::new(pool.clone(), 86400),
             min_password_len: 12,
             pool: pool.clone(),
-            events: PanelEventSender::new(),
+            events: state.events.clone(),
             // No transports → approval alerts fire (spawn-detached) but deliver
             // to no one, keeping integration tests hermetic.
             alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(

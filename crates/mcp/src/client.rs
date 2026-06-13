@@ -22,6 +22,12 @@ pub struct ReqApproval {
     pub estimated_cost_cents: i64,
     pub justification: Option<String>,
     pub ttl_seconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_for_seconds: Option<u64>,
 }
 
 /// Outcome returned by `POST /v1/approvals`: a decision plus the approval id.

@@ -68,6 +68,18 @@ pub async fn handle_estimate_cost<C: SnapshotClient + ?Sized>(
     Ok(body.to_string())
 }
 
+/// Arguments to `handle_request_preapproval`, mirroring the tool schema.
+#[derive(Debug, Clone)]
+pub struct PreapprovalParams {
+    pub requested_action: String,
+    pub estimated_cost_usd: f64,
+    pub justification: Option<String>,
+    pub ttl_seconds: Option<u64>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub valid_for_seconds: Option<u64>,
+}
+
 /// MCP `request_preapproval` tool: ask a human to approve/deny a planned
 /// spend before it happens.
 ///
@@ -75,22 +87,26 @@ pub async fn handle_estimate_cost<C: SnapshotClient + ?Sized>(
 pub async fn handle_request_preapproval<C: SnapshotClient + ?Sized>(
     client: &C,
     agent_id: &str,
-    requested_action: &str,
-    estimated_cost_usd: f64,
-    justification: Option<String>,
-    ttl_seconds: Option<u64>,
+    params: PreapprovalParams,
 ) -> Result<String, ToolError> {
-    // Reject negatives and NaN (NaN fails every ordered comparison).
-    if estimated_cost_usd.is_nan() || estimated_cost_usd < 0.0 {
+    if params.estimated_cost_usd.is_nan() || params.estimated_cost_usd < 0.0 {
         return Err(ToolError::Daemon("estimated_cost_usd must be >= 0".into()));
     }
-    let cents = (estimated_cost_usd * 100.0).round() as i64;
+    if let Some(v) = params.valid_for_seconds {
+        if !(1..=86_400).contains(&v) {
+            return Err(ToolError::Daemon("valid_for_seconds must be 1..=86400".into()));
+        }
+    }
+    let cents = (params.estimated_cost_usd * 100.0).round() as i64;
     let req = ReqApproval {
         agent_id: agent_id.to_string(),
-        requested_action: requested_action.to_string(),
+        requested_action: params.requested_action,
         estimated_cost_cents: cents,
-        justification,
-        ttl_seconds: ttl_seconds.unwrap_or(300),
+        justification: params.justification,
+        ttl_seconds: params.ttl_seconds.unwrap_or(300),
+        provider: params.provider,
+        model: params.model,
+        valid_for_seconds: params.valid_for_seconds,
     };
     let out = client.request_approval(req).await.map_err(|e| ToolError::Daemon(e.to_string()))?;
     let body = serde_json::json!({ "decision": out.decision, "approval_id": out.approval_id });
@@ -122,8 +138,21 @@ mod preapproval_tests {
     #[tokio::test]
     async fn request_preapproval_returns_decision_json() {
         let client = FakeSnapshotClient::with_approval("granted", "swa_test");
-        let json =
-            handle_request_preapproval(&client, "agent-1", "do thing", 12.50, None, Some(60)).await.unwrap();
+        let json = handle_request_preapproval(
+            &client,
+            "agent-1",
+            PreapprovalParams {
+                requested_action: "do thing".into(),
+                estimated_cost_usd: 12.50,
+                justification: None,
+                ttl_seconds: Some(60),
+                provider: None,
+                model: None,
+                valid_for_seconds: None,
+            },
+        )
+        .await
+        .unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["decision"], "granted");
         assert_eq!(v["approval_id"], "swa_test");

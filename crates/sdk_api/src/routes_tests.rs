@@ -318,3 +318,202 @@ async fn spend_observe_returns_204_and_enqueues_event() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     // (Full DB-readback assertion happens in the integration test, not here.)
 }
+
+// --- Consume-later (T50) ----------------------------------------------------
+
+use spendwall_core::{Action, CapId, ScopePredicate};
+use spendwall_policy::types::{Cap, Period};
+
+/// `test_state()` with a single RequireApproval cap (limit 1¢ → any
+/// non-zero estimate trips it).
+async fn approval_state() -> SdkApiState {
+    let mut st = test_state().await;
+    st.policy = PolicyEngine::spawn(PolicyState {
+        caps: vec![Cap {
+            id: CapId::parse("approve-cap").unwrap(),
+            scope: ScopePredicate::default(),
+            period: Period(std::time::Duration::from_secs(3600)),
+            limit_cents: 1,
+            action: Action::RequireApproval,
+            alert_channels: vec![],
+        }],
+        kill_switch_global: false,
+    });
+    st
+}
+
+async fn seed_armed_grant(pool: &sqlx::SqlitePool, id: &str, agent: &str, cents: i64) {
+    let row = spendwall_audit::approvals::ApprovalRow {
+        id: id.into(),
+        created_at: chrono::Utc::now(),
+        agent_id: agent.into(),
+        requested_action: "task".into(),
+        estimated_cost_cents: cents,
+        justification: None,
+        scope_predicate_json: "{}".into(),
+        ttl_seconds: 60,
+        expires_at: chrono::Utc::now() + chrono::Duration::seconds(60),
+        valid_for_seconds: 600,
+    };
+    spendwall_audit::approvals::insert_pending(pool, &row).await.unwrap();
+    spendwall_audit::approvals::mark_resolved(
+        pool,
+        id,
+        spendwall_audit::approvals::ResolveAction::Granted,
+        None,
+    )
+    .await
+    .unwrap();
+}
+
+fn check_req(estimated: i64) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/policy/check")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"agent_id":"a1","provider":"anthropic","model":"claude-3","tags":{{}},"estimated_cost_cents":{estimated}}}"#
+        )))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn policy_check_consumes_matching_grant() {
+    let st = approval_state().await;
+    let pool = st.pool.clone();
+    seed_armed_grant(&pool, "swa_sdk1", "a1", 1000).await;
+    let app = build_router(st);
+
+    let resp = app.oneshot(check_req(400)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
+    assert_eq!(v["consumed_approval"]["approval_id"], "swa_sdk1");
+    assert_eq!(v["consumed_approval"]["amount_cents"], 400);
+    assert_eq!(v["consumed_approval"]["remaining_cents"], 600);
+    assert!(v["consumed_approval"]["consumption_id"].as_str().unwrap().starts_with("swc_"));
+}
+
+#[tokio::test]
+async fn policy_check_without_grant_still_approval_required_without_field() {
+    let app = build_router(approval_state().await);
+    let resp = app.oneshot(check_req(400)).await.unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "approval_required");
+    assert!(v.get("consumed_approval").is_none(), "field absent on the wire");
+}
+
+#[tokio::test]
+async fn exhausted_grant_stops_authorizing() {
+    let st = approval_state().await;
+    let pool = st.pool.clone();
+    seed_armed_grant(&pool, "swa_sdk2", "a1", 500).await;
+    let app = build_router(st);
+
+    let r1 = app.clone().oneshot(check_req(500)).await.unwrap();
+    let v1: serde_json::Value =
+        serde_json::from_slice(&r1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v1["decision"], "allowed");
+    assert_eq!(v1["consumed_approval"]["remaining_cents"], 0);
+
+    let r2 = app.oneshot(check_req(100)).await.unwrap();
+    let v2: serde_json::Value =
+        serde_json::from_slice(&r2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v2["decision"], "approval_required", "budget gone → re-gated");
+}
+
+#[tokio::test]
+async fn observe_links_consumption_to_event() {
+    let st = test_state().await;
+    let pool = st.pool.clone();
+    seed_armed_grant(&pool, "swa_sdk3", "a1", 500).await;
+    spendwall_audit::approvals::insert_consumption(
+        &pool,
+        &spendwall_audit::approvals::ConsumptionRow {
+            id: "swc_link1".into(),
+            approval_id: "swa_sdk3".into(),
+            request_id: None,
+            amount_cents: 100,
+            consumed_at: chrono::Utc::now(),
+            source: "sdk_check".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let app = build_router(st);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/spend/observe")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"agent_id":"a1","provider":"anthropic","model":"claude-3","source":"sdk_ts",
+                "input_tokens":1,"output_tokens":1,"estimated_cost_cents":100,
+                "decision":"allowed","outcome":"success","request_id":null,
+                "upstream_status":null,"duration_ms":null,
+                "consumption_id":"swc_link1"}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let rid: (Option<String>,) =
+        sqlx::query_as("SELECT request_id FROM approval_consumptions WHERE id='swc_link1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(rid.0.is_some(), "observe backfilled the event link");
+}
+
+#[tokio::test]
+async fn create_approval_stores_scope_and_validity() {
+    let st = test_state().await;
+    let pool = st.pool.clone();
+    let app = build_router(st);
+
+    // Short TTL → request returns (timeout) quickly; we only care about the row.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/approvals")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"agent_id":"a1","requested_action":"sweep","estimated_cost_cents":1250,
+                "ttl_seconds":1,"provider":"anthropic","model":"claude-*","valid_for_seconds":7200}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let (scope_json, valid_for): (String, i64) = sqlx::query_as(
+        "SELECT scope_predicate, valid_for_seconds FROM approvals ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let pred: ScopePredicate = serde_json::from_str(&scope_json).unwrap();
+    assert_eq!(pred.agent_id.as_deref(), Some("a1"), "agent always pinned");
+    assert_eq!(pred.provider.as_deref(), Some("anthropic"));
+    assert_eq!(pred.model_glob.as_deref(), Some("claude-*"));
+    assert_eq!(valid_for, 7200);
+}
+
+#[tokio::test]
+async fn create_approval_rejects_out_of_range_validity() {
+    let app = build_router(test_state().await);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/approvals")
+        .header("authorization", "Bearer swk_test")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"agent_id":"a1","requested_action":"x","estimated_cost_cents":1,
+                "ttl_seconds":1,"valid_for_seconds":999999}"#,
+        ))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}

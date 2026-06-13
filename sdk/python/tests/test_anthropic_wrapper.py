@@ -157,3 +157,44 @@ def test_wrap_propagates_tags_into_observe(fake_anthropic_client, monkeypatch):
     )
     payload = sw.observe.call_args.args[0]
     assert payload["tags"] == {"env": "prod"}
+
+
+def test_wrap_enforce_threads_consumption_id_and_sends_decision(
+    fake_anthropic_client, monkeypatch
+):
+    monkeypatch.setenv("SPENDWALL_MODE", "enforce")
+    from spendwall.anthropic import wrap
+
+    sw = MagicMock()
+    sw.policy_check_strict.return_value = {
+        "decision": "allowed",
+        "consumed_approval": {
+            "approval_id": "swa_1",
+            "consumption_id": "swc_42",
+            "amount_cents": 100,
+            "remaining_cents": 900,
+        },
+    }
+    wrapped = wrap(fake_anthropic_client, sw_client=sw, agent_id="a")
+    wrapped.messages.create(
+        model="claude-3-5-sonnet-20241022",
+        messages=[{"role": "user", "content": "hi"}],
+    )
+    payload = sw.observe.call_args.args[0]
+    assert payload["consumption_id"] == "swc_42"
+    assert payload["decision"] == "allowed"
+    assert "decision_str" not in payload
+
+
+def test_wrap_observe_mode_sends_null_consumption_id(fake_anthropic_client, monkeypatch):
+    monkeypatch.setenv("SPENDWALL_MODE", "observe")
+    from spendwall.anthropic import wrap
+
+    sw = MagicMock()
+    wrapped = wrap(fake_anthropic_client, sw_client=sw, agent_id="a")
+    wrapped.messages.create(
+        model="claude-3-5-sonnet-20241022",
+        messages=[{"role": "user", "content": "hi"}],
+    )
+    payload = sw.observe.call_args.args[0]
+    assert payload["consumption_id"] is None

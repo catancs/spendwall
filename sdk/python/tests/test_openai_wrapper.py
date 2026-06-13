@@ -176,3 +176,29 @@ def test_wrap_propagates_tags_into_observe(fake_openai_client, monkeypatch):
     )
     payload = sw_client.observe.call_args.args[0]
     assert payload["tags"] == {"env": "test", "team": "ai"}
+
+
+def test_wrap_enforce_threads_consumption_id_and_sends_decision(
+    fake_openai_client, monkeypatch
+):
+    monkeypatch.setenv("SPENDWALL_MODE", "enforce")
+    from spendwall.openai import wrap
+
+    sw_client = MagicMock(name="SpendwallClient")
+    sw_client.policy_check_strict.return_value = {
+        "decision": "allowed",
+        "consumed_approval": {
+            "approval_id": "swa_1",
+            "consumption_id": "swc_42",
+            "amount_cents": 100,
+            "remaining_cents": 900,
+        },
+    }
+    wrapped = wrap(fake_openai_client, sw_client=sw_client, agent_id="a")
+    wrapped.chat.completions.create(
+        model="gpt-4o", messages=[{"role": "user", "content": "hi"}]
+    )
+    payload = sw_client.observe.call_args.args[0]
+    assert payload["consumption_id"] == "swc_42"
+    assert payload["decision"] == "allowed"
+    assert "decision_str" not in payload

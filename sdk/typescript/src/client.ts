@@ -31,6 +31,14 @@ export interface PolicyCheckArgs {
   tags?: Record<string, string>;
 }
 
+/** The grant drawn to authorize a check (consume-later enforcement). */
+export interface ConsumedApproval {
+  approval_id: string;
+  consumption_id: string;
+  amount_cents: number;
+  remaining_cents: number;
+}
+
 /**
  * Wire-format response for `POST /v1/policy/check`. Field names mirror the
  * daemon's snake_case JSON exactly so they can be passed through to caller
@@ -43,6 +51,8 @@ export interface PolicyCheckResponse {
   projected_cents?: number;
   limit_cents?: number;
   approval_caps?: string[];
+  /** Present iff a pre-approval grant was consumed to authorize this check. */
+  consumed_approval?: ConsumedApproval;
 }
 
 /** Construction options for {@link SpendwallClient}. */

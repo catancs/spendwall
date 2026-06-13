@@ -11,8 +11,10 @@ spendwall-audit = { path = "../audit" }
 spendwall-panel = { path = "../panel" }
 anyhow = { workspace = true }
 chrono = { workspace = true }
+serde_json = { workspace = true }
 sqlx   = { workspace = true }
 tokio  = { workspace = true }
+tracing    = { workspace = true }
 uuid   = { workspace = true }
 
 [dev-dependencies]

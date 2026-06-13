@@ -4,7 +4,8 @@ export type PanelEvent =
   | { kind: "spend_observed"; agent_id: string; cost_cents: number }
   | { kind: "kill_switch_changed"; on: boolean; reason: string }
   | { kind: "approval_created"; approval_id: string }
-  | { kind: "approval_resolved"; approval_id: string; decision: string };
+  | { kind: "approval_resolved"; approval_id: string; decision: string }
+  | { kind: "approval_consumed"; approval_id: string; remaining_cents: number };
 
 /// Connect to the panel event stream (/api/events). Reconnects with backoff.
 /// Returns a disconnect function.

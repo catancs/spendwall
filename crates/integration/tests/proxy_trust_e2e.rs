@@ -15,6 +15,7 @@ async fn secure_cookie_set_when_forwarded_proto_https() {
     let d = TestDaemon::start_with(DaemonOpts {
         trusted_proxies: vec!["127.0.0.1/32".into()],
         bootstrap_token: Some("swb_t".into()),
+        ..Default::default()
     })
     .await
     .unwrap();
@@ -45,6 +46,7 @@ async fn rate_limit_keys_on_forwarded_client_ip() {
     let d = TestDaemon::start_with(DaemonOpts {
         trusted_proxies: vec!["127.0.0.1/32".into()],
         bootstrap_token: None,
+        ..Default::default()
     })
     .await
     .unwrap();

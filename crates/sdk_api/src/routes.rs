@@ -64,6 +64,15 @@ pub struct PolicyCheckRequest {
     pub estimated_cost_cents: i64,
 }
 
+/// The grant drawn to authorize this check (consume-later enforcement).
+#[derive(Debug, Serialize)]
+pub struct ConsumedApproval {
+    pub approval_id: String,
+    pub consumption_id: String,
+    pub amount_cents: i64,
+    pub remaining_cents: i64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum PolicyCheckResponse {
@@ -76,6 +85,11 @@ pub enum PolicyCheckResponse {
         // don't know about this field see exactly the old shape.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         approaching_caps: Vec<String>,
+        /// Present iff a pre-approval grant was consumed to flip an
+        /// `approval_required` decision to `allowed`. Absent on the wire
+        /// otherwise — old clients see exactly the old shape.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        consumed_approval: Option<ConsumedApproval>,
     },
     Blocked {
         cap_id: String,
@@ -151,13 +165,20 @@ async fn policy_check(
         // bind to an anonymous request.
         app: peer.as_ref().and_then(|Extension(p)| p.app_label.clone()),
     };
+    // Captured before `sr` moves into evaluate — needed if a grant draw runs.
+    let axes = sr.axes();
+    let estimated = sr.estimated_cost_cents;
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
         Err(_) => {
             if s.fail_open_on_policy_unavailable {
                 // Fail-open (default): policy unavailable → allow with no alerts.
-                return Json(PolicyCheckResponse::Allowed { alert_caps: vec![], approaching_caps: vec![] })
-                    .into_response();
+                return Json(PolicyCheckResponse::Allowed {
+                    alert_caps: vec![],
+                    approaching_caps: vec![],
+                    consumed_approval: None,
+                })
+                .into_response();
             }
             // Fail-closed: synthesize a Blocked decision. The cap_id
             // `__policy_unavailable__` is a sentinel — operators can grep
@@ -183,6 +204,7 @@ async fn policy_check(
         Allowed { alert_caps, approaching_caps } => PolicyCheckResponse::Allowed {
             alert_caps: stringify(alert_caps),
             approaching_caps: stringify(approaching_caps),
+            consumed_approval: None,
         },
         Blocked { cap_id, projected_cents, limit_cents, approaching_caps, .. } => {
             PolicyCheckResponse::Blocked {
@@ -192,10 +214,40 @@ async fn policy_check(
                 approaching_caps: stringify(approaching_caps),
             }
         }
-        ApprovalRequired { approval_caps, approaching_caps, .. } => PolicyCheckResponse::ApprovalRequired {
-            approval_caps: stringify(approval_caps),
-            approaching_caps: stringify(approaching_caps),
-        },
+        ApprovalRequired { approval_caps, alert_caps, approaching_caps } => {
+            let consumed = match spendwall_approvals::try_consume(
+                &s.pool,
+                &s.events,
+                &axes,
+                estimated,
+                None, // event id unknown until observe; linked via consumption_id
+                spendwall_approvals::ConsumptionSource::SdkCheck,
+            )
+            .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("try_consume: {e}");
+                    None
+                }
+            };
+            match consumed {
+                Some(c) => PolicyCheckResponse::Allowed {
+                    alert_caps: stringify(alert_caps),
+                    approaching_caps: stringify(approaching_caps),
+                    consumed_approval: Some(ConsumedApproval {
+                        approval_id: c.approval_id,
+                        consumption_id: c.consumption_id,
+                        amount_cents: c.amount_cents,
+                        remaining_cents: c.remaining_cents,
+                    }),
+                },
+                None => PolicyCheckResponse::ApprovalRequired {
+                    approval_caps: stringify(approval_caps),
+                    approaching_caps: stringify(approaching_caps),
+                },
+            }
+        }
     };
     Json(resp).into_response()
 }
@@ -220,6 +272,8 @@ pub struct SpendObserveRequest {
     pub upstream_status: Option<i32>,
     pub duration_ms: Option<i64>,
     pub outcome: Outcome,
+    #[serde(default)]
+    pub consumption_id: Option<String>,
 }
 
 async fn spend_observe(
@@ -245,6 +299,8 @@ async fn spend_observe(
         Ok(v) => v,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid cap_id").into_response(),
     };
+    let consumption_id = req.consumption_id.clone();
+    let request_id_str = request_id.as_str().to_string();
     let ev = AuditEvent {
         spend: SpendEvent {
             request_id,
@@ -272,6 +328,16 @@ async fn spend_observe(
     };
     // Fire-and-forget — try_send so a full mailbox doesn't block the SDK call.
     let _ = s.audit_tx.try_send(ev);
+    // Best-effort backfill of the consumption→event link (SDK check path
+    // consumed before an event id existed). Unknown/stale ids are logged,
+    // never failed — the spend event itself is already queued.
+    if let Some(cid) = consumption_id {
+        match spendwall_audit::approvals::link_consumption_event(&s.pool, &cid, &request_id_str).await {
+            Ok(0) => tracing::warn!(consumption_id = %cid, "no unlinked consumption to backfill"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("link_consumption_event: {e}"),
+        }
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -284,10 +350,22 @@ pub struct CreateApprovalRequest {
     pub justification: Option<String>,
     #[serde(default = "default_approval_ttl_seconds")]
     pub ttl_seconds: u64,
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Model glob (e.g. "claude-*"); omitted = any model.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Consume-by window armed at grant time (seconds). 1..=86400.
+    #[serde(default = "default_valid_for_seconds")]
+    pub valid_for_seconds: u64,
 }
 
 fn default_approval_ttl_seconds() -> u64 {
     300
+}
+
+fn default_valid_for_seconds() -> u64 {
+    3600
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -313,6 +391,9 @@ async fn create_approval(
     if req.estimated_cost_cents < 0 {
         return (StatusCode::BAD_REQUEST, "estimated_cost_cents must be >= 0").into_response();
     }
+    if !(1..=86_400).contains(&req.valid_for_seconds) {
+        return (StatusCode::BAD_REQUEST, "valid_for_seconds must be 1..=86400").into_response();
+    }
 
     // Notify a human out-of-band (non-blocking). The panel WS ApprovalCreated
     // event is emitted by the engine itself; this is the Slack side.
@@ -332,9 +413,17 @@ async fn create_approval(
         });
     }
 
-    // Nothing consumes a grant in v1, so store a permissive ("{}") scope.
-    let scope_json =
-        serde_json::to_string(&spendwall_core::ScopePredicate::default()).unwrap_or_else(|_| "{}".into());
+    // Build the stored predicate server-side: the agent is ALWAYS pinned to
+    // the request's agent (never a caller-supplied scope axis); provider/model
+    // come from the args, the rest stays unconstrained.
+    let scope_json = serde_json::to_string(&spendwall_core::ScopePredicate {
+        agent_id: Some(agent_id.to_string()),
+        provider: req.provider.clone(),
+        model_glob: req.model.clone(),
+        app: None,
+        tags: Default::default(),
+    })
+    .unwrap_or_else(|_| "{}".into());
     // Clamp the caller-supplied TTL so one request can't pin a held task for an
     // unreasonable span. The proxy path uses a server-fixed TTL; this route
     // trusts a local caller but still bounds it. 1h is generous for a
@@ -349,6 +438,7 @@ async fn create_approval(
         req.justification.clone(),
         scope_json,
         ttl,
+        req.valid_for_seconds as i64,
         &s.events,
     )
     .await
