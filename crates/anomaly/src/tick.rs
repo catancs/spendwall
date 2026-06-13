@@ -1,1 +1,269 @@
-//! Background recompute + daily-spend detection. Filled in by Task T69.
+//! Background recompute + daily-spend seasonal-spike detection.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Timelike, Utc};
+use sqlx::SqlitePool;
+use uuid::Uuid;
+
+use spendwall_alerts::{Alert, AlertDispatcher, AlertKind, Severity};
+use spendwall_panel::{PanelEvent, PanelEventSender};
+
+use crate::baselines;
+use crate::detector::AnomalyDetector;
+use crate::ewma::Baseline;
+use crate::{AnomalyKind, Detection};
+
+/// Day-of-week index Mon=0..Sun=6 from a UTC timestamp.
+fn dow(ts: DateTime<Utc>) -> usize {
+    ts.weekday().num_days_from_monday() as usize
+}
+
+/// Start-of-day (UTC) for a timestamp.
+fn day_start(ts: DateTime<Utc>) -> DateTime<Utc> {
+    ts.with_hour(0).unwrap().with_minute(0).unwrap().with_second(0).unwrap().with_nanosecond(0).unwrap()
+}
+
+/// What the loop carries across ticks: a set of `(agent_id, day_rfc3339)` keys
+/// already folded, so completed-day folds run at most once per process.
+#[derive(Default)]
+pub struct TickMemory {
+    folded_days: HashSet<(String, String)>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct TickReport {
+    pub event_baselines_updated: usize,
+    pub days_folded: usize,
+    pub detections: usize,
+}
+
+/// Sum of successful actual spend (falling back to estimated) per agent in
+/// `[start, end)`. Returns (agent_id, total_cents).
+async fn agent_totals(
+    pool: &SqlitePool,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as::<_, (String, i64)>(
+        "SELECT agent_id,
+                COALESCE(SUM(COALESCE(actual_cost_cents, estimated_cost_cents)), 0) AS total
+         FROM spend_events
+         WHERE ts >= ? AND ts < ? AND outcome = 'success'
+         GROUP BY agent_id",
+    )
+    .bind(start.to_rfc3339())
+    .bind(end.to_rfc3339())
+    .fetch_all(pool)
+    .await
+}
+
+fn fire(alerts: &Arc<AlertDispatcher>, agent_id: &str, det: &Detection) {
+    let payload = serde_json::json!({
+        "agent_id": agent_id,
+        "message": det.message,
+        "kind": det.kind.as_str(),
+        "z_score": det.z_score,
+        "observed_cents": det.observed_cents,
+    });
+    let alert = Alert {
+        ts: Utc::now(),
+        kind: AlertKind::SpendAnomaly,
+        severity: det.severity,
+        payload,
+    };
+    let alerts = alerts.clone();
+    tokio::spawn(async move {
+        alerts.dispatch(&alert).await;
+    });
+}
+
+fn severity_word(s: Severity) -> &'static str {
+    match s {
+        Severity::Info => "info",
+        Severity::Warning => "warning",
+        Severity::Critical => "critical",
+    }
+}
+
+/// One tick. `now` injected for tests.
+pub async fn run_tick(
+    pool: &SqlitePool,
+    detector: &AnomalyDetector,
+    alerts: &Arc<AlertDispatcher>,
+    events: &PanelEventSender,
+    mem: &mut TickMemory,
+    now: DateTime<Utc>,
+) -> Result<TickReport, sqlx::Error> {
+    let cfg = detector.cfg();
+    if !cfg.enabled {
+        return Ok(TickReport::default());
+    }
+    let mut report = TickReport::default();
+
+    let today_start = day_start(now);
+    let yesterday_start = today_start - ChronoDuration::days(1);
+
+    // (1) Fold the just-completed day (yesterday) into daily_spend baselines, once.
+    let y_key = yesterday_start.to_rfc3339();
+    let y_dow = dow(yesterday_start);
+    for (agent_id, total) in agent_totals(pool, yesterday_start, today_start).await? {
+        let mem_key = (agent_id.clone(), y_key.clone());
+        if mem.folded_days.contains(&mem_key) {
+            continue;
+        }
+        let mut b = detector.daily_baseline(&agent_id, y_dow);
+        b.update(total as f64, cfg.ewma_alpha);
+        detector.set_daily_baseline(&agent_id, y_dow, b);
+        baselines::upsert(pool, &agent_id, AnomalyKind::DailySpend, &y_dow.to_string(), &b, now).await?;
+        mem.folded_days.insert(mem_key);
+        report.days_folded += 1;
+    }
+
+    // (2) Recompute event_cost baselines from the last 24h of successful events.
+    let recompute_since = now - ChronoDuration::hours(24);
+    let costs = sqlx::query_as::<_, (String, i64)>(
+        "SELECT agent_id, COALESCE(actual_cost_cents, estimated_cost_cents) AS c
+         FROM spend_events
+         WHERE ts >= ? AND outcome = 'success' AND COALESCE(actual_cost_cents, estimated_cost_cents) IS NOT NULL
+         ORDER BY ts ASC",
+    )
+    .bind(recompute_since.to_rfc3339())
+    .fetch_all(pool)
+    .await?;
+    use std::collections::HashMap;
+    let mut acc: HashMap<String, Baseline> = HashMap::new();
+    for (agent_id, c) in costs {
+        acc.entry(agent_id).or_default().update(c as f64, cfg.ewma_alpha);
+    }
+    for (agent_id, b) in acc {
+        detector.set_event_baseline(&agent_id, b);
+        baselines::upsert(pool, &agent_id, AnomalyKind::EventCost, "", &b, now).await?;
+        report.event_baselines_updated += 1;
+    }
+
+    // (3) Intra-day "already-exceeded" daily-spend detection.
+    let t_dow = dow(today_start);
+    let now_ms = now.timestamp_millis();
+    for (agent_id, so_far) in agent_totals(pool, today_start, now).await? {
+        let b = detector.daily_baseline(&agent_id, t_dow);
+        if let Some(z) = b.flag_high(so_far as f64, cfg.sensitivity_k, cfg.min_observations) {
+            let severity = if z >= 2.0 * cfg.sensitivity_k { Severity::Critical } else { Severity::Warning };
+            let det = Detection {
+                kind: AnomalyKind::DailySpend,
+                severity,
+                observed_cents: so_far,
+                baseline_mean_cents: b.mean.round() as i64,
+                z_score: z,
+                message: format!(
+                    "agent spent {so_far}\u{a2} today, {z:.1}\u{3c3} above its typical {:.0}\u{a2} for this weekday",
+                    b.mean
+                ),
+            };
+            let id = Uuid::now_v7().to_string();
+            baselines::insert_detection(pool, &id, now, &agent_id, &det, None, Some(today_start)).await?;
+            if detector.should_alert(&agent_id, AnomalyKind::DailySpend, now_ms) {
+                fire(alerts, &agent_id, &det);
+            }
+            events.send(PanelEvent::AnomalyDetected {
+                agent_id: agent_id.clone(),
+                kind: det.kind.as_str().to_string(),
+                severity: severity_word(det.severity).to_string(),
+            });
+            report.detections += 1;
+        }
+    }
+
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detector::AnomalyCfg;
+
+    async fn pool() -> (SqlitePool, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let pool = spendwall_audit::open_pool(&path).await.unwrap();
+        spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+        (pool, dir)
+    }
+
+    fn cfg() -> AnomalyCfg {
+        AnomalyCfg {
+            enabled: true,
+            ewma_alpha: 0.3,
+            sensitivity_k: 3.0,
+            min_observations: 5,
+            alert_cooldown_ms: 3_600_000,
+        }
+    }
+
+    async fn seed(pool: &SqlitePool, agent: &str, ts: DateTime<Utc>, cents: i64) {
+        let id = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO spend_events
+                (id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+                 estimated_cost_cents, actual_cost_cents, decision, binding_caps, tags,
+                 request_id, upstream_status, duration_ms, outcome, schema_version)
+             VALUES (?, ?, ?, 'anthropic', 'm', 'proxy', 1, 1, ?, ?, 'allowed', '[]', '{}',
+                     NULL, 200, 5, 'success', 1)",
+        )
+        .bind(id).bind(ts.to_rfc3339()).bind(agent).bind(cents).bind(cents)
+        .execute(pool).await.unwrap();
+    }
+
+    // A dispatcher with zero transports — dispatch is a no-op but exercises the path.
+    fn test_dispatcher(pool: &SqlitePool) -> AlertDispatcher {
+        AlertDispatcher::new(vec![], pool.clone(), Default::default())
+    }
+
+    #[tokio::test]
+    async fn intra_day_runaway_is_detected() {
+        let (pool, _dir) = pool().await;
+        let det = AnomalyDetector::new(cfg());
+        let alerts = Arc::new(test_dispatcher(&pool));
+        let events = PanelEventSender::new();
+        let mut mem = TickMemory::default();
+
+        let now = DateTime::parse_from_rfc3339("2026-06-15T12:00:00Z").unwrap().with_timezone(&Utc); // a Monday
+        // Prime the daily baseline with REAL variance (a constant series has std 0
+        // and the detector never flags it — that's the zero-variance guard).
+        let mut b = Baseline::default();
+        for &day_total in &[90.0, 110.0, 95.0, 105.0, 100.0, 108.0, 92.0, 102.0] {
+            b.update(day_total, 0.3);
+        }
+        det.set_daily_baseline("agent-a", dow(day_start(now)), b);
+
+        // Today the agent has already spent 5000¢ — a runaway.
+        seed(&pool, "agent-a", day_start(now) + ChronoDuration::hours(2), 5000).await;
+
+        let report = run_tick(&pool, &det, &alerts, &events, &mut mem, now).await.unwrap();
+        assert_eq!(report.detections, 1, "the 5000¢ partial day should exceed the ~100¢ baseline ceiling");
+
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn normal_day_no_detection() {
+        let (pool, _dir) = pool().await;
+        let det = AnomalyDetector::new(cfg());
+        let alerts = Arc::new(test_dispatcher(&pool));
+        let events = PanelEventSender::new();
+        let mut mem = TickMemory::default();
+        let now = DateTime::parse_from_rfc3339("2026-06-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        let mut b = Baseline::default();
+        for &day_total in &[90.0, 110.0, 95.0, 105.0, 100.0, 108.0, 92.0, 102.0] {
+            b.update(day_total, 0.3);
+        }
+        det.set_daily_baseline("agent-a", dow(day_start(now)), b);
+        seed(&pool, "agent-a", day_start(now) + ChronoDuration::hours(2), 98).await;
+        let report = run_tick(&pool, &det, &alerts, &events, &mut mem, now).await.unwrap();
+        assert_eq!(report.detections, 0);
+    }
+}
