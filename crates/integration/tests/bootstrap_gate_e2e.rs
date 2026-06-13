@@ -15,6 +15,7 @@ async fn forwarded_setup_requires_bootstrap_token() {
     let d = TestDaemon::start_with(DaemonOpts {
         trusted_proxies: vec!["127.0.0.1/32".into()],
         bootstrap_token: Some("swb_correct".into()),
+        ..Default::default()
     })
     .await
     .unwrap();
