@@ -83,6 +83,16 @@ struct RequestPreapprovalArgs {
     /// How long to wait for a human, in seconds (default 300).
     #[serde(default)]
     ttl_seconds: Option<u64>,
+    /// Optional grant scope: provider the grant authorizes (e.g. "anthropic").
+    #[serde(default)]
+    provider: Option<String>,
+    /// Optional grant scope: model glob (e.g. "claude-*").
+    #[serde(default)]
+    model: Option<String>,
+    /// How long a granted budget stays consumable, in seconds
+    /// (default 3600, max 86400).
+    #[serde(default)]
+    valid_for_seconds: Option<u64>,
 }
 
 impl SpendwallMcpService {
@@ -108,7 +118,11 @@ impl SpendwallMcpService {
                 name: "request_preapproval".into(),
                 description: "Request human approval for a planned spend BEFORE \
                     incurring it. BLOCKS until a human approves or denies in the \
-                    admin panel, or until ttl_seconds elapses (default 300). \
+                    admin panel, or until ttl_seconds elapses (default 300). A \
+                    GRANTED approval becomes a spending budget: later calls \
+                    matching its scope (provider/model, same agent) are \
+                    auto-authorized and draw it down until the budget is \
+                    exhausted or valid_for_seconds (default 3600) elapses. \
                     Returns {\"decision\": \"granted\"|\"denied\"|\"timeout\", \
                     \"approval_id\": \"swa_...\"}."
                     .into(),
@@ -159,10 +173,15 @@ impl SpendwallMcpService {
                 match handle_request_preapproval(
                     &*self.client,
                     &self.agent_id,
-                    &parsed.requested_action,
-                    parsed.estimated_cost_usd,
-                    parsed.justification,
-                    parsed.ttl_seconds,
+                    crate::tools::PreapprovalParams {
+                        requested_action: parsed.requested_action,
+                        estimated_cost_usd: parsed.estimated_cost_usd,
+                        justification: parsed.justification,
+                        ttl_seconds: parsed.ttl_seconds,
+                        provider: parsed.provider,
+                        model: parsed.model,
+                        valid_for_seconds: parsed.valid_for_seconds,
+                    },
                 )
                 .await
                 {
