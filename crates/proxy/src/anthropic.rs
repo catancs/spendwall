@@ -7,8 +7,13 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use spendwall_approvals::{create_and_wait, HoldOutcome};
-use spendwall_core::{AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, Source, SpendEvent};
+use spendwall_approvals::{
+    consume_inline_grant, create_and_wait, try_consume, ConsumptionSource, HoldOutcome,
+};
+use spendwall_core::{
+    AgentId, AuditEvent, CapId, Outcome, PolicyDecision, RequestId, ScopeAxes, ScopePredicate, Source,
+    SpendEvent,
+};
 use spendwall_panel::PanelEvent;
 use spendwall_policy::evaluate::SpendRequest;
 
@@ -98,6 +103,10 @@ pub(crate) async fn serve(
         }
     };
 
+    // Created up front so a consumed grant can be linked to the spend event
+    // this request will record (spend_events.id == request_id).
+    let request_id = RequestId::new();
+
     // Tracks the audit `decision_str` and `outcome` for the ApprovalRequired
     // branch — overrides the default mapping derived from `decision` only.
     let mut approval_audit_override: Option<(&'static str, Outcome)> = None;
@@ -134,111 +143,155 @@ pub(crate) async fn serve(
             return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal).into_response();
         }
         PolicyDecision::ApprovalRequired { approval_caps, .. } => {
-            let approval_caps_str: Vec<String> = approval_caps.iter().map(|c| c.to_string()).collect();
-            fire_alert(
-                s.alerts.clone(),
-                spendwall_alerts::AlertKind::ApprovalRequested,
-                spendwall_alerts::Severity::Warning,
-                agent_id.to_string(),
-                format!("approval requested for caps {approval_caps_str:?}"),
-                serde_json::json!({
-                    "approval_caps": approval_caps_str,
-                    "provider": provider,
-                }),
-            );
-            let scope_pred_json = serde_json::to_string(&serde_json::json!({
-                "agent_id": agent_id.to_string(),
-                "provider": provider,
-                "model": preview.model,
-            }))
-            .unwrap_or_else(|_| "{}".into());
-            let outcome = create_and_wait(
+            let axes = ScopeAxes {
+                agent_id: agent_id.to_string(),
+                provider: provider.to_string(),
+                model: preview.model.clone(),
+                app: None, // proxy traffic has no UDS peer creds
+                tags: meta.tags.clone(),
+            };
+            // Enforcement fast-path: a live grant covering this call
+            // authorizes it with no human round-trip. Errors fall through
+            // to the inline hold — a human can still approve.
+            let consumed = match try_consume(
                 &s.pool,
-                &agent_id,
-                &format!("{provider}/{}", preview.model),
-                estimated_cents,
-                None,
-                scope_pred_json,
-                s.approval_ttl,
-                300,
                 &s.events,
+                &axes,
+                estimated_cents,
+                Some(request_id.as_str()),
+                ConsumptionSource::Proxy,
             )
-            .await;
-            match outcome {
-                Ok((_, HoldOutcome::Granted)) => {
-                    // Forward to upstream below. Audit decision becomes
-                    // `approval_granted` and outcome is `ApprovalGranted`
-                    // unless the upstream call later supersedes it.
-                    approval_audit_override = Some(("approval_granted", Outcome::ApprovalGranted));
-                }
-                Ok((_, HoldOutcome::Denied)) => {
-                    let cap = approval_caps
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| spendwall_core::CapId::parse("approval").unwrap());
-                    let appeal = format!("http://localhost/appeal/{cap}");
-                    let resp = blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
-                    let elapsed_ms = elapsed_ms_i64(started_total);
-                    let ev = AuditEvent {
-                        spend: SpendEvent {
-                            request_id: RequestId::new(),
-                            ts: chrono::Utc::now(),
-                            agent_id: agent_id.clone(),
-                            provider: provider.to_string(),
-                            model: Some(preview.model.clone()),
-                            source: Source::Proxy,
-                            input_tokens: None,
-                            output_tokens: None,
-                            estimated_cost_cents: estimated_cents,
-                            actual_cost_cents: None,
-                            tags: meta.tags.clone(),
-                        },
-                        decision_str: "approval_denied".into(),
-                        binding_caps: vec![cap],
-                        upstream_status: None,
-                        duration_ms: Some(elapsed_ms),
-                        outcome: Outcome::ApprovalDenied,
-                        peer: None,
-                    };
-                    let _ = s.audit_tx.try_send(ev);
-                    return resp;
-                }
-                Ok((_, HoldOutcome::Timeout)) => {
-                    let cap = approval_caps.first().cloned();
-                    let elapsed_ms = elapsed_ms_i64(started_total);
-                    let ev = AuditEvent {
-                        spend: SpendEvent {
-                            request_id: RequestId::new(),
-                            ts: chrono::Utc::now(),
-                            agent_id: agent_id.clone(),
-                            provider: provider.to_string(),
-                            model: Some(preview.model.clone()),
-                            source: Source::Proxy,
-                            input_tokens: None,
-                            output_tokens: None,
-                            estimated_cost_cents: estimated_cents,
-                            actual_cost_cents: None,
-                            tags: meta.tags.clone(),
-                        },
-                        decision_str: "approval_timeout".into(),
-                        binding_caps: cap.map(|c| vec![c]).unwrap_or_default(),
-                        upstream_status: None,
-                        duration_ms: Some(elapsed_ms),
-                        outcome: Outcome::ApprovalTimeout,
-                        peer: None,
-                    };
-                    let _ = s.audit_tx.try_send(ev);
-                    return (
-                        StatusCode::GATEWAY_TIMEOUT,
-                        axum::Json(serde_json::json!({
-                            "error": { "type": "approval_timeout" }
-                        })),
-                    )
-                        .into_response();
-                }
+            .await
+            {
+                Ok(c) => c,
                 Err(e) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, format!("approval flow: {e}"))
-                        .into_response();
+                    tracing::warn!("try_consume failed; falling back to inline hold: {e}");
+                    None
+                }
+            };
+            if let Some(c) = consumed {
+                tracing::info!(approval_id = %c.approval_id,
+                    remaining_cents = c.remaining_cents, "consumed pre-approval grant");
+                approval_audit_override = Some(("approval_consumed", Outcome::ApprovalGranted));
+            } else {
+                // No grant — today's inline hold, verbatim.
+                let approval_caps_str: Vec<String> = approval_caps.iter().map(|c| c.to_string()).collect();
+                fire_alert(
+                    s.alerts.clone(),
+                    spendwall_alerts::AlertKind::ApprovalRequested,
+                    spendwall_alerts::Severity::Warning,
+                    agent_id.to_string(),
+                    format!("approval requested for caps {approval_caps_str:?}"),
+                    serde_json::json!({
+                        "approval_caps": approval_caps_str,
+                        "provider": provider,
+                    }),
+                );
+                // Stored as a real ScopePredicate so it round-trips: the old
+                // hand-rolled json! used the key "model", which ScopePredicate
+                // deserializes as no model constraint at all.
+                let scope_pred_json = serde_json::to_string(&ScopePredicate {
+                    agent_id: Some(agent_id.to_string()),
+                    provider: Some(provider.to_string()),
+                    model_glob: Some(preview.model.clone()),
+                    app: None,
+                    tags: Default::default(),
+                })
+                .unwrap_or_else(|_| "{}".into());
+                let outcome = create_and_wait(
+                    &s.pool,
+                    &agent_id,
+                    &format!("{provider}/{}", preview.model),
+                    estimated_cents,
+                    None,
+                    scope_pred_json,
+                    s.approval_ttl,
+                    300,
+                    &s.events,
+                )
+                .await;
+                match outcome {
+                    Ok((approval_id, HoldOutcome::Granted)) => {
+                        // The human approved THIS request: drain the grant
+                        // immediately so it cannot linger as standing
+                        // authority. Failure is non-fatal (human-approved).
+                        if let Err(e) =
+                            consume_inline_grant(&s.pool, &s.events, &approval_id, request_id.as_str()).await
+                        {
+                            tracing::warn!(approval_id = %approval_id,
+                                "inline self-consume failed: {e}");
+                        }
+                        approval_audit_override = Some(("approval_granted", Outcome::ApprovalGranted));
+                    }
+                    Ok((_, HoldOutcome::Denied)) => {
+                        let cap = approval_caps
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| spendwall_core::CapId::parse("approval").unwrap());
+                        let appeal = format!("http://localhost/appeal/{cap}");
+                        let resp = blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
+                        let elapsed_ms = elapsed_ms_i64(started_total);
+                        let ev = AuditEvent {
+                            spend: SpendEvent {
+                                request_id: RequestId::new(),
+                                ts: chrono::Utc::now(),
+                                agent_id: agent_id.clone(),
+                                provider: provider.to_string(),
+                                model: Some(preview.model.clone()),
+                                source: Source::Proxy,
+                                input_tokens: None,
+                                output_tokens: None,
+                                estimated_cost_cents: estimated_cents,
+                                actual_cost_cents: None,
+                                tags: meta.tags.clone(),
+                            },
+                            decision_str: "approval_denied".into(),
+                            binding_caps: vec![cap],
+                            upstream_status: None,
+                            duration_ms: Some(elapsed_ms),
+                            outcome: Outcome::ApprovalDenied,
+                            peer: None,
+                        };
+                        let _ = s.audit_tx.try_send(ev);
+                        return resp;
+                    }
+                    Ok((_, HoldOutcome::Timeout)) => {
+                        let cap = approval_caps.first().cloned();
+                        let elapsed_ms = elapsed_ms_i64(started_total);
+                        let ev = AuditEvent {
+                            spend: SpendEvent {
+                                request_id: RequestId::new(),
+                                ts: chrono::Utc::now(),
+                                agent_id: agent_id.clone(),
+                                provider: provider.to_string(),
+                                model: Some(preview.model.clone()),
+                                source: Source::Proxy,
+                                input_tokens: None,
+                                output_tokens: None,
+                                estimated_cost_cents: estimated_cents,
+                                actual_cost_cents: None,
+                                tags: meta.tags.clone(),
+                            },
+                            decision_str: "approval_timeout".into(),
+                            binding_caps: cap.map(|c| vec![c]).unwrap_or_default(),
+                            upstream_status: None,
+                            duration_ms: Some(elapsed_ms),
+                            outcome: Outcome::ApprovalTimeout,
+                            peer: None,
+                        };
+                        let _ = s.audit_tx.try_send(ev);
+                        return (
+                            StatusCode::GATEWAY_TIMEOUT,
+                            axum::Json(serde_json::json!({
+                                "error": { "type": "approval_timeout" }
+                            })),
+                        )
+                            .into_response();
+                    }
+                    Err(e) => {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, format!("approval flow: {e}"))
+                            .into_response();
+                    }
                 }
             }
         }
@@ -288,7 +341,6 @@ pub(crate) async fn serve(
         if provider == "anthropic" { &s.upstream_anthropic } else { &s.upstream_openai }
     );
     let started = std::time::Instant::now();
-    let request_id = RequestId::new();
 
     let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build() {
         Ok(c) => c,
