@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "spendwall.fullname" . }}-test-health"
+  labels:
+    {{- include "spendwall.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: health
+      image: {{ .Values.test.image }}
+      command: ["curl"]
+      args:
+        - "-fsS"
+        - "--retry"
+        - "10"
+        - "--retry-connrefused"
+        - "--retry-delay"
+        - "3"
+        - "http://{{ include "spendwall.fullname" . }}:{{ .Values.service.proxyPort }}/proxy/health"

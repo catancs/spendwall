@@ -1,0 +1,139 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "spendwall.fullname" . }}
+  labels:
+    {{- include "spendwall.labels" . | nindent 4 }}
+spec:
+  # SQLite (WAL) is a single-writer store on one volume — never scale beyond 1.
+  replicas: 1
+  serviceName: {{ include "spendwall.fullname" . }}
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "spendwall.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "spendwall.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Roll the pod when secret-affecting config changes.
+        checksum/secret-config: {{ printf "%s-%v" .Values.secret.existingSecret .Values.bootstrapToken.enabled | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "spendwall.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # Bootstrap the data dir before the daemon starts: `spendwall init`
+      # writes auth.toml with a bearer token (idempotent — no-op if it exists).
+      # The daemon fail-fast-requires this token; a fresh PVC has none.
+      initContainers:
+        - name: init
+          image: {{ include "spendwall.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/bin/spendwall", "init", "--dir", "/data"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: spendwall
+          image: {{ include "spendwall.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: SPENDWALL_PANEL_BIND
+              value: "0.0.0.0"
+            - name: SPENDWALL_PROXY_BIND
+              value: "0.0.0.0"
+            - name: SPENDWALL_TRUSTED_PROXIES
+              value: {{ join "," .Values.trustedProxies | quote }}
+            - name: SPENDWALL_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "spendwall.secretName" . }}
+                  key: session-secret
+            {{- if .Values.bootstrapToken.enabled }}
+            - name: SPENDWALL_BOOTSTRAP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "spendwall.secretName" . }}
+                  key: bootstrap-token
+                  optional: true
+            {{- end }}
+          ports:
+            - name: panel
+              containerPort: 4747
+            - name: proxy
+              containerPort: 4748
+            {{- if .Values.mcp.enabled }}
+            - name: mcp
+              containerPort: {{ .Values.mcp.port }}
+            {{- end }}
+          startupProbe:
+            exec:
+              command: ["/usr/bin/spendwall", "doctor", "--dir", "/data", "--health"]
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          livenessProbe:
+            exec:
+              command: ["/usr/bin/spendwall", "doctor", "--dir", "/data", "--health"]
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/spendwall", "doctor", "--dir", "/data", "--health"]
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if not .Values.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.persistence.storageClassName }}
+        storageClassName: {{ .Values.persistence.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size | quote }}
+  {{- end }}

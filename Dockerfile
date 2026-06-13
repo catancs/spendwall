@@ -28,7 +28,7 @@ COPY --from=build --chown=10001:10001 /data /data
 # Non-root. /data is the mounted config-dir volume (db, auth.toml, socket, ...).
 USER 10001:10001
 VOLUME ["/data"]
-EXPOSE 4747
+EXPOSE 4747 4748
 # Healthcheck via the in-image CLI (loopback probe, passes the access guard).
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
   CMD ["/usr/bin/spendwall", "doctor", "--dir", "/data", "--health"]

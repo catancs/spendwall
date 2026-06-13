@@ -1,0 +1,62 @@
+{{- if .Values.ingress.enabled -}}
+{{- if not (or .Values.ingress.panel.host .Values.ingress.proxy.host) -}}
+{{- fail "ingress.enabled is true but neither ingress.panel.host nor ingress.proxy.host is set — set at least one host (a host-less Ingress renders rules: null and the API server rejects it)" -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "spendwall.fullname" . }}
+  labels:
+    {{- include "spendwall.labels" . | nindent 4 }}
+  {{- $ann := merge (deepCopy .Values.ingress.panel.annotations) .Values.ingress.proxy.annotations }}
+  {{- with $ann }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if or .Values.ingress.panel.tls.enabled .Values.ingress.proxy.tls.enabled }}
+  tls:
+    {{- if and .Values.ingress.panel.tls.enabled .Values.ingress.panel.host }}
+    - hosts:
+        - {{ .Values.ingress.panel.host | quote }}
+      {{- with .Values.ingress.panel.tls.secretName }}
+      secretName: {{ . | quote }}
+      {{- end }}
+    {{- end }}
+    {{- if and .Values.ingress.proxy.tls.enabled .Values.ingress.proxy.host }}
+    - hosts:
+        - {{ .Values.ingress.proxy.host | quote }}
+      {{- with .Values.ingress.proxy.tls.secretName }}
+      secretName: {{ . | quote }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- if .Values.ingress.panel.host }}
+    - host: {{ .Values.ingress.panel.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spendwall.fullname" . }}
+                port:
+                  name: panel
+    {{- end }}
+    {{- if .Values.ingress.proxy.host }}
+    - host: {{ .Values.ingress.proxy.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spendwall.fullname" . }}
+                port:
+                  name: proxy
+    {{- end }}
+{{- end }}

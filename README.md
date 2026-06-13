@@ -46,6 +46,11 @@ spendwall session revoke <id>      # forcibly invalidate a session
 cargo build --release
 ```
 
+## Deploy
+
+- **Docker Compose:** see [docs/deploy/docker.md](docs/deploy/docker.md)
+- **Kubernetes (Helm):** see [docs/deploy/kubernetes.md](docs/deploy/kubernetes.md)
+
 ## License
 
 Apache-2.0
