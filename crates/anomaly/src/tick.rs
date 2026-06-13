@@ -148,31 +148,39 @@ pub async fn run_tick(
     let now_ms = now.timestamp_millis();
     for (agent_id, so_far) in agent_totals(pool, today_start, now).await? {
         let b = detector.daily_baseline(&agent_id, t_dow);
-        if let Some(z) = b.flag_high(so_far as f64, cfg.sensitivity_k, cfg.min_observations) {
-            let severity = if z >= 2.0 * cfg.sensitivity_k { Severity::Critical } else { Severity::Warning };
-            let det = Detection {
-                kind: AnomalyKind::DailySpend,
-                severity,
-                observed_cents: so_far,
-                baseline_mean_cents: b.mean.round() as i64,
-                z_score: z,
-                message: format!(
-                    "agent spent {so_far}\u{a2} today, {z:.1}\u{3c3} above its typical {:.0}\u{a2} for this weekday",
-                    b.mean
-                ),
-            };
-            let id = Uuid::now_v7().to_string();
-            baselines::insert_detection(pool, &id, now, &agent_id, &det, None, Some(today_start)).await?;
-            if detector.should_alert(&agent_id, AnomalyKind::DailySpend, now_ms) {
-                fire(alerts, &agent_id, &det);
-            }
-            events.send(PanelEvent::AnomalyDetected {
-                agent_id: agent_id.clone(),
-                kind: det.kind.as_str().to_string(),
-                severity: severity_word(det.severity).to_string(),
-            });
-            report.detections += 1;
+        let Some(z) = b.flag_high(so_far as f64, cfg.sensitivity_k, cfg.min_observations) else {
+            continue;
+        };
+        // A daily-spend spike is one *ongoing* condition for the rest of the day,
+        // not a stream of discrete events — so rate-limit the whole report (row +
+        // alert + broadcast) by the cooldown. Otherwise a runaway that stays over
+        // its ceiling would write a near-duplicate detection row and push a panel
+        // event on every tick. (Inline event-cost outliers in the proxy stay
+        // per-request, since each is a genuinely distinct call.)
+        if !detector.should_alert(&agent_id, AnomalyKind::DailySpend, now_ms) {
+            continue;
         }
+        let severity = if z >= 2.0 * cfg.sensitivity_k { Severity::Critical } else { Severity::Warning };
+        let det = Detection {
+            kind: AnomalyKind::DailySpend,
+            severity,
+            observed_cents: so_far,
+            baseline_mean_cents: b.mean.round() as i64,
+            z_score: z,
+            message: format!(
+                "agent spent {so_far}\u{a2} today, {z:.1}\u{3c3} above its typical {:.0}\u{a2} for this weekday",
+                b.mean
+            ),
+        };
+        let id = Uuid::now_v7().to_string();
+        baselines::insert_detection(pool, &id, now, &agent_id, &det, None, Some(today_start)).await?;
+        fire(alerts, &agent_id, &det);
+        events.send(PanelEvent::AnomalyDetected {
+            agent_id: agent_id.clone(),
+            kind: det.kind.as_str().to_string(),
+            severity: severity_word(det.severity).to_string(),
+        });
+        report.detections += 1;
     }
 
     Ok(report)
@@ -265,5 +273,40 @@ mod tests {
         seed(&pool, "agent-a", day_start(now) + ChronoDuration::hours(2), 98).await;
         let report = run_tick(&pool, &det, &alerts, &events, &mut mem, now).await.unwrap();
         assert_eq!(report.detections, 0);
+    }
+
+    #[tokio::test]
+    async fn sustained_runaway_is_rate_limited_within_cooldown() {
+        // A daily-spend spike that persists across ticks must yield ONE detection
+        // (row + alert + broadcast) per cooldown window, not one per tick.
+        let (pool, _dir) = pool().await;
+        let det = AnomalyDetector::new(cfg());
+        let alerts = Arc::new(test_dispatcher(&pool));
+        let events = PanelEventSender::new();
+        let mut mem = TickMemory::default();
+        let now = DateTime::parse_from_rfc3339("2026-06-15T12:00:00Z").unwrap().with_timezone(&Utc);
+        let mut b = Baseline::default();
+        for &day_total in &[90.0, 110.0, 95.0, 105.0, 100.0, 108.0, 92.0, 102.0] {
+            b.update(day_total, 0.3);
+        }
+        det.set_daily_baseline("agent-a", dow(day_start(now)), b);
+        seed(&pool, "agent-a", day_start(now) + ChronoDuration::hours(2), 5000).await;
+
+        // First tick detects the runaway.
+        let r1 = run_tick(&pool, &det, &alerts, &events, &mut mem, now).await.unwrap();
+        assert_eq!(r1.detections, 1);
+        // Second tick 5 minutes later — still inside the 1h cooldown → suppressed.
+        let later = now + ChronoDuration::minutes(5);
+        let r2 = run_tick(&pool, &det, &alerts, &events, &mut mem, later).await.unwrap();
+        assert_eq!(r2.detections, 0, "sustained runaway must be rate-limited within the cooldown");
+
+        // Only one detection row persisted despite two ticks over the ceiling.
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 1, "only one detection row despite two over-ceiling ticks");
     }
 }
