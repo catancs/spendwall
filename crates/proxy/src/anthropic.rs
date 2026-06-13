@@ -363,7 +363,13 @@ pub(crate) async fn serve(
                 tokio::spawn(async move {
                     let id = uuid::Uuid::now_v7().to_string();
                     if let Err(e) = spendwall_anomaly::baselines::insert_detection(
-                        &pool, &id, chrono::Utc::now(), &aid, &det, Some(&rid), None,
+                        &pool,
+                        &id,
+                        chrono::Utc::now(),
+                        &aid,
+                        &det,
+                        Some(&rid),
+                        None,
                     )
                     .await
                     {
@@ -584,9 +590,7 @@ pub(crate) async fn serve(
         *response.status_mut() = status;
         *response.headers_mut() = upstream_headers;
         if let Some(v) = anomaly_header {
-            response
-                .headers_mut()
-                .insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
+            response.headers_mut().insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
         }
         return response;
     }
@@ -643,8 +647,7 @@ pub(crate) async fn serve(
     let mut resp = Response::new(Body::from(resp_bytes));
     *resp.status_mut() = status;
     if let Some(v) = anomaly_header {
-        resp.headers_mut()
-            .insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
+        resp.headers_mut().insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
     }
     resp
 }

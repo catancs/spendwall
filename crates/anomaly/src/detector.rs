@@ -65,11 +65,7 @@ fn severity_for(z: f64, k: f64) -> Severity {
 
 impl AnomalyDetector {
     pub fn new(cfg: AnomalyCfg) -> Self {
-        Self {
-            cfg,
-            baselines: RwLock::new(HashMap::new()),
-            cooldowns: Mutex::new(HashMap::new()),
-        }
+        Self { cfg, baselines: RwLock::new(HashMap::new()), cooldowns: Mutex::new(HashMap::new()) }
     }
 
     pub fn cfg(&self) -> AnomalyCfg {
@@ -97,11 +93,7 @@ impl AnomalyDetector {
         if dow > 6 {
             return Baseline::default();
         }
-        self.baselines
-            .read()
-            .get(agent_id)
-            .map(|ab| ab.daily_spend[dow])
-            .unwrap_or_default()
+        self.baselines.read().get(agent_id).map(|ab| ab.daily_spend[dow]).unwrap_or_default()
     }
 
     /// Read-only hot-path check. `Some(Detection)` when `cost_cents` is an outlier

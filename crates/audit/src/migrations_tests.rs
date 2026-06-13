@@ -43,11 +43,10 @@ async fn anomaly_v2_reshape_applied() {
     let pool = open_pool(&dir.path().join("test.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
     // detections table exists with all columns
-    let cols: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_detections')")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_detections')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     for c in [
         "id",
         "ts",
@@ -64,11 +63,10 @@ async fn anomaly_v2_reshape_applied() {
         assert!(cols.contains(&c.to_string()), "missing column {c}");
     }
     // baselines reshaped to EWMA columns (old percentile columns gone)
-    let bcols: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_baselines')")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let bcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_baselines')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert!(bcols.contains(&"ewma_mean".to_string()));
     assert!(bcols.contains(&"ewma_var".to_string()));
     assert!(!bcols.contains(&"p50_cents".to_string()));

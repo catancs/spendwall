@@ -158,13 +158,9 @@ mod tests {
             z_score: 5.2,
             message: "spike".into(),
         };
-        insert_detection(&pool, "det-1", Utc::now(), "a", &det, Some("req-9"), None)
-            .await
-            .unwrap();
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM anomaly_detections")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        insert_detection(&pool, "det-1", Utc::now(), "a", &det, Some("req-9"), None).await.unwrap();
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM anomaly_detections").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 1);
     }
 }

@@ -39,7 +39,13 @@ async fn test_state() -> ProxyState {
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
-            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+            spendwall_anomaly::AnomalyCfg::from_parts(
+                false,
+                0.3,
+                3.0,
+                20,
+                std::time::Duration::from_secs(3600),
+            ),
         )),
         fail_open_on_policy_unavailable: true,
     }

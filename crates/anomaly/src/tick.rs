@@ -88,12 +88,7 @@ fn fire(alerts: &Arc<AlertDispatcher>, agent_id: &str, det: &Detection) {
         "z_score": det.z_score,
         "observed_cents": det.observed_cents,
     });
-    let alert = Alert {
-        ts: Utc::now(),
-        kind: AlertKind::SpendAnomaly,
-        severity: det.severity,
-        payload,
-    };
+    let alert = Alert { ts: Utc::now(), kind: AlertKind::SpendAnomaly, severity: det.severity, payload };
     let alerts = alerts.clone();
     tokio::spawn(async move {
         alerts.dispatch(&alert).await;
@@ -252,8 +247,14 @@ mod tests {
              VALUES (?, ?, ?, 'anthropic', 'm', 'proxy', 1, 1, ?, ?, 'allowed', '[]', '{}',
                      NULL, 200, 5, 'success', 1)",
         )
-        .bind(id).bind(ts.to_rfc3339()).bind(agent).bind(cents).bind(cents)
-        .execute(pool).await.unwrap();
+        .bind(id)
+        .bind(ts.to_rfc3339())
+        .bind(agent)
+        .bind(cents)
+        .bind(cents)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     // A dispatcher with zero transports — dispatch is a no-op but exercises the path.
@@ -270,8 +271,8 @@ mod tests {
         let mut mem = TickMemory::default();
 
         let now = DateTime::parse_from_rfc3339("2026-06-15T12:00:00Z").unwrap().with_timezone(&Utc); // a Monday
-        // Prime the daily baseline with REAL variance (a constant series has std 0
-        // and the detector never flags it — that's the zero-variance guard).
+                                                                                                     // Prime the daily baseline with REAL variance (a constant series has std 0
+                                                                                                     // and the detector never flags it — that's the zero-variance guard).
         let mut b = Baseline::default();
         for &day_total in &[90.0, 110.0, 95.0, 105.0, 100.0, 108.0, 92.0, 102.0] {
             b.update(day_total, 0.3);
@@ -284,9 +285,10 @@ mod tests {
         let report = run_tick(&pool, &det, &alerts, &events, &mut mem, now).await.unwrap();
         assert_eq!(report.detections, 1, "the 5000¢ partial day should exceed the ~100¢ baseline ceiling");
 
-        let n: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'",
-        ).fetch_one(&pool).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(n, 1);
     }
 
@@ -334,12 +336,10 @@ mod tests {
         assert_eq!(r2.detections, 0, "sustained runaway must be rate-limited within the cooldown");
 
         // Only one detection row persisted despite two ticks over the ceiling.
-        let n: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM anomaly_detections WHERE kind='daily_spend'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(n, 1, "only one detection row despite two over-ceiling ticks");
     }
 
