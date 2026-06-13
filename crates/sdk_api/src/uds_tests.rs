@@ -33,6 +33,9 @@ async fn uds_listener_creates_socket_with_0600_mode() {
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+        )),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -85,6 +88,9 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
             vec![],
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
         )),
     };
     let app = build_router(state);
@@ -148,6 +154,9 @@ async fn user_create_and_list_over_uds_requires_bearer() {
             vec![],
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
         )),
     };
     let app = build_router(state);
@@ -234,6 +243,9 @@ async fn make_uds_harness() -> (
             vec![],
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
         )),
     };
     std::mem::forget(dir); // keep tempdir alive for the lifetime of the test

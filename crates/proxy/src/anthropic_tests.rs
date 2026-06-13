@@ -54,6 +54,9 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+        )),
         fail_open_on_policy_unavailable: true,
     };
     (state, pool)
@@ -181,6 +184,9 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+        )),
         fail_open_on_policy_unavailable: true,
     }
 }
@@ -289,6 +295,9 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             pool,
             spendwall_alerts::DispatcherConfig::default(),
         )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+        )),
         fail_open_on_policy_unavailable: true,
     };
     let app = build_router(proxy_state);
@@ -355,6 +364,9 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             Vec::new(),
             pool,
             spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
         )),
         fail_open_on_policy_unavailable: true,
     };
@@ -449,6 +461,9 @@ async fn approval_required_state_with_ttl(
             Vec::new(),
             pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(false, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
         )),
         fail_open_on_policy_unavailable: true,
     };

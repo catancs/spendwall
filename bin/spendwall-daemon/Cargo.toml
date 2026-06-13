@@ -26,9 +26,11 @@ spendwall-panel   = { path = "../../crates/panel" }
 spendwall-proxy   = { path = "../../crates/proxy" }
 spendwall-sdk-api = { path = "../../crates/sdk_api" }
 spendwall-alerts  = { path = "../../crates/alerts" }
+spendwall-anomaly = { path = "../../crates/anomaly" }
 
 tokio        = { workspace = true }
 tokio-util   = { workspace = true }
+chrono       = { workspace = true }
 sqlx         = { workspace = true }
 axum         = { workspace = true }
 clap         = { workspace = true }

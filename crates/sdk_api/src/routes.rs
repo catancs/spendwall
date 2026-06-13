@@ -52,6 +52,10 @@ pub struct SdkApiState {
     pub events: spendwall_panel::PanelEventSender,
     /// Alert dispatcher — the approvals route fires ApprovalRequested out-of-band.
     pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
+    /// Spend-anomaly detector — advisory only. Shares the same in-memory
+    /// baseline cache the proxy and background tick use; the policy_check
+    /// advisory field (T72) reads it. Present even when disabled.
+    pub anomaly: std::sync::Arc<spendwall_anomaly::AnomalyDetector>,
 }
 
 #[derive(Debug, Deserialize)]
