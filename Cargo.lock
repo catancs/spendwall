@@ -2880,6 +2880,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "spendwall-anomaly"
+version = "0.0.9"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "spendwall-alerts",
+ "spendwall-audit",
+ "spendwall-core",
+ "spendwall-panel",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "spendwall-approvals"
 version = "0.0.9"
 dependencies = [
