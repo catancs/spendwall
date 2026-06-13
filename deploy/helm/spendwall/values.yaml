@@ -1,0 +1,114 @@
+# -- Container image. tag defaults to .Chart.AppVersion when empty.
+image:
+  repository: spendwall
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- CIDRs the panel trusts as reverse proxies. MUST include the ingress
+# controller's source range or the panel's access guard 403s every request.
+# Default = RFC1918 private ranges: works behind any in-cluster ingress and
+# trusts no public IP. Tighten to your ingress controller's pod CIDR.
+trustedProxies:
+  - "10.0.0.0/8"
+  - "172.16.0.0/12"
+  - "192.168.0.0/16"
+
+# -- Optional MCP HTTP listener (disabled by default, matching the daemon).
+mcp:
+  enabled: false
+  port: 4749
+
+# -- Persistent storage for /data (SQLite DB, auth.toml, config, socket).
+persistence:
+  enabled: true
+  size: 8Gi
+  storageClassName: ""   # "" => cluster default StorageClass
+
+service:
+  type: ClusterIP
+  panelPort: 4747
+  proxyPort: 4748
+  annotations: {}
+
+# -- Two-host Ingress (panel + proxy). Disabled by default.
+ingress:
+  enabled: false
+  className: ""
+  panel:
+    host: ""            # e.g. spendwall.example.com
+    annotations: {}
+    tls:
+      enabled: false
+      secretName: ""
+  proxy:
+    host: ""            # e.g. spendwall-proxy.example.com
+    annotations: {}
+    tls:
+      enabled: false
+      secretName: ""
+
+# -- Secrets. When existingSecret is set the chart creates no Secret and
+# references it; it MUST hold key `session-secret` = exactly 64 hex chars
+# (32 bytes) and optionally `bootstrap-token`.
+secret:
+  existingSecret: ""
+
+bootstrapToken:
+  enabled: true
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# -- Pod-level security context (matches the distroless non-root image).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+# -- Container-level security context.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# -- Probe tuning. All probes run the in-image CLI health check over loopback.
+probes:
+  startup:
+    periodSeconds: 5
+    failureThreshold: 30
+  liveness:
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# -- helm test hook image (needs a shell + curl; the app image is distroless).
+test:
+  image: curlimages/curl:8.10.1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

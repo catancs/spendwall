@@ -1,0 +1,6 @@
+.git/
+.gitignore
+*.md
+test-*.sh
+.DS_Store
+*.tmpl.bak

@@ -1,0 +1,27 @@
+Spendwall {{ .Chart.AppVersion }} installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+1. Reach the services
+{{- if .Values.ingress.enabled }}
+   Panel:  https://{{ .Values.ingress.panel.host | default "<set ingress.panel.host>" }}
+   Proxy:  https://{{ .Values.ingress.proxy.host | default "<set ingress.proxy.host>" }}
+{{- else }}
+   Ingress is disabled. Port-forward to reach the panel and proxy locally:
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "spendwall.fullname" . }} 4747:{{ .Values.service.panelPort }} 4748:{{ .Values.service.proxyPort }}
+   Panel:  http://127.0.0.1:4747   Proxy:  http://127.0.0.1:4748
+{{- end }}
+
+2. Create the first admin (cleanest in-cluster path — over the in-pod UDS,
+   no bootstrap token or CSRF needed):
+     kubectl -n {{ .Release.Namespace }} exec -it {{ include "spendwall.fullname" . }}-0 -- spendwall user --dir /data add <username>
+
+{{- if .Values.bootstrapToken.enabled }}
+
+   Alternatively, use the setup wizard with the generated bootstrap token:
+     kubectl -n {{ .Release.Namespace }} get secret {{ include "spendwall.secretName" . }} -o jsonpath='{.data.bootstrap-token}' | base64 -d
+{{- end }}
+
+3. Point an SDK at the proxy (the panel and proxy are SEPARATE hosts/ports).
+
+IMPORTANT: trustedProxies is currently {{ .Values.trustedProxies | join ", " }}.
+It MUST include your ingress controller's source range or the panel returns 403
+for every request. See docs/deploy/kubernetes.md.
