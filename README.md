@@ -51,6 +51,10 @@ cargo build --release
 - **Docker Compose:** see [docs/deploy/docker.md](docs/deploy/docker.md)
 - **Kubernetes (Helm):** see [docs/deploy/kubernetes.md](docs/deploy/kubernetes.md)
 
+## Docs
+
+- **Spend-anomaly detection:** see [docs/anomaly-detection.md](docs/anomaly-detection.md) — advisory cost-outlier and daily-spend spike detection, config knobs, and known limitations.
+
 ## License
 
 Apache-2.0

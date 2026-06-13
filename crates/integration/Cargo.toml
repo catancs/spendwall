@@ -35,3 +35,4 @@ bytes          = { workspace = true }
 rand           = { workspace = true }
 data-encoding  = { workspace = true }
 sqlx           = { workspace = true }
+uuid           = { workspace = true }
