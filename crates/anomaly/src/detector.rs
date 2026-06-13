@@ -1,8 +1,9 @@
 //! In-memory baseline cache, read-only inline detection, and cooldown gating.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, RwLock};
 use std::time::Duration;
+
+use parking_lot::{Mutex, RwLock};
 
 use spendwall_alerts::Severity;
 
@@ -77,7 +78,7 @@ impl AnomalyDetector {
 
     /// Replace one agent's event_cost baseline (called by the tick after recompute).
     pub fn set_event_baseline(&self, agent_id: &str, b: Baseline) {
-        let mut g = self.baselines.write().unwrap();
+        let mut g = self.baselines.write();
         g.entry(agent_id.to_string()).or_default().event_cost = b;
     }
 
@@ -86,7 +87,7 @@ impl AnomalyDetector {
         if dow > 6 {
             return;
         }
-        let mut g = self.baselines.write().unwrap();
+        let mut g = self.baselines.write();
         g.entry(agent_id.to_string()).or_default().daily_spend[dow] = b;
     }
 
@@ -98,7 +99,6 @@ impl AnomalyDetector {
         }
         self.baselines
             .read()
-            .unwrap()
             .get(agent_id)
             .map(|ab| ab.daily_spend[dow])
             .unwrap_or_default()
@@ -111,7 +111,7 @@ impl AnomalyDetector {
         if !self.cfg.enabled {
             return None;
         }
-        let g = self.baselines.read().unwrap();
+        let g = self.baselines.read();
         let b = g.get(agent_id)?.event_cost;
         let z = b.flag_high(cost_cents as f64, self.cfg.sensitivity_k, self.cfg.min_observations)?;
         Some(Detection {
@@ -130,7 +130,7 @@ impl AnomalyDetector {
     /// Cooldown gate. Returns true (and arms the cooldown) when no alert for
     /// `(agent_id, kind)` fired within `alert_cooldown_ms` of `now_ms`.
     pub fn should_alert(&self, agent_id: &str, kind: AnomalyKind, now_ms: i64) -> bool {
-        let mut g = self.cooldowns.lock().unwrap();
+        let mut g = self.cooldowns.lock();
         let key = (agent_id.to_string(), kind);
         match g.get(&key) {
             Some(&last) if now_ms - last < self.cfg.alert_cooldown_ms => false,

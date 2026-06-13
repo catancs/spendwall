@@ -2884,6 +2884,7 @@ name = "spendwall-anomaly"
 version = "0.0.9"
 dependencies = [
  "chrono",
+ "parking_lot",
  "serde",
  "serde_json",
  "spendwall-alerts",
