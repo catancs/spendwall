@@ -158,6 +158,12 @@ pub async fn try_consume(
         let Some(res) = cas_decrement(pool, &grant.id, cost_cents, request_id).await? else {
             continue; // lost the race or expired mid-flight — next candidate
         };
+        // Deliberately NOT wrapped in a transaction with the decrement above:
+        // `cas_decrement` lives in the audit crate over `&SqlitePool`, so a
+        // shared `Transaction` would ripple that whole API. A crash in the
+        // sub-millisecond window between draw and insert leaves budget spent
+        // with no consumption row — a fail-safe outcome for a budget system
+        // (the grant is over-counted, never over-spent), so this is accepted.
         let consumption_id = format!("swc_{}", Uuid::now_v7());
         insert_consumption(
             pool,
