@@ -315,6 +315,12 @@ impl Config {
                 self.listeners.panel.bind = bind.to_string();
             }
         }
+        if let Some(bind) = get("SPENDWALL_PROXY_BIND") {
+            let bind = bind.trim();
+            if !bind.is_empty() {
+                self.listeners.proxy.bind = bind.to_string();
+            }
+        }
         if let Some(tp) = get("SPENDWALL_TRUSTED_PROXIES") {
             self.listeners.panel.trusted_proxies =
                 tp.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -413,5 +419,26 @@ mod docker_trust_tests {
         });
         assert_eq!(c.listeners.panel.bind, "0.0.0.0");
         assert_eq!(c.listeners.panel.trusted_proxies, vec!["172.28.0.0/16", "10.0.0.0/8"]);
+    }
+
+    #[test]
+    fn env_override_sets_proxy_bind() {
+        let mut c = Config::default();
+        assert_eq!(c.listeners.proxy.bind, "127.0.0.1"); // default
+        c.apply_env_overrides_from(|k| match k {
+            "SPENDWALL_PROXY_BIND" => Some("0.0.0.0".into()),
+            _ => None,
+        });
+        assert_eq!(c.listeners.proxy.bind, "0.0.0.0");
+    }
+
+    #[test]
+    fn env_override_proxy_bind_ignores_blank() {
+        let mut c = Config::default();
+        c.apply_env_overrides_from(|k| match k {
+            "SPENDWALL_PROXY_BIND" => Some("   ".into()),
+            _ => None,
+        });
+        assert_eq!(c.listeners.proxy.bind, "127.0.0.1"); // unchanged
     }
 }
