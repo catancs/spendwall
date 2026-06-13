@@ -41,6 +41,52 @@ describe("SpendwallClient", () => {
     }
   });
 
+  it("policyCheck surfaces the advisory anomaly field when present", async () => {
+    const sock = makeSocketPath();
+    const server = startFakeUds(sock, [
+      {
+        status: 200,
+        body: '{"decision":"allowed","alert_caps":[],"anomaly":{"kind":"cost_outlier","z_score":4.2,"observed_cents":1500}}',
+      },
+    ]);
+    try {
+      const c = new SpendwallClient({ socketPath: sock, bearer: "swk_test" });
+      const d = await c.policyCheck({
+        agentId: "a1",
+        provider: "openai",
+        model: "gpt-4o",
+        estimatedCostCents: 1,
+      });
+      expect(d.decision).toBe("allowed");
+      expect(d.anomaly).toBeDefined();
+      expect(d.anomaly?.kind).toBe("cost_outlier");
+      expect(d.anomaly?.z_score).toBe(4.2);
+      expect(d.anomaly?.observed_cents).toBe(1500);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("policyCheck leaves anomaly undefined when the daemon reports none", async () => {
+    const sock = makeSocketPath();
+    const server = startFakeUds(sock, [
+      { status: 200, body: '{"decision":"allowed","alert_caps":[]}' },
+    ]);
+    try {
+      const c = new SpendwallClient({ socketPath: sock, bearer: "swk_test" });
+      const d = await c.policyCheck({
+        agentId: "a1",
+        provider: "openai",
+        model: "gpt-4o",
+        estimatedCostCents: 1,
+      });
+      expect(d.decision).toBe("allowed");
+      expect(d.anomaly).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
   it("policyCheckStrict throws BlockedError on blocked decision", async () => {
     const sock = makeSocketPath();
     const server = startFakeUds(sock, [

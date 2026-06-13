@@ -520,3 +520,76 @@ async fn create_approval_rejects_out_of_range_validity() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
+
+// --- Advisory anomaly field (T72) -------------------------------------------
+
+/// A warm event_cost baseline: mean ~100¢, small but non-zero std, count well
+/// past min_observations (20) — so a 1000¢ estimate is a clear high outlier and
+/// a 103¢ estimate is normal.
+fn warm_baseline() -> spendwall_anomaly::Baseline {
+    let mut b = spendwall_anomaly::Baseline::default();
+    for _ in 0..6 {
+        for &s in &[100.0, 110.0, 90.0, 105.0, 95.0, 100.0, 108.0, 92.0] {
+            b.update(s, 0.3);
+        }
+    }
+    b
+}
+
+/// `test_state()` but with an ENABLED anomaly detector pre-seeded with a warm
+/// `agent_id=a1` baseline. The default `test_state` fixture ships a DISABLED
+/// detector (T70), which would never flag, so the anomaly test needs its own.
+async fn anomaly_state() -> SdkApiState {
+    let mut st = test_state().await;
+    st.anomaly = std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+        spendwall_anomaly::AnomalyCfg::from_parts(true, 0.3, 3.0, 20, std::time::Duration::from_secs(3600)),
+    ));
+    st.anomaly.set_event_baseline("a1", warm_baseline());
+    st
+}
+
+#[tokio::test]
+async fn policy_check_allowed_includes_anomaly_advisory_for_outlier() {
+    // 1000¢ is a clear high outlier vs the agent's ~100¢ baseline → the allowed
+    // response carries the advisory `anomaly` object. Advisory only: decision
+    // stays `allowed`.
+    let app = build_router(anomaly_state().await);
+    let resp = app.oneshot(check_req(1000)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
+    assert_eq!(v["anomaly"]["kind"], "cost_outlier");
+    assert_eq!(v["anomaly"]["observed_cents"], 1000);
+    assert!(v["anomaly"]["z_score"].as_f64().unwrap() > 3.0, "z above sensitivity_k");
+}
+
+#[tokio::test]
+async fn policy_check_allowed_omits_anomaly_for_normal_estimate() {
+    // 103¢ is within the baseline → no outlier → the `anomaly` key is dropped
+    // from the wire (skip_serializing_if), so old SDK clients see the old shape.
+    let app = build_router(anomaly_state().await);
+    let resp = app.oneshot(check_req(103)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
+    assert!(v.get("anomaly").is_none(), "advisory absent on the wire for normal spend");
+}
+
+#[tokio::test]
+async fn policy_check_disabled_detector_omits_anomaly_even_for_outlier() {
+    // The default fixture ships a DISABLED detector: even a 1000¢ outlier must
+    // produce no advisory. Pins that `enabled=false` short-circuits before any
+    // baseline lookup.
+    let st = test_state().await;
+    // Seed a warm baseline anyway to prove `enabled=false` (not a cold cache) is
+    // what suppresses the advisory. `set_event_baseline` takes `&self`.
+    st.anomaly.set_event_baseline("a1", warm_baseline());
+    let app = build_router(st);
+    let resp = app.oneshot(check_req(1000)).await.unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
+    assert!(v.get("anomaly").is_none(), "disabled detector never flags");
+}

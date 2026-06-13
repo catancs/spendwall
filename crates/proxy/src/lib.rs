@@ -19,6 +19,8 @@ pub use server::{build_router, ProxyState};
 #[cfg(test)]
 mod alert_emit_tests;
 #[cfg(test)]
+mod anthropic_anomaly_tests;
+#[cfg(test)]
 mod anthropic_count_tests;
 #[cfg(test)]
 mod anthropic_tests;

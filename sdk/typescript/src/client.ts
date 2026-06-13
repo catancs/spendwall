@@ -39,6 +39,14 @@ export interface ConsumedApproval {
   remaining_cents: number;
 }
 
+/** Advisory spend-anomaly metadata on an allowed policy check. Advisory only —
+ *  the call was still allowed. Absent when no anomaly was detected. */
+export interface AnomalyAdvisory {
+  kind: string;          // "cost_outlier"
+  z_score: number;
+  observed_cents: number;
+}
+
 /**
  * Wire-format response for `POST /v1/policy/check`. Field names mirror the
  * daemon's snake_case JSON exactly so they can be passed through to caller
@@ -53,6 +61,8 @@ export interface PolicyCheckResponse {
   approval_caps?: string[];
   /** Present iff a pre-approval grant was consumed to authorize this check. */
   consumed_approval?: ConsumedApproval;
+  /** Present iff the daemon flagged this allowed call as an advisory cost outlier. */
+  anomaly?: AnomalyAdvisory;
 }
 
 /** Construction options for {@link SpendwallClient}. */
