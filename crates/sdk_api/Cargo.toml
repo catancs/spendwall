@@ -15,6 +15,7 @@ spendwall-auth    = { path = "../auth" }
 spendwall-approvals = { path = "../approvals" }
 spendwall-panel     = { path = "../panel" }
 spendwall-alerts    = { path = "../alerts" }
+spendwall-anomaly   = { path = "../anomaly" }
 
 axum            = { workspace = true }
 tokio           = { workspace = true, features = ["net", "fs"] }

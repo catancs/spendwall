@@ -16,6 +16,7 @@ spendwall-panel   = { path = "../panel" }
 spendwall-proxy   = { path = "../proxy" }
 spendwall-sdk-api = { path = "../sdk_api" }
 spendwall-alerts  = { path = "../alerts" }
+spendwall-anomaly = { path = "../anomaly" }
 
 tokio   = { workspace = true }
 tokio-util = { workspace = true }
@@ -34,3 +35,4 @@ bytes          = { workspace = true }
 rand           = { workspace = true }
 data-encoding  = { workspace = true }
 sqlx           = { workspace = true }
+uuid           = { workspace = true }

@@ -1,3 +1,4 @@
+pub mod anomaly_tick;
 pub mod auth_init;
 pub mod expirer;
 pub mod pid;

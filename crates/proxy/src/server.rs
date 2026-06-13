@@ -32,6 +32,11 @@ pub struct ProxyState {
     /// dispatched in a detached `tokio::spawn` so a slow webhook never blocks
     /// the proxy response path.
     pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
+    /// Spend-anomaly detector — advisory only. Holds the in-memory baseline
+    /// cache; the inline per-event check (T71) reads it, the background tick
+    /// (`anomaly_tick`) recomputes it. A disabled detector (`enabled: false`)
+    /// is a no-op so this field is always present regardless of config.
+    pub anomaly: std::sync::Arc<spendwall_anomaly::AnomalyDetector>,
     /// What to do when `policy.evaluate` returns an error (the policy
     /// engine actor is unreachable or in an error state). `true` = allow
     /// the request through with no caps applied (default — preserves

@@ -11,6 +11,7 @@ pub enum AlertKind {
     KillSwitchToggled,
     DriftDetected,
     ApprovalRequested,
+    SpendAnomaly,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +50,7 @@ impl std::fmt::Display for AlertKind {
             AlertKind::KillSwitchToggled => "Kill Switch Toggled",
             AlertKind::DriftDetected => "Drift Detected",
             AlertKind::ApprovalRequested => "Approval Requested",
+            AlertKind::SpendAnomaly => "Spend Anomaly",
         };
         f.write_str(s)
     }
@@ -74,6 +76,7 @@ mod tests {
     fn alert_kind_display_is_human_readable() {
         assert_eq!(AlertKind::CapAlert.to_string(), "Cap Alert");
         assert_eq!(AlertKind::KillSwitchToggled.to_string(), "Kill Switch Toggled");
+        assert_eq!(AlertKind::SpendAnomaly.to_string(), "Spend Anomaly");
         assert_eq!(Severity::Critical.to_string(), "Critical");
     }
 

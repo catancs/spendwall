@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchAuthCheck, fetchPeriodTotal } from "./api";
 import { Approvals } from "./Approvals";
+import { Anomalies } from "./Anomalies";
 
 export function App() {
   const [mode, setMode] = useState<string>("loading");
@@ -23,6 +24,7 @@ export function App() {
         Last 60 minutes: <strong>${(total / 100).toFixed(2)}</strong>
       </p>
       <Approvals />
+      <Anomalies />
     </div>
   );
 }

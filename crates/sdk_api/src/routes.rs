@@ -52,6 +52,10 @@ pub struct SdkApiState {
     pub events: spendwall_panel::PanelEventSender,
     /// Alert dispatcher — the approvals route fires ApprovalRequested out-of-band.
     pub alerts: std::sync::Arc<spendwall_alerts::AlertDispatcher>,
+    /// Spend-anomaly detector — advisory only. Shares the same in-memory
+    /// baseline cache the proxy and background tick use; the policy_check
+    /// advisory field (T72) reads it. Present even when disabled.
+    pub anomaly: std::sync::Arc<spendwall_anomaly::AnomalyDetector>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +77,15 @@ pub struct ConsumedApproval {
     pub remaining_cents: i64,
 }
 
+/// Advisory spend-anomaly metadata on an allowed policy check. Field names are
+/// snake_case to mirror the wire format, consistent with `consumed_approval`.
+#[derive(Debug, Serialize, Clone)]
+pub struct AnomalyAdvisory {
+    pub kind: String, // "cost_outlier"
+    pub z_score: f64,
+    pub observed_cents: i64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum PolicyCheckResponse {
@@ -90,6 +103,12 @@ pub enum PolicyCheckResponse {
         /// otherwise — old clients see exactly the old shape.
         #[serde(skip_serializing_if = "Option::is_none")]
         consumed_approval: Option<ConsumedApproval>,
+        /// Advisory spend-anomaly metadata for the inline cost-outlier check.
+        /// Present iff the estimate is flagged a high outlier vs. the agent's
+        /// baseline. Advisory only — never alters the decision. Omitted from
+        /// the wire otherwise so old clients see exactly the old shape.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anomaly: Option<AnomalyAdvisory>,
     },
     Blocked {
         cap_id: String,
@@ -177,6 +196,10 @@ async fn policy_check(
                     alert_caps: vec![],
                     approaching_caps: vec![],
                     consumed_approval: None,
+                    // Policy engine is down — no baseline check runs here, and
+                    // `anomaly_adv` is not yet in scope (this return precedes
+                    // its computation). Advisory is simply absent.
+                    anomaly: None,
                 })
                 .into_response();
             }
@@ -196,6 +219,42 @@ async fn policy_check(
             .into_response();
         }
     };
+    // Advisory spend-anomaly check (T72). Read-only, inline, never alters the
+    // decision. Placed AFTER the fail-open early return (no detection when the
+    // policy engine is down — that return uses `anomaly: None`) and BEFORE the
+    // `match decision` so `anomaly_adv` is in scope for both the main and
+    // consumed-grant Allowed arms. `req.agent_id` survives `sr`'s construction:
+    // `AgentId::parse` only borrowed it and `sr` moved `provider`/`model`/`tags`.
+    let agent_id_str = req.agent_id.clone();
+    let anomaly_adv = s.anomaly.check_event(&agent_id_str, estimated).map(|det| {
+        if s.anomaly.should_alert(
+            &agent_id_str,
+            spendwall_anomaly::AnomalyKind::EventCost,
+            chrono::Utc::now().timestamp_millis(),
+        ) {
+            let alert = spendwall_alerts::Alert {
+                ts: chrono::Utc::now(),
+                kind: spendwall_alerts::AlertKind::SpendAnomaly,
+                severity: det.severity,
+                payload: serde_json::json!({
+                    "agent_id": agent_id_str,
+                    "message": det.message,
+                    "kind": "event_cost",
+                    "z_score": det.z_score,
+                    "observed_cents": det.observed_cents,
+                }),
+            };
+            let alerts = s.alerts.clone();
+            tokio::spawn(async move {
+                alerts.dispatch(&alert).await;
+            });
+        }
+        AnomalyAdvisory {
+            kind: "cost_outlier".into(),
+            z_score: det.z_score,
+            observed_cents: det.observed_cents,
+        }
+    });
     use spendwall_core::PolicyDecision::*;
     let stringify = |caps: Vec<spendwall_core::CapId>| -> Vec<String> {
         caps.into_iter().map(|c| c.to_string()).collect()
@@ -205,6 +264,7 @@ async fn policy_check(
             alert_caps: stringify(alert_caps),
             approaching_caps: stringify(approaching_caps),
             consumed_approval: None,
+            anomaly: anomaly_adv.clone(),
         },
         Blocked { cap_id, projected_cents, limit_cents, approaching_caps, .. } => {
             PolicyCheckResponse::Blocked {
@@ -241,6 +301,7 @@ async fn policy_check(
                         amount_cents: c.amount_cents,
                         remaining_cents: c.remaining_cents,
                     }),
+                    anomaly: anomaly_adv.clone(),
                 },
                 None => PolicyCheckResponse::ApprovalRequired {
                     approval_caps: stringify(approval_caps),

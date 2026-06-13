@@ -109,6 +109,14 @@ class SpendwallClient:
         estimated_cost_cents: int,
         tags: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
+        """Ask the daemon whether a call should proceed; return the decision dict.
+
+        The returned dict may include an ``"anomaly"`` key on an allowed decision::
+
+            {"kind": "cost_outlier", "z_score": float, "observed_cents": int}
+
+        It is advisory — the call was allowed. Absent when no anomaly was detected.
+        """
         body = {
             "agent_id": agent_id,
             "provider": provider,

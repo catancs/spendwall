@@ -2880,6 +2880,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "spendwall-anomaly"
+version = "0.0.9"
+dependencies = [
+ "chrono",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "spendwall-alerts",
+ "spendwall-audit",
+ "spendwall-core",
+ "spendwall-panel",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "spendwall-approvals"
 version = "0.0.9"
 dependencies = [
@@ -2981,6 +3000,7 @@ dependencies = [
  "serde_json",
  "shellexpand",
  "spendwall-alerts",
+ "spendwall-anomaly",
  "spendwall-audit",
  "spendwall-auth",
  "spendwall-config",
@@ -3019,6 +3039,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spendwall-alerts",
+ "spendwall-anomaly",
  "spendwall-audit",
  "spendwall-auth",
  "spendwall-config",
@@ -3031,6 +3052,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -3144,6 +3166,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spendwall-alerts",
+ "spendwall-anomaly",
  "spendwall-approvals",
  "spendwall-audit",
  "spendwall-config",
@@ -3159,6 +3182,7 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
+ "uuid",
  "wiremock",
 ]
 
@@ -3182,6 +3206,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spendwall-alerts",
+ "spendwall-anomaly",
  "spendwall-approvals",
  "spendwall-audit",
  "spendwall-auth",

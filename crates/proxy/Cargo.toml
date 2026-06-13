@@ -13,6 +13,7 @@ spendwall-policy  = { path = "../policy" }
 spendwall-audit   = { path = "../audit" }
 spendwall-panel   = { path = "../panel" }
 spendwall-alerts  = { path = "../alerts" }
+spendwall-anomaly = { path = "../anomaly" }
 spendwall-approvals = { path = "../approvals" }
 
 axum            = { workspace = true }
@@ -32,6 +33,7 @@ http-body-util  = { workspace = true }
 bytes           = { workspace = true }
 futures-util    = { workspace = true }
 sqlx            = { workspace = true }
+uuid            = { workspace = true }
 eventsource-stream = { workspace = true }
 async-stream    = { workspace = true }
 pin-project     = { workspace = true }

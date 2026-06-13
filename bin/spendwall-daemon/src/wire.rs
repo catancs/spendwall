@@ -100,6 +100,35 @@ async fn run_until(
         })
     };
 
+    // Spend-anomaly detector: map config → crate cfg, seed baselines from the DB.
+    // Constructed here (pool + cfg are in scope) and shared by Arc into the proxy
+    // and sdk_api state plus the background tick loop spawned further down (after
+    // the alerts dispatcher + panel event sender exist). A disabled detector is a
+    // no-op everywhere, so this is always present regardless of config.
+    let anomaly = {
+        let ac = cfg.anomaly.clone();
+        let acfg = spendwall_anomaly::AnomalyCfg::from_parts(
+            ac.enabled,
+            ac.ewma_alpha,
+            ac.sensitivity_k,
+            ac.min_observations,
+            std::time::Duration::from_secs(ac.alert_cooldown_secs),
+        );
+        std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(acfg))
+    };
+    match spendwall_anomaly::baselines::load_all(&pool).await {
+        Ok(rows) => {
+            for r in rows {
+                match (r.kind.as_str(), r.bucket.parse::<usize>()) {
+                    ("event_cost", _) => anomaly.set_event_baseline(&r.agent_id, r.baseline),
+                    ("daily_spend", Ok(dow)) => anomaly.set_daily_baseline(&r.agent_id, dow, r.baseline),
+                    _ => {}
+                }
+            }
+        }
+        Err(e) => tracing::warn!("anomaly: failed to load baselines: {e}"),
+    }
+
     // Stripe webhook ingestion (Plan 4-B). The webhook handler in sdk_api
     // verifies HMAC-SHA256 signatures and forwards typed `InvoiceFinalized`
     // events onto this channel; the StripeReconciler drains it on every
@@ -270,6 +299,24 @@ async fn run_until(
         spendwall_alerts::DispatcherConfig::default(),
     ));
 
+    // Spend-anomaly background tick: recomputes baselines + runs daily-spend
+    // detection every `cfg.anomaly.tick_interval_secs`. Spawned here (rather than
+    // next to the expirer) because it needs the alerts dispatcher and panel event
+    // sender, which are only constructed above. A disabled detector makes
+    // `run_tick` a cheap no-op, so the loop runs harmlessly when anomaly is off.
+    let anomaly_cancel = tokio_util::sync::CancellationToken::new();
+    let anomaly_handle = {
+        let pool = pool.clone();
+        let detector = anomaly.clone();
+        let alerts = alerts.clone();
+        let events = panel_events.clone();
+        let c = anomaly_cancel.clone();
+        let interval = std::time::Duration::from_secs(cfg.anomaly.tick_interval_secs.max(1));
+        tokio::spawn(async move {
+            crate::anomaly_tick::anomaly_loop(pool, detector, alerts, events, interval, c).await;
+        })
+    };
+
     let proxy_state = spendwall_proxy::ProxyState {
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),
@@ -283,6 +330,7 @@ async fn run_until(
         tokenizer,
         anthropic_count_cfg,
         alerts: alerts.clone(),
+        anomaly: anomaly.clone(),
         fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
@@ -334,6 +382,7 @@ async fn run_until(
         pool: pool.clone(),
         events: panel_events.clone(),
         alerts: alerts.clone(),
+        anomaly: anomaly.clone(),
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();
@@ -394,6 +443,8 @@ async fn run_until(
     let _ = sdk_handle.await;
     expirer_cancel.cancel();
     let _ = expirer_handle.await;
+    anomaly_cancel.cancel();
+    let _ = anomaly_handle.await;
     reconcile_cancel.cancel();
     let _ = reconcile_handle.await;
     server_handle.abort();

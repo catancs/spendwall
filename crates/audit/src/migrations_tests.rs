@@ -36,3 +36,38 @@ async fn alert_deadletter_table_exists_after_migrations() {
         sqlx::query_scalar("SELECT count(*) FROM alert_deadletter").fetch_one(&pool).await.unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn anomaly_v2_reshape_applied() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("test.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    // detections table exists with all columns
+    let cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_detections')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    for c in [
+        "id",
+        "ts",
+        "agent_id",
+        "kind",
+        "severity",
+        "observed_cents",
+        "baseline_mean_cents",
+        "z_score",
+        "message",
+        "request_id",
+        "window_start",
+    ] {
+        assert!(cols.contains(&c.to_string()), "missing column {c}");
+    }
+    // baselines reshaped to EWMA columns (old percentile columns gone)
+    let bcols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('anomaly_baselines')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(bcols.contains(&"ewma_mean".to_string()));
+    assert!(bcols.contains(&"ewma_var".to_string()));
+    assert!(!bcols.contains(&"p50_cents".to_string()));
+}

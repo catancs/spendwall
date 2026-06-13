@@ -63,6 +63,35 @@ async fn recent_non_allowed_returns_blocked_only() {
 }
 
 #[tokio::test]
+async fn list_recent_detections_newest_first() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    let t1 = "2026-06-13T10:00:00Z";
+    let t2 = "2026-06-13T11:00:00Z";
+    for (id, ts) in [("d1", t1), ("d2", t2)] {
+        sqlx::query(
+            "INSERT INTO anomaly_detections
+                (id, ts, agent_id, kind, severity, observed_cents,
+                 baseline_mean_cents, z_score, message)
+             VALUES (?, ?, 'a1', 'event_cost', 'warning', 500, 100, 4.2, 'spike')",
+        )
+        .bind(id)
+        .bind(ts)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let q = AuditQuery::new(pool);
+    let rows = q.list_recent_detections(10).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].ts, t2); // newest first
+    assert_eq!(rows[1].ts, t1);
+}
+
+#[tokio::test]
 async fn tag_filter_finds_matching_customer() {
     let dir = tempdir().unwrap();
     let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
