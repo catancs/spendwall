@@ -18,7 +18,10 @@ function usd(cents: number): string {
 }
 
 function minutesLeft(expiresAt: string): number {
-  return Math.max(0, Math.round((Date.parse(expiresAt) - Date.now()) / 60000));
+  // Guard against an unparseable date: Math.max(0, NaN) is NaN, not 0, so a
+  // malformed expires_at would otherwise render "Expires in NaN min".
+  const ms = Date.parse(expiresAt);
+  return Number.isNaN(ms) ? 0 : Math.max(0, Math.round((ms - Date.now()) / 60000));
 }
 
 const STATUS_COLOR: Record<Grant["status"], string> = {
