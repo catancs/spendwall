@@ -888,3 +888,173 @@ async fn anthropic__streaming_kill_switch_aborts_within_250ms_and_audits_kill_sw
     assert_eq!(outcome, "kill_switched");
     assert_eq!(decision, "kill_switched");
 }
+
+// --- Consume-later enforcement (T49) ---------------------------------------
+
+async fn seed_armed_grant(pool: &sqlx::SqlitePool, id: &str, agent: &str, cents: i64) {
+    let row = spendwall_audit::approvals::ApprovalRow {
+        id: id.into(),
+        created_at: chrono::Utc::now(),
+        agent_id: agent.into(),
+        requested_action: "pre-approved task".into(),
+        estimated_cost_cents: cents,
+        justification: None,
+        scope_predicate_json: serde_json::to_string(&spendwall_core::ScopePredicate {
+            agent_id: Some(agent.into()),
+            provider: Some("anthropic".into()),
+            model_glob: Some("claude-*".into()),
+            app: None,
+            tags: Default::default(),
+        })
+        .unwrap(),
+        ttl_seconds: 60,
+        expires_at: chrono::Utc::now() + chrono::Duration::seconds(60),
+        valid_for_seconds: 600,
+    };
+    spendwall_audit::approvals::insert_pending(pool, &row).await.unwrap();
+    spendwall_audit::approvals::mark_resolved(
+        pool,
+        id,
+        spendwall_audit::approvals::ResolveAction::Granted,
+        None,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn matching_grant_skips_hold_and_forwards() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"msg_consumed", "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&upstream)
+        .await;
+
+    // Tiny-TTL state: if the proxy wrongly holds, the request times out (504)
+    // instead of forwarding, so a pass proves the hold was skipped.
+    let (state, pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_millis(200)).await;
+    seed_armed_grant(&pool, "swa_pg1", "agent-app", 100_000).await;
+    let app = build_router(state);
+
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-app")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "grant must authorize without a hold");
+
+    // The grant was drawn down, no pending row ever appeared, and a
+    // consumption row attributes the draw.
+    assert!(first_pending_id(&pool).await.is_none());
+    let (remaining, status): (Option<i64>, String) =
+        sqlx::query_as("SELECT remaining_cents, status FROM approvals WHERE id='swa_pg1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "granted");
+    assert!(remaining.unwrap() < 100_000, "draw decremented the budget");
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM approval_consumptions WHERE approval_id='swa_pg1' AND source='proxy' AND request_id IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn inline_grant_is_self_consumed() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"msg_inline", "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&upstream)
+        .await;
+
+    let (state, pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_secs(5)).await;
+    let app = build_router(state);
+    let pool_for_grant = pool.clone();
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if let Some(id) = first_pending_id(&pool_for_grant).await {
+                spendwall_audit::approvals::mark_resolved(
+                    &pool_for_grant,
+                    &id,
+                    spendwall_audit::approvals::ResolveAction::Granted,
+                    None,
+                )
+                .await
+                .unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    });
+
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-app")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The inline grant must NOT linger as a drainable standing grant.
+    let (status, remaining): (String, Option<i64>) =
+        sqlx::query_as("SELECT status, remaining_cents FROM approvals ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "consumed", "inline grant self-consumes");
+    assert_eq!(remaining, Some(0));
+    let (count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM approval_consumptions WHERE source='inline_hold'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn inline_predicate_round_trips_model_glob() {
+    // Regression for the latent "model" vs "model_glob" key mismatch: the
+    // predicate stored by an inline hold must deserialize with its model
+    // constraint intact.
+    let upstream = MockServer::start().await;
+    let (state, pool) =
+        approval_required_state_with_ttl(upstream.uri(), std::time::Duration::from_millis(200)).await;
+    let app = build_router(state);
+
+    let body = r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", "agent-app")
+        .body(Body::from(body))
+        .unwrap();
+    let _ = app.oneshot(req).await.unwrap(); // times out (no human) — row remains
+
+    let (scope_json,): (String,) =
+        sqlx::query_as("SELECT scope_predicate FROM approvals ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let pred: spendwall_core::ScopePredicate = serde_json::from_str(&scope_json).unwrap();
+    assert_eq!(pred.model_glob.as_deref(), Some("claude-3-5-sonnet-20241022"));
+    assert_eq!(pred.provider.as_deref(), Some("anthropic"));
+}
