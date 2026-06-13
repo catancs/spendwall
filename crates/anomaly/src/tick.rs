@@ -59,6 +59,27 @@ async fn agent_totals(
     .await
 }
 
+/// The persisted `updated_at` of an agent's `daily_spend` baseline for a weekday
+/// bucket, parsed to UTC. The fold is the only writer of these rows, so this
+/// timestamp records when that weekday bucket was last folded — it is the
+/// restart-safe watermark the in-memory `TickMemory` cannot provide. `None` when
+/// no row exists yet.
+async fn persisted_daily_updated_at(
+    pool: &SqlitePool,
+    agent_id: &str,
+    bucket: &str,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    let raw: Option<String> = sqlx::query_scalar(
+        "SELECT updated_at FROM anomaly_baselines
+         WHERE agent_id = ? AND kind = 'daily_spend' AND bucket = ?",
+    )
+    .bind(agent_id)
+    .bind(bucket)
+    .fetch_optional(pool)
+    .await?;
+    Ok(raw.and_then(|s| DateTime::parse_from_rfc3339(&s).ok().map(|d| d.with_timezone(&Utc))))
+}
+
 fn fire(alerts: &Arc<AlertDispatcher>, agent_id: &str, det: &Detection) {
     let payload = serde_json::json!({
         "agent_id": agent_id,
@@ -108,15 +129,27 @@ pub async fn run_tick(
     // (1) Fold the just-completed day (yesterday) into daily_spend baselines, once.
     let y_key = yesterday_start.to_rfc3339();
     let y_dow = dow(yesterday_start);
+    let y_bucket = y_dow.to_string();
     for (agent_id, total) in agent_totals(pool, yesterday_start, today_start).await? {
         let mem_key = (agent_id.clone(), y_key.clone());
         if mem.folded_days.contains(&mem_key) {
             continue;
         }
+        // Restart-safe guard: if this weekday bucket was already folded earlier
+        // today, its persisted `updated_at` is >= today's boundary. The in-memory
+        // `folded_days` is empty after a restart, so without this check a same-day
+        // restart would fold yesterday's total into the EWMA a second time,
+        // double-counting it. Mark it folded in memory and skip.
+        if let Some(updated_at) = persisted_daily_updated_at(pool, &agent_id, &y_bucket).await? {
+            if updated_at >= today_start {
+                mem.folded_days.insert(mem_key);
+                continue;
+            }
+        }
         let mut b = detector.daily_baseline(&agent_id, y_dow);
         b.update(total as f64, cfg.ewma_alpha);
         detector.set_daily_baseline(&agent_id, y_dow, b);
-        baselines::upsert(pool, &agent_id, AnomalyKind::DailySpend, &y_dow.to_string(), &b, now).await?;
+        baselines::upsert(pool, &agent_id, AnomalyKind::DailySpend, &y_bucket, &b, now).await?;
         mem.folded_days.insert(mem_key);
         report.days_folded += 1;
     }
@@ -308,5 +341,48 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(n, 1, "only one detection row despite two over-ceiling ticks");
+    }
+
+    #[tokio::test]
+    async fn completed_day_fold_is_idempotent_across_restart() {
+        // A daemon restart on the same UTC day must not re-fold yesterday into
+        // the seasonal EWMA (the in-memory watermark is gone, but the persisted
+        // `updated_at` guards it).
+        let (pool, _dir) = pool().await;
+        let now = DateTime::parse_from_rfc3339("2026-06-15T08:00:00Z").unwrap().with_timezone(&Utc); // Monday
+        let yesterday = day_start(now) - ChronoDuration::days(1); // Sunday 00:00
+        seed(&pool, "agent-a", yesterday + ChronoDuration::hours(10), 200).await;
+
+        // First daemon run: fold yesterday once.
+        let det1 = AnomalyDetector::new(cfg());
+        let alerts = Arc::new(test_dispatcher(&pool));
+        let events = PanelEventSender::new();
+        let mut mem1 = TickMemory::default();
+        let r1 = run_tick(&pool, &det1, &alerts, &events, &mut mem1, now).await.unwrap();
+        assert_eq!(r1.days_folded, 1);
+
+        // Simulate a restart: a brand-new detector seeded from persisted baselines,
+        // with a fresh (empty) TickMemory. Re-run the tick later the same day.
+        let det2 = AnomalyDetector::new(cfg());
+        for row in baselines::load_all(&pool).await.unwrap() {
+            match (row.kind.as_str(), row.bucket.parse::<usize>()) {
+                ("daily_spend", Ok(d)) => det2.set_daily_baseline(&row.agent_id, d, row.baseline),
+                _ => det2.set_event_baseline(&row.agent_id, row.baseline),
+            }
+        }
+        let mut mem2 = TickMemory::default();
+        let later = now + ChronoDuration::hours(2);
+        let r2 = run_tick(&pool, &det2, &alerts, &events, &mut mem2, later).await.unwrap();
+        assert_eq!(r2.days_folded, 0, "yesterday must not be folded twice across a restart");
+
+        // The persisted baseline reflects exactly one fold (sample_count == 1),
+        // not two — proof the daily total wasn't double-counted.
+        let count: i64 = sqlx::query_scalar(
+            "SELECT sample_count FROM anomaly_baselines WHERE agent_id='agent-a' AND kind='daily_spend'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(count, 1, "yesterday folded exactly once despite the restart");
     }
 }
