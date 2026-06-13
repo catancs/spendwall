@@ -17,7 +17,9 @@ trustedProxies:
   - "172.16.0.0/12"
   - "192.168.0.0/16"
 
-# -- Optional MCP HTTP listener (disabled by default, matching the daemon).
+# -- Optional MCP HTTP listener. NOTE: enabling only advertises the container
+# port — the daemon's mcp_http listener has no env override yet, so actually
+# turning it on still requires config.toml. Kept for forward-compatibility.
 mcp:
   enabled: false
   port: 4749

@@ -1,4 +1,7 @@
 {{- if .Values.ingress.enabled -}}
+{{- if not (or .Values.ingress.panel.host .Values.ingress.proxy.host) -}}
+{{- fail "ingress.enabled is true but neither ingress.panel.host nor ingress.proxy.host is set — set at least one host (a host-less Ingress renders rules: null and the API server rejects it)" -}}
+{{- end -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

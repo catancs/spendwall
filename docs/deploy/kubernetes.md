@@ -9,7 +9,7 @@ out of scope.
 
 - A cluster with an Ingress controller (e.g. ingress-nginx) if you want external
   access; optional cert-manager for automatic TLS.
-- `helm` 3.x and `kubectl`.
+- `helm` 3.x or 4.x and `kubectl`.
 
 ## Install
 
