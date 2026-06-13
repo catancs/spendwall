@@ -3189,6 +3189,7 @@ dependencies = [
  "spendwall-core",
  "spendwall-panel",
  "spendwall-policy",
+ "sqlx",
  "subtle",
  "tempfile",
  "thiserror",
