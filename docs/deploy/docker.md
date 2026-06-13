@@ -1,5 +1,7 @@
 # Deploying Spendwall with Docker Compose
 
+> For a Kubernetes deployment, see [kubernetes.md](kubernetes.md).
+
 Single-host deployment: Caddy terminates TLS and forwards to the daemon, which
 stays plain HTTP on the internal Docker network.
 
