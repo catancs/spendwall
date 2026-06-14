@@ -25,8 +25,8 @@ pub fn fresh_bearer_token() -> String {
 /// ```
 ///
 /// (`[bearer] tokens = [...]` keeps the table flat — the SDK loader walks the
-/// `tokens` array directly. This is also the shape `wire.rs::load_bearers`
-/// expects.)
+/// `tokens` array directly. This is also the shape `load_or_create_bearers`
+/// reads + writes.)
 pub fn default_auth_toml(token: &str) -> String {
     format!(
         "# Spendwall auth — bearer tokens for SDK <-> daemon UDS API.\n\
@@ -129,6 +129,38 @@ pub fn load_or_create_session_secret(auth_toml_path: &Path) -> anyhow::Result<Ve
     Ok(buf.to_vec())
 }
 
+/// Load the bearer tokens from `auth.toml [bearer].tokens`, generating and
+/// persisting a fresh `swk_` token (0600) if none exist — the daemon's
+/// non-interactive self-init. Preserves the rest of the file (e.g. `[session]`).
+/// A no-op when a bearer already exists (managed/pre-provisioned auth.toml).
+pub fn load_or_create_bearers(auth_toml_path: &Path) -> anyhow::Result<Vec<String>> {
+    let mut doc = if auth_toml_path.exists() {
+        std::fs::read_to_string(auth_toml_path)?.parse::<toml_edit::DocumentMut>()?
+    } else {
+        toml_edit::DocumentMut::new()
+    };
+
+    if let Some(arr) = doc.get("bearer").and_then(|b| b.get("tokens")).and_then(|v| v.as_array()) {
+        let tokens: Vec<String> =
+            arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        if !tokens.is_empty() {
+            return Ok(tokens);
+        }
+    }
+
+    let token = fresh_bearer_token();
+    let mut tokens = toml_edit::Array::new();
+    tokens.push(token.as_str());
+    let bearer = doc.entry("bearer").or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+    if let Some(t) = bearer.as_table_mut() {
+        t["tokens"] = toml_edit::value(tokens);
+    } else {
+        anyhow::bail!("auth.toml: [bearer] exists but is not a table");
+    }
+    write_with_mode(auth_toml_path, &doc.to_string(), 0o600)?;
+    Ok(vec![token])
+}
+
 #[cfg(test)]
 mod session_secret_tests {
     use super::*;
@@ -194,6 +226,49 @@ mod session_secret_tests {
         // A valid 64-char hex string (32 bytes) must succeed
         let ok = check_env_secret(&"ab".repeat(32)).unwrap();
         assert_eq!(ok.len(), 32);
+    }
+}
+
+#[cfg(test)]
+mod bearer_init_tests {
+    use super::*;
+
+    #[test]
+    fn creates_bearer_when_absent_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+        std::fs::write(&path, "[session]\nsecret = \"ab\"\n").unwrap();
+
+        let b1 = load_or_create_bearers(&path).unwrap();
+        assert_eq!(b1.len(), 1);
+        assert!(b1[0].starts_with("swk_"));
+
+        let b2 = load_or_create_bearers(&path).unwrap();
+        assert_eq!(b1, b2);
+
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.contains("[session]"));
+        assert!(body.contains("[bearer]"));
+        assert!(body.contains(&b1[0]));
+    }
+
+    #[test]
+    fn preserves_existing_bearer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+        std::fs::write(&path, "[bearer]\ntokens = [\"swk_existing\"]\n").unwrap();
+        let b = load_or_create_bearers(&path).unwrap();
+        assert_eq!(b, vec!["swk_existing".to_string()]);
+    }
+
+    #[test]
+    fn creates_file_and_bearer_when_dir_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.toml");
+        assert!(!path.exists());
+        let b = load_or_create_bearers(&path).unwrap();
+        assert_eq!(b.len(), 1);
+        assert!(path.exists());
     }
 }
 
