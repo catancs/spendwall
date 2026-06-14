@@ -200,7 +200,9 @@ def test_observe_204_does_not_raise(short_tmp_path):
 
 def test_observe_swallows_connection_error_when_fail_open(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
-    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=True)
+    # auto_spawn=False pins the down-daemon (no-spawn) intent now that
+    # auto-spawn defaults ON.
+    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=True, auto_spawn=False)
     # Should NOT raise.
     c.observe({
         "agent_id": "a1", "provider": "openai", "model": "gpt-4o",
@@ -211,14 +213,14 @@ def test_observe_swallows_connection_error_when_fail_open(short_tmp_path):
 
 def test_observe_raises_when_fail_open_disabled(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
-    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False)
+    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False, auto_spawn=False)
     with pytest.raises(DaemonNotRunningError):
         c.observe({"agent_id": "a1"})
 
 
 def test_policy_check_fail_open_returns_allowed_when_daemon_down(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
-    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=True)
+    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=True, auto_spawn=False)
     d = c.policy_check(
         agent_id="a1", provider="openai", model="gpt-4o",
         estimated_cost_cents=1,
@@ -229,7 +231,7 @@ def test_policy_check_fail_open_returns_allowed_when_daemon_down(short_tmp_path)
 
 def test_policy_check_raises_when_fail_open_disabled(short_tmp_path):
     sp = os.path.join(short_tmp_path, "no.sock")
-    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False)
+    c = SpendwallClient(socket_path=sp, bearer="swk_test", fail_open=False, auto_spawn=False)
     with pytest.raises(DaemonNotRunningError):
         c.policy_check(
             agent_id="a1", provider="openai", model="gpt-4o",

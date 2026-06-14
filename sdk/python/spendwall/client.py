@@ -28,9 +28,9 @@ class SpendwallClient:
     """Talks to the spendwall daemon over its UDS HTTP API.
 
     Zero-config: the socket and bearer token are auto-discovered (env vars,
-    then ``~/.spendwall/auth.toml``). With ``auto_spawn=True`` (or
-    ``SPENDWALL_AUTOSPAWN=1``) a missing daemon is spawned lazily on the first
-    connection failure — once per client instance.
+    then ``~/.spendwall/auth.toml``). Auto-spawn is on by default (opt out with
+    ``auto_spawn=False`` or ``SPENDWALL_AUTOSPAWN=0``): a missing daemon is
+    spawned lazily on the first connection failure — once per client instance.
 
     Fail-open: when ``fail_open=True`` and the socket is unreachable,
     ``observe()`` is silently dropped and ``policy_check()`` returns a
@@ -72,7 +72,7 @@ class SpendwallClient:
         self._warned_daemon_down = True
         warnings.warn(
             "Spendwall daemon unreachable; failing open — run `spendwall start` "
-            "(or set SPENDWALL_AUTOSPAWN=1)",
+            "(auto-spawn is on by default; set SPENDWALL_AUTOSPAWN=0 to disable)",
             RuntimeWarning,
             stacklevel=4,
         )

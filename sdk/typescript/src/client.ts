@@ -127,7 +127,7 @@ export class SpendwallClient {
     if (this.isConnFailure(e)) {
       this.warnedDaemonDown = true;
       process.emitWarning(
-        "Spendwall daemon unreachable; failing open — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+        "Spendwall daemon unreachable; failing open — run `spendwall start` (auto-spawn is on by default; set SPENDWALL_AUTOSPAWN=0 to disable)",
         "SpendwallWarning",
       );
     } else if (e instanceof SpendwallError) {

@@ -161,8 +161,14 @@ describe("SpendwallClient", () => {
 
   it("policyCheck fail-open returns synthetic allowed when daemon is down", async () => {
     const sock = makeSocketPath();
-    // No server started.
-    const c = new SpendwallClient({ socketPath: sock, bearer: "swk_test", failOpen: true });
+    // No server started. autoSpawn:false pins the down-daemon (no-spawn) intent
+    // now that auto-spawn defaults ON.
+    const c = new SpendwallClient({
+      socketPath: sock,
+      bearer: "swk_test",
+      failOpen: true,
+      autoSpawn: false,
+    });
     const d = await c.policyCheck({
       agentId: "a1",
       provider: "openai",
@@ -174,7 +180,12 @@ describe("SpendwallClient", () => {
 
   it("observe swallows transport error when daemon is down (fail-open)", async () => {
     const sock = makeSocketPath();
-    const c = new SpendwallClient({ socketPath: sock, bearer: "swk_test", failOpen: true });
+    const c = new SpendwallClient({
+      socketPath: sock,
+      bearer: "swk_test",
+      failOpen: true,
+      autoSpawn: false, // pin no-spawn intent: auto-spawn defaults ON
+    });
     // Should NOT throw.
     await c.observe({
       agent_id: "a1",
@@ -189,7 +200,12 @@ describe("SpendwallClient", () => {
 
   it("policyCheck rethrows when failOpen is disabled", async () => {
     const sock = makeSocketPath();
-    const c = new SpendwallClient({ socketPath: sock, bearer: "swk_test", failOpen: false });
+    const c = new SpendwallClient({
+      socketPath: sock,
+      bearer: "swk_test",
+      failOpen: false,
+      autoSpawn: false, // pin no-spawn intent: auto-spawn defaults ON
+    });
     await expect(
       c.policyCheck({
         agentId: "a1",

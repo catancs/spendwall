@@ -136,7 +136,9 @@ def test_reuses_healthy_daemon(sw_dir, monkeypatch):
         proc.wait(timeout=5)
 
 
-def test_raises_daemon_not_running_without_autospawn(sw_dir):
+def test_raises_daemon_not_running_without_autospawn(sw_dir, monkeypatch):
+    # Auto-spawn defaults ON; this test exercises the explicit opt-out path.
+    monkeypatch.setenv("SPENDWALL_AUTOSPAWN", "0")
     with pytest.raises(DaemonNotRunningError):
         ensure_daemon()
 
@@ -226,6 +228,7 @@ def test_client_strict_raises_daemon_not_running(sw_dir):
         socket_path=os.path.join(sw_dir, "spendwall.sock"),
         bearer="swk_test",
         fail_open=False,
+        auto_spawn=False,  # auto-spawn defaults ON; pin the no-spawn path
     )
     with pytest.raises(DaemonNotRunningError):
         client.policy_check(
