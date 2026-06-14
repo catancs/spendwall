@@ -15,4 +15,5 @@ export {
 export type { Mode } from "./modes.js";
 export { resolveMode } from "./modes.js";
 export { ensureDaemon } from "./lifecycle.js";
+export { findDaemonBinary, resolveBundledBinary } from "./lifecycle.js";
 export type { EnsureDaemonOptions, EnsureDaemonResult } from "./lifecycle.js";

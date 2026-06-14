@@ -9,7 +9,8 @@
 import { spawn } from "node:child_process";
 import { accessSync, closeSync, constants, existsSync, openSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
-import { delimiter, join } from "node:path";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
 import { resolveDir, resolveSocketPath } from "./discovery.js";
 import { DaemonNotRunningError, DaemonSpawnError, SpendwallVersionMismatch } from "./errors.js";
 
@@ -78,6 +79,50 @@ async function checkAbout(socketPath: string): Promise<string> {
   return version;
 }
 
+/**
+ * Anchor for node module resolution: this module's own location. In ESM that is
+ * `import.meta.url`; in the tsup CJS build `import.meta.url` is shimmed to
+ * undefined, so fall back to a file:// URL built from `__filename`. Either way
+ * createRequire() gets a valid base so bundled resolution works in both formats.
+ */
+const moduleAnchor: string =
+  typeof import.meta !== "undefined" && import.meta.url
+    ? import.meta.url
+    : "file://" + __filename;
+
+/**
+ * Resolve a bundled binary ("spendwall-daemon" | "spendwall") from the installed
+ * per-platform package @spendwall/<base>-<os>-<arch>, if present. Returns the
+ * absolute path to the raw executable, or undefined when the bundle isn't
+ * installed (unsupported platform / optional dep skipped) — callers fall through
+ * to $PATH. `searchRoot` overrides where node module resolution starts (tests).
+ */
+export function resolveBundledBinary(
+  name: "spendwall-daemon" | "spendwall",
+  searchRoot?: string,
+): string | undefined {
+  const pkgBase = name === "spendwall-daemon" ? "daemon" : "cli";
+  const pkg = `@spendwall/${pkgBase}-${process.platform}-${process.arch}`;
+  try {
+    const req = createRequire(searchRoot ? join(searchRoot, "noop.js") : moduleAnchor);
+    const pkgJson = req.resolve(`${pkg}/package.json`);
+    const candidate = join(dirname(pkgJson), name);
+    return isExecutableFile(candidate) ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isExecutableFile(p: string): boolean {
+  try {
+    if (!statSync(p).isFile()) return false;
+    accessSync(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function findDaemonBinary(): string {
   const env = process.env.SPENDWALL_DAEMON_BIN;
   if (env && env.length > 0) {
@@ -86,6 +131,8 @@ export function findDaemonBinary(): string {
     }
     return env;
   }
+  const bundled = resolveBundledBinary("spendwall-daemon");
+  if (bundled) return bundled;
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (dir.length === 0) continue;
     const candidate = join(dir, "spendwall-daemon");
@@ -98,7 +145,8 @@ export function findDaemonBinary(): string {
     }
   }
   throw new DaemonSpawnError(
-    "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN or install spendwall",
+    "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN, install the " +
+      "bundled @spendwall/daemon-<platform> package, or put spendwall-daemon on PATH",
   );
 }
 

@@ -285,3 +285,28 @@ def test_strict_broken_autospawn_raises_spawn_error(sw_dir, monkeypatch):
         client.policy_check(
             agent_id="a", provider="openai", model="gpt-4o", estimated_cost_cents=1
         )
+
+
+def test_resolve_bundled_binary_found(tmp_path):
+    from spendwall.lifecycle import resolve_bundled_binary
+    bin_dir = tmp_path / "_bin"
+    bin_dir.mkdir(parents=True)
+    p = bin_dir / "spendwall-daemon"
+    p.write_text("#!/bin/sh\necho ok\n")
+    p.chmod(0o755)
+    assert resolve_bundled_binary("spendwall-daemon", package_dir=str(tmp_path)) == str(p)
+
+
+def test_resolve_bundled_binary_absent(tmp_path):
+    from spendwall.lifecycle import resolve_bundled_binary
+    assert resolve_bundled_binary("spendwall-daemon", package_dir=str(tmp_path)) is None
+
+
+def test_resolve_bundled_binary_not_executable(tmp_path):
+    from spendwall.lifecycle import resolve_bundled_binary
+    bin_dir = tmp_path / "_bin"
+    bin_dir.mkdir(parents=True)
+    p = bin_dir / "spendwall-daemon"
+    p.write_text("#!/bin/sh\necho ok\n")
+    p.chmod(0o644)  # not executable
+    assert resolve_bundled_binary("spendwall-daemon", package_dir=str(tmp_path)) is None
