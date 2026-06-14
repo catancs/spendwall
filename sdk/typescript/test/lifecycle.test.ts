@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureDaemon } from "../src/lifecycle.js";
+import { ensureDaemon, resolveBundledBinary } from "../src/lifecycle.js";
 import { SpendwallClient } from "../src/client.js";
 import {
   DaemonNotRunningError,
@@ -264,5 +273,40 @@ describe("SpendwallClient lazy autoSpawn", () => {
         estimatedCostCents: 1,
       }),
     ).rejects.toBeInstanceOf(DaemonNotRunningError);
+  });
+});
+
+function fakeBundle(): { root: string; binPath: string } {
+  // realpathSync collapses macOS's /var -> /private/var symlink so the path we
+  // assert on matches what require.resolve (which realpaths) returns.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "sw-bundle-")));
+  const pkgName = `daemon-${process.platform}-${process.arch}`;
+  const pkgDir = join(root, "node_modules", "@spendwall", pkgName);
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(
+    join(pkgDir, "package.json"),
+    JSON.stringify({ name: `@spendwall/${pkgName}`, version: "0.0.9" }),
+  );
+  const binPath = join(pkgDir, "spendwall-daemon");
+  writeFileSync(binPath, "#!/bin/sh\necho ok\n");
+  chmodSync(binPath, 0o755);
+  return { root, binPath };
+}
+
+const _bundleCleanups: string[] = [];
+afterEach(() => {
+  for (const d of _bundleCleanups.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("resolveBundledBinary", () => {
+  it("returns the bundled binary path when present and executable", () => {
+    const { root, binPath } = fakeBundle();
+    _bundleCleanups.push(root);
+    expect(resolveBundledBinary("spendwall-daemon", root)).toBe(binPath);
+  });
+  it("returns undefined when the bundle is absent", () => {
+    const root = mkdtempSync(join(tmpdir(), "sw-empty-"));
+    _bundleCleanups.push(root);
+    expect(resolveBundledBinary("spendwall-daemon", root)).toBeUndefined();
   });
 });
