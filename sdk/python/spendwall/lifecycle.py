@@ -57,18 +57,34 @@ def _check_about(session: requests.Session, base: str) -> str:
     return version
 
 
+def resolve_bundled_binary(name: str, package_dir: Optional[str] = None) -> Optional[str]:
+    """Resolve a binary ('spendwall-daemon' | 'spendwall') embedded in the wheel
+    at ``spendwall/_bin/<name>``. Returns the absolute path if it exists and is
+    executable, else None (e.g. an sdist install or a platform with no bundled
+    wheel) — callers then fall through to $PATH. ``package_dir`` overrides the
+    package root (tests only); production resolves relative to this module."""
+    base = package_dir if package_dir is not None else os.path.dirname(__file__)
+    candidate = os.path.join(base, "_bin", name)
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    return None
+
+
 def find_daemon_binary() -> str:
     env = os.environ.get("SPENDWALL_DAEMON_BIN")
     if env:
         if not os.path.exists(env):
             raise DaemonSpawnError(f"SPENDWALL_DAEMON_BIN={env} does not exist")
         return env
+    bundled = resolve_bundled_binary("spendwall-daemon")
+    if bundled:
+        return bundled
     found = shutil.which("spendwall-daemon")
     if found:
         return found
     raise DaemonSpawnError(
-        "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN "
-        "or install spendwall"
+        "spendwall-daemon binary not found — set SPENDWALL_DAEMON_BIN, install the "
+        "bundled spendwall wheel, or put spendwall-daemon on PATH"
     )
 
 
