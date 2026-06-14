@@ -54,6 +54,7 @@ cargo build --release
 ## Docs
 
 - **Spend-anomaly detection:** see [docs/anomaly-detection.md](docs/anomaly-detection.md) — advisory cost-outlier and daily-spend spike detection, config knobs, and known limitations.
+- **Bundled daemon binary:** see [docs/bundled-daemon.md](docs/bundled-daemon.md) — how the SDKs ship the `spendwall-daemon` binary, the resolution order, and what is still deferred.
 
 ## License
 
