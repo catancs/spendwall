@@ -1,9 +1,22 @@
-import { describe, it, expect } from "vitest";
-import { dirname } from "node:path";
+import { describe, it, expect, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
-import { SpendwallClient } from "../src/client.js";
 import { ApprovalRequiredError, BlockedError } from "../src/errors.js";
-import { makeSocketPath, startFakeUds } from "./_uds_server.js";
+import { makeSocketPath, startFakeUds, type FakeUds } from "./_uds_server.js";
+
+// Mock the lifecycle module so the auto-spawn path does not launch a real
+// process. The mock's `ensureDaemon` stands in for the daemon coming up: each
+// test wires its own implementation via `vi.mocked(ensureDaemon)`.
+vi.mock("../src/lifecycle.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lifecycle.js")>();
+  return { ...actual, ensureDaemon: vi.fn() };
+});
+
+// Import after vi.mock so the client picks up the mocked lifecycle module.
+const { SpendwallClient } = await import("../src/client.js");
+const { ensureDaemon } = await import("../src/lifecycle.js");
 
 describe("SpendwallClient", () => {
   it("policyCheck returns the decision dict (happy path)", async () => {
@@ -278,6 +291,62 @@ describe("SpendwallClient", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+
+  it("re-reads the bearer after auto-spawn so the retry authenticates", async () => {
+    // Fresh-machine scenario: no token at construction (this.bearer ===
+    // undefined). The daemon self-generates its bearer during auto-spawn;
+    // the retried request must pick it up, else it goes out unauthenticated.
+    const dir = mkdtempSync(join(tmpdir(), "sw-rr-"));
+    const sock = join(dir, "spendwall.sock"); // matches <dir>/spendwall.sock
+    const TOKEN = "swk_spawned_token";
+
+    const savedToken = process.env.SPENDWALL_TOKEN;
+    const savedDir = process.env.SPENDWALL_DIR;
+    delete process.env.SPENDWALL_TOKEN; // no ambient token
+    process.env.SPENDWALL_DIR = dir; // no auth.toml here yet
+
+    let server: FakeUds | undefined;
+    // The mocked auto-spawn stands in for the daemon self-initialising: it
+    // writes auth.toml with a fresh bearer and brings up the UDS server, which
+    // only answers 200 when it sees that bearer (401 otherwise).
+    vi.mocked(ensureDaemon).mockImplementation(async () => {
+      writeFileSync(join(dir, "auth.toml"), `[bearer]\ntokens = ["${TOKEN}"]\n`);
+      server = startFakeUds(sock, [
+        { status: 200, body: '{"decision":"allowed","alert_caps":[]}' },
+      ]);
+      // Give the server a moment to bind the socket before the retry POSTs.
+      await new Promise((r) => setTimeout(r, 50));
+      return { spawned: true, daemonVersion: "0.0.2" };
+    });
+
+    try {
+      // No bearer passed → resolveToken() at construction returns undefined
+      // (env unset, no auth.toml yet). autoSpawn:true → first POST hits a down
+      // daemon (ECONNREFUSED/ENOENT), runs ensure, then retries.
+      const c = new SpendwallClient({ socketPath: sock, autoSpawn: true });
+      const d = await c.policyCheck({
+        agentId: "a1",
+        provider: "openai",
+        model: "gpt-4o",
+        estimatedCostCents: 1,
+      });
+
+      expect(ensureDaemon).toHaveBeenCalledTimes(1);
+      expect(d.decision).toBe("allowed");
+      expect(server).toBeDefined();
+      // The single served request is the RETRY, and it carried the bearer that
+      // only existed after the spawn — proving the re-read.
+      expect(server!.requests).toHaveLength(1);
+      expect(server!.requests[0]!.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+    } finally {
+      if (server) await server.close();
+      vi.mocked(ensureDaemon).mockReset();
+      if (savedToken === undefined) delete process.env.SPENDWALL_TOKEN;
+      else process.env.SPENDWALL_TOKEN = savedToken;
+      if (savedDir === undefined) delete process.env.SPENDWALL_DIR;
+      else process.env.SPENDWALL_DIR = savedDir;
     }
   });
 });

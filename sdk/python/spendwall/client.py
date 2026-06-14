@@ -98,6 +98,12 @@ class SpendwallClient:
                     from spendwall.lifecycle import ensure_daemon
 
                     ensure_daemon(auto_spawn=True, socket_path=self.socket_path)
+            # The daemon may have just self-generated its bearer; pick it up and
+            # rebuild headers so the retry authenticates (kwargs["headers"] was
+            # built with the then-None bearer).
+            if self.bearer is None:
+                self.bearer = resolve_token()
+            kwargs["headers"] = self._headers()
             return self._session.post(f"{self._base}{path}", **kwargs)
 
     def policy_check(

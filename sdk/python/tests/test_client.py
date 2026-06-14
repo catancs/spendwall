@@ -259,6 +259,63 @@ def test_bearer_token_sent_on_every_request(short_tmp_path):
         assert b"authorization: bearer swk_my_token_xyz" in lower
 
 
+def test_rereads_bearer_after_auto_spawn(short_tmp_path, monkeypatch):
+    """Fresh-machine scenario: no token at construction (self.bearer is None).
+    The daemon self-generates its bearer during auto-spawn; the retried POST
+    must re-read it AND rebuild the headers, else it goes out unauthenticated.
+
+    Harness-based: the monkeypatched ``ensure_daemon`` stands in for the daemon
+    self-initialising — it writes auth.toml with a fresh bearer and brings up
+    the fake UDS server, which records the (now-authenticated) retry request.
+    """
+    import contextlib
+
+    sp = os.path.join(short_tmp_path, "spendwall.sock")
+    token = "swk_spawned_token"
+
+    # No ambient token, and SPENDWALL_DIR points at a dir with no auth.toml yet,
+    # so resolve_token() at construction returns None.
+    monkeypatch.delenv("SPENDWALL_TOKEN", raising=False)
+    monkeypatch.setenv("SPENDWALL_DIR", short_tmp_path)
+
+    stack = contextlib.ExitStack()
+    received_holder: dict[str, list] = {}
+
+    def fake_ensure_daemon(*, auto_spawn, socket_path):
+        # Daemon self-init: write the fresh bearer where discovery will find it.
+        with open(os.path.join(short_tmp_path, "auth.toml"), "w", encoding="utf-8") as f:
+            f.write(f'[bearer]\ntokens = ["{token}"]\n')
+        # Bring the daemon "up": one 200 response for the retry.
+        received_holder["r"] = stack.enter_context(
+            fake_uds_server(sp, [(200, b'{"decision":"allowed","alert_caps":[]}')])
+        )
+
+    monkeypatch.setattr(
+        "spendwall.lifecycle.ensure_daemon", fake_ensure_daemon, raising=True
+    )
+
+    try:
+        # No bearer passed; auto_spawn on. First POST hits a down daemon
+        # (ConnectionError), runs ensure, then retries.
+        c = SpendwallClient(socket_path=sp, auto_spawn=True)
+        assert c.bearer is None  # nothing to authenticate with at construction
+        d = c.policy_check(
+            agent_id="a1", provider="openai", model="gpt-4o",
+            estimated_cost_cents=1,
+        )
+        assert d["decision"] == "allowed"
+        # The bearer was re-read from the self-generated auth.toml.
+        assert c.bearer == token
+
+        received = received_holder["r"]
+        # Exactly one served request (the RETRY), and it carried the bearer
+        # that only existed after the spawn — proving the re-read + rebuild.
+        assert len(received) == 1
+        assert f"authorization: bearer {token}".encode() in received[0].lower()
+    finally:
+        stack.close()
+
+
 def test_about_returns_daemon_metadata(short_tmp_path):
     sp = os.path.join(short_tmp_path, "t.sock")
     body = b'{"daemon_version":"0.1.0","api_versions_supported":["v1"]}'
