@@ -347,9 +347,8 @@ async fn run_until(
     // auto-generate one in a 0600 file rather than refuse to start. No-op when a
     // bearer is already present (managed/pre-provisioned auth.toml).
     // `auth_path` was already defined above when loading the session secret.
-    let bearers = crate::auth_init::load_or_create_bearers(&auth_path).with_context(|| {
-        format!("failed to load/create bearer tokens in {}", auth_path.display())
-    })?;
+    let bearers = crate::auth_init::load_or_create_bearers(&auth_path)
+        .with_context(|| format!("failed to load/create bearer tokens in {}", auth_path.display()))?;
     let bearer_for_status = bearers.first().cloned().unwrap_or_default();
     // Resolve the configured UDS path. Tilde-expand first; if the result is
     // still relative, anchor it under `dir` (the --config-dir) so a daemon
@@ -503,4 +502,3 @@ fn email_alert_to_alerts(c: spendwall_config::EmailAlertConfig) -> spendwall_ale
         smtp_pass: c.smtp_pass,
     }
 }
-

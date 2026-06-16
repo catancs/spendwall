@@ -56,17 +56,30 @@ and is executable, so a platform-specific wheel needs no extra dependency.
 `sdk/python/scripts/embed_binary.py` embeds a built binary into the package
 tree.
 
-## This is resolution only — auto-spawn is still opt-in
+## Zero-install: auto-spawn is default-on and the daemon self-initializes
 
-Setting up the bundled binary changes **nothing** about runtime behavior on its
-own. `ensureDaemon` / `ensure_daemon` still only spawn the daemon when
-auto-spawn is explicitly enabled — `autoSpawn: true` (TS),
-`auto_spawn=True` (Python), or `SPENDWALL_AUTOSPAWN=1` in the environment. The
-default is off: with no daemon running and auto-spawn off, the SDKs raise
-`DaemonNotRunningError` rather than starting one. A later sub-project flips that
-default to deliver true zero-install start-up; until then bundling only
-guarantees that *when* a spawn is requested, the binary can be found without a
-manual install.
+Bundling the binary is what makes zero-install start-up possible; the runtime
+now uses it by default. `ensureDaemon` / `ensure_daemon` **auto-spawn the
+daemon by default** when none is running — no `autoSpawn: true` / `auto_spawn=True`
+and no `SPENDWALL_AUTOSPAWN=1` required. Opt out with `SPENDWALL_AUTOSPAWN=0`
+(or `false`) in the environment, or by passing `autoSpawn: false` (TS) /
+`auto_spawn=False` (Python); with auto-spawn disabled and no daemon running, the
+SDKs raise `DaemonNotRunningError` rather than starting one.
+
+The spawned daemon also **self-initializes** on first run: if `auth.toml` has no
+bearer token, it generates a fresh `swk_` bearer in place (preserving any
+existing `[session]`), so there is no `spendwall init` step. The SDK re-reads
+that freshly-generated bearer after spawning so the retried call authenticates.
+
+Net effect: `npm install @spendwall/client` (or `pip install spendwall`) → first
+SDK call → the bundled daemon auto-spawns, self-initializes, and the call
+succeeds, with no manual init/start/env.
+
+**Security posture.** Self-init does not weaken the UDS auth boundary. The
+generated `auth.toml` is written mode 0600 with a fresh random `swk_` bearer, so
+the socket stays authenticated (the bearer is auto-generated, not waived).
+Self-init is a no-op when a bearer already exists, so a managed or
+pre-provisioned `auth.toml` is left untouched.
 
 ## Local verification
 

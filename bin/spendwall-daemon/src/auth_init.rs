@@ -141,8 +141,7 @@ pub fn load_or_create_bearers(auth_toml_path: &Path) -> anyhow::Result<Vec<Strin
     };
 
     if let Some(arr) = doc.get("bearer").and_then(|b| b.get("tokens")).and_then(|v| v.as_array()) {
-        let tokens: Vec<String> =
-            arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+        let tokens: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
         if !tokens.is_empty() {
             return Ok(tokens);
         }
