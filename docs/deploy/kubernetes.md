@@ -19,7 +19,9 @@ helm install sw deploy/helm/spendwall --namespace spendwall --create-namespace \
 ```
 
 By default the chart generates its own session secret and bootstrap token (see
-Secrets) and does not enable Ingress.
+Secrets) and does not enable Ingress. No bootstrap step is required: on first
+start the daemon self-initializes its data dir, writing `auth.toml` with a bearer
+token on a fresh PVC (idempotent — a no-op if it already exists).
 
 ## The #1 footgun: `trustedProxies`
 

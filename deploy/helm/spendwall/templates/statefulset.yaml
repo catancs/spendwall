@@ -31,21 +31,9 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      # Bootstrap the data dir before the daemon starts: `spendwall init`
-      # writes auth.toml with a bearer token (idempotent — no-op if it exists).
-      # The daemon fail-fast-requires this token; a fresh PVC has none.
-      initContainers:
-        - name: init
-          image: {{ include "spendwall.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/usr/bin/spendwall", "init", "--dir", "/data"]
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: tmp
-              mountPath: /tmp
+      # No init container needed: the daemon self-initializes its bearer token in
+      # auth.toml on first start (idempotent — a no-op if it already exists), so a
+      # fresh PVC boots cleanly without a pre-create step.
       containers:
         - name: spendwall
           image: {{ include "spendwall.image" . }}
