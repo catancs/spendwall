@@ -73,6 +73,56 @@ export async function fetchAnomalies(): Promise<Detection[]> {
   return Array.isArray(j) ? j : [];
 }
 
+export interface PerAgentRow {
+  agent_id: string;
+  cost_cents: number;
+}
+
+export interface PerAppRow {
+  app: string;
+  cost_cents: number;
+}
+
+export interface SeriesPoint {
+  bucket: string; // RFC3339 hour start, e.g. "2026-06-17T11:00:00Z"
+  cost_cents: number;
+}
+
+/// One row of GET /api/spend/recent — a non-allowed (blocked / approval-required)
+/// spend event. Mirrors crates/audit EventRow.
+export interface SpendEventRow {
+  id: string;
+  ts: string;
+  agent_id: string;
+  provider: string;
+  decision: string;
+  estimated_cost_cents: number;
+  actual_cost_cents: number | null;
+  outcome: string;
+}
+
+async function fetchRows<T>(path: string): Promise<T[]> {
+  const r = await fetch(path);
+  const j = await r.json();
+  return (j.rows ?? []) as T[];
+}
+
+export function fetchPerAgent(sinceMinutes: number): Promise<PerAgentRow[]> {
+  return fetchRows<PerAgentRow>(`/api/spend/per_agent?since_minutes=${sinceMinutes}`);
+}
+
+export function fetchPerApp(sinceMinutes: number): Promise<PerAppRow[]> {
+  return fetchRows<PerAppRow>(`/api/spend/per_app?since_minutes=${sinceMinutes}`);
+}
+
+export function fetchSeries(sinceMinutes: number): Promise<SeriesPoint[]> {
+  return fetchRows<SeriesPoint>(`/api/spend/series?since_minutes=${sinceMinutes}`);
+}
+
+export function fetchRecent(sinceMinutes: number): Promise<SpendEventRow[]> {
+  return fetchRows<SpendEventRow>(`/api/spend/recent?since_minutes=${sinceMinutes}`);
+}
+
 export async function resolveApproval(
   id: string,
   action: "granted" | "denied",
