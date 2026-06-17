@@ -4,6 +4,20 @@ One daemon, every agent: caps, audit, and human-in-the-loop approvals for all
 your AI spend — local-first. Pick the integration path that matches your stack;
 they all share the same daemon, panel, and ledger.
 
+## See it instantly (no setup)
+
+Want to see what the dashboard looks like before wiring anything up? One command
+seeds a realistic scenario (24h of spend across several agents/apps, a couple of
+blocked spends, a pending approval, and anomaly detections) into a throwaway dir
+and opens the panel — no API keys, no upstream calls:
+
+```bash
+cargo build --release && export PATH="$PWD/target/release:$PATH"
+spendwall demo        # seeds ~/.spendwall-demo and opens http://127.0.0.1:4747
+```
+
+Re-running resets the scenario. Stop it with `spendwall stop --dir ~/.spendwall-demo`.
+
 ## 0. Start
 
 **SDK users (paths 2 and 3) need no setup step** — install the package, make a
