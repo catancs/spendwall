@@ -18,6 +18,18 @@ async fn cancel_agent_propagates() {
 }
 
 #[tokio::test]
+async fn stopped_agents_lists_only_cancelled() {
+    let m = KillSwitchMap::new();
+    let a = AgentId::parse("a").unwrap();
+    let b = AgentId::parse("b").unwrap();
+    let _ = m.token_for(&a); // touched, not cancelled
+    let _ = m.token_for(&b);
+    m.cancel(&b, "test".into());
+    let stopped = m.stopped_agents();
+    assert_eq!(stopped, vec![b]);
+}
+
+#[tokio::test]
 async fn release_replaces_token_so_old_holders_stay_cancelled() {
     let m = KillSwitchMap::new();
     let id = AgentId::parse("a").unwrap();

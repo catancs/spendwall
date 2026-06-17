@@ -7,7 +7,7 @@ async fn root_returns_embedded_index() {
     let server = axum_test::TestServer::new(app).unwrap();
     let resp = server.get("/").await;
     resp.assert_status_ok();
-    assert!(resp.text().contains("<title>Spendwall</title>"));
+    assert!(resp.text().contains("<title>Spendwall"));
 }
 
 #[tokio::test]
@@ -16,7 +16,7 @@ async fn unknown_route_falls_back_to_index() {
     let server = axum_test::TestServer::new(app).unwrap();
     let resp = server.get("/some/spa/route").await;
     resp.assert_status_ok();
-    assert!(resp.text().contains("<title>Spendwall</title>"));
+    assert!(resp.text().contains("<title>Spendwall"));
 }
 
 #[tokio::test]

@@ -24,4 +24,10 @@ impl KillSwitchMap {
     pub fn release(&self, id: &AgentId) {
         self.inner.insert(id.clone(), CancellationToken::new());
     }
+
+    /// Agents whose token is currently cancelled (i.e. stopped). DashMap
+    /// iteration order is unspecified; callers sort if they need determinism.
+    pub fn stopped_agents(&self) -> Vec<AgentId> {
+        self.inner.iter().filter(|e| e.value().is_cancelled()).map(|e| e.key().clone()).collect()
+    }
 }

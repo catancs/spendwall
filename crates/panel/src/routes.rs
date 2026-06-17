@@ -45,6 +45,19 @@ pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> J
     Json(json!({ "rows": rows }))
 }
 
+/// `GET /api/kill_switch` — current global flag + the list of stopped agents,
+/// so the panel can render toggle state on load.
+pub async fn get_kill_switch(State(s): State<AppState>) -> Json<Value> {
+    let global = s.policy.snapshot().await.map(|snap| snap.kill_switch_global).unwrap_or(false);
+    let agents: Vec<Value> = s
+        .kill_switch
+        .stopped_agents()
+        .into_iter()
+        .map(|a| json!({ "agent_id": a.as_str(), "stopped": true }))
+        .collect();
+    Json(json!({ "global": global, "agents": agents }))
+}
+
 /// Body for `POST /api/kill_switch`.
 ///
 /// `scope` is either `"global"` or `"agent:<agent_id>"`.

@@ -47,6 +47,22 @@ async fn series_returns_empty_array_on_empty_db() {
     assert!(json["rows"].as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn kill_switch_get_reports_state() {
+    let state = AppState::for_test().await;
+    let agent = spendwall_core::AgentId::parse("zed").unwrap();
+    let _ = state.kill_switch.token_for(&agent);
+    state.kill_switch.cancel(&agent, "x".into());
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/kill_switch").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["global"], false);
+    let agents = json["agents"].as_array().unwrap();
+    assert!(agents.iter().any(|a| a["agent_id"] == "zed" && a["stopped"] == true));
+}
+
 /// Helper: build a router + TestServer and return the issued CSRF token.
 async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     let app = build_router(state);
