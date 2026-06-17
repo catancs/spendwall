@@ -18,6 +18,22 @@ spendwall demo        # seeds ~/.spendwall-demo and opens http://127.0.0.1:4747
 
 Re-running resets the scenario. Stop it with `spendwall stop --dir ~/.spendwall-demo`.
 
+### Set caps (limits & blocks)
+
+Caps live in `caps.toml` and the daemon hot-reloads on save. Manage them from the
+panel's **Caps** card, the CLI, or by editing the file directly — all three write
+the same source of truth:
+
+```bash
+spendwall caps --dir ~/.spendwall add \
+  --id daily-anthropic --period 1d --limit-cents 5000 --action block --provider anthropic
+spendwall caps --dir ~/.spendwall list
+spendwall caps --dir ~/.spendwall rm daily-anthropic
+```
+
+`--action` is `alert`, `block`, or `require_approval`; scope is optional
+(`--provider/--agent/--model/--app`) — omit it for an org-wide cap.
+
 ## 0. Start
 
 **SDK users (paths 2 and 3) need no setup step** — install the package, make a
