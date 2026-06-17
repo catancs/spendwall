@@ -29,6 +29,7 @@ const ENV_KEYS = [
   "FAKE_DAEMON_DELAY_MS",
   "FAKE_DAEMON_NEVER_BIND",
   "FAKE_DAEMON_API_VERSIONS",
+  "FAKE_DAEMON_VERSION",
 ] as const;
 let saved: Record<string, string | undefined>;
 let swDir: string;
@@ -63,6 +64,7 @@ const sock = path.join(dir, "spendwall.sock");
 fs.appendFileSync(path.join(dir, "spawn.count"), "x"); // one byte per process start
 const delayMs = Number(process.env.FAKE_DAEMON_DELAY_MS || "0");
 const apiVersions = JSON.parse(process.env.FAKE_DAEMON_API_VERSIONS || '["v1"]');
+const daemonVersion = process.env.FAKE_DAEMON_VERSION || "1.0.0";
 setTimeout(() => process.exit(0), 30000);
 if (process.env.FAKE_DAEMON_NEVER_BIND === "1") {
   // hang without ever serving — exercises the health-timeout path
@@ -73,7 +75,7 @@ if (process.env.FAKE_DAEMON_NEVER_BIND === "1") {
       res.setHeader("content-type", "application/json");
       if (req.url === "/v1/health") return res.end(JSON.stringify({ status: "ok" }));
       if (req.url === "/v1/about")
-        return res.end(JSON.stringify({ daemon_version: "9.9.9", api_versions_supported: apiVersions }));
+        return res.end(JSON.stringify({ daemon_version: daemonVersion, api_versions_supported: apiVersions }));
       if (req.url === "/v1/policy/check")
         return res.end(JSON.stringify({ decision: "allowed", alert_caps: [] }));
       res.statusCode = 404;
@@ -121,7 +123,7 @@ describe("ensureDaemon", () => {
     writeFakeDaemon();
     const r = await ensureDaemon({ autoSpawn: true });
     expect(r.spawned).toBe(true);
-    expect(r.daemonVersion).toBe("9.9.9");
+    expect(r.daemonVersion).toBe("1.0.0");
   });
 
   it("respects SPENDWALL_AUTOSPAWN=1", async () => {
@@ -166,7 +168,7 @@ describe("ensureDaemon", () => {
     const results = await Promise.all(
       Array.from({ length: 4 }, () => ensureDaemon({ autoSpawn: true })),
     );
-    expect(results.every((r) => r.daemonVersion === "9.9.9")).toBe(true);
+    expect(results.every((r) => r.daemonVersion === "1.0.0")).toBe(true);
     expect(results.some((r) => r.spawned)).toBe(true);
   });
 
@@ -190,6 +192,58 @@ describe("ensureDaemon", () => {
     expect((err as Error).message).toMatch(/SPENDWALL_SOCKET/);
     // The fake daemon writes spawn.count on every start — it must not exist.
     expect(existsSync(join(swDir, "spawn.count"))).toBe(false);
+  });
+
+  it("rejects a daemon more than 2 majors away (compat window)", async () => {
+    const fake: FakeUds = startFakeUds(join(swDir, "spendwall.sock"), [
+      { status: 200, body: JSON.stringify({ status: "ok" }) },
+      {
+        status: 200,
+        body: JSON.stringify({ daemon_version: "50.0.0", api_versions_supported: ["v1"] }),
+      },
+    ]);
+    try {
+      await expect(ensureDaemon()).rejects.toBeInstanceOf(SpendwallVersionMismatch);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("does not reject when the daemon version is unparseable", async () => {
+    const fake: FakeUds = startFakeUds(join(swDir, "spendwall.sock"), [
+      { status: 200, body: JSON.stringify({ status: "ok" }) },
+      { status: 200, body: JSON.stringify({ api_versions_supported: ["v1"] }) },
+    ]);
+    try {
+      const r = await ensureDaemon();
+      expect(r.daemonVersion).toBe("unknown");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("surfaces a non-null daemon deprecation notice as a warning", async () => {
+    const spy = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const fake: FakeUds = startFakeUds(join(swDir, "spendwall.sock"), [
+      { status: 200, body: JSON.stringify({ status: "ok" }) },
+      {
+        status: 200,
+        body: JSON.stringify({
+          daemon_version: "1.0.0",
+          api_versions_supported: ["v1"],
+          deprecation: { message: "upgrade soon" },
+        }),
+      },
+    ]);
+    try {
+      const r = await ensureDaemon();
+      expect(r.daemonVersion).toBe("1.0.0");
+      const messages = spy.mock.calls.map((c) => String(c[0]));
+      expect(messages.some((m) => m.includes("upgrade soon"))).toBe(true);
+    } finally {
+      await fake.close();
+      spy.mockRestore();
+    }
   });
 });
 

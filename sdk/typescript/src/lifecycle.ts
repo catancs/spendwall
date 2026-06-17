@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import { resolveDir, resolveSocketPath } from "./discovery.js";
 import { DaemonNotRunningError, DaemonSpawnError, SpendwallVersionMismatch } from "./errors.js";
+import { isWithinCompatWindow } from "./version.js";
 
 export interface EnsureDaemonOptions {
   /** Spawn the daemon if missing. Default: $SPENDWALL_AUTOSPAWN (on unless set to 0/false). */
@@ -67,15 +68,23 @@ function probe(socketPath: string, path: string): Promise<unknown | undefined> {
 interface About {
   daemon_version?: string;
   api_versions_supported?: string[];
+  deprecation?: unknown;
 }
 
-/** Verify /v1/about advertises v1; returns the daemon version. */
+/** Verify /v1/about: v1 supported, within the compat window; surface deprecation. */
 async function checkAbout(socketPath: string): Promise<string> {
   const about = (await probe(socketPath, "/v1/about")) as About | undefined;
   const version = about?.daemon_version ?? "unknown";
   const supported = about?.api_versions_supported;
   if (supported !== undefined && !supported.includes("v1")) {
     throw new SpendwallVersionMismatch(version, "v1");
+  }
+  const sdkVersion = readSdkVersion();
+  if (sdkVersion !== undefined && !isWithinCompatWindow(version, sdkVersion)) {
+    throw new SpendwallVersionMismatch(version, sdkVersion);
+  }
+  if (about?.deprecation != null) {
+    process.emitWarning(deprecationMessage(version, about.deprecation));
   }
   return version;
 }
@@ -122,6 +131,29 @@ function isExecutableFile(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+let cachedSdkVersion: string | undefined | null = null; // null = not yet read
+
+/** This SDK's own semver, read once from its package.json; undefined on failure. */
+function readSdkVersion(): string | undefined {
+  if (cachedSdkVersion !== null) return cachedSdkVersion;
+  try {
+    const req = createRequire(moduleAnchor);
+    const pkg = req("../package.json") as { version?: unknown };
+    cachedSdkVersion = typeof pkg.version === "string" ? pkg.version : undefined;
+  } catch {
+    cachedSdkVersion = undefined;
+  }
+  return cachedSdkVersion;
+}
+
+function deprecationMessage(version: string, deprecation: unknown): string {
+  const detail =
+    deprecation && typeof deprecation === "object" && "message" in deprecation
+      ? String((deprecation as { message: unknown }).message)
+      : String(deprecation);
+  return `Spendwall daemon ${version} reports a deprecation notice: ${detail}`;
 }
 
 export function findDaemonBinary(): string {
