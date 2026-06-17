@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureDaemon, resolveBundledBinary } from "../src/lifecycle.js";
+import { ensureDaemon, envAutoSpawn, resolveBundledBinary } from "../src/lifecycle.js";
 import { SpendwallClient } from "../src/client.js";
 import {
   DaemonNotRunningError,
@@ -112,6 +112,8 @@ describe("ensureDaemon", () => {
   });
 
   it("throws DaemonNotRunningError when down and autoSpawn off", async () => {
+    // Auto-spawn defaults ON; this test exercises the explicit opt-out path.
+    process.env.SPENDWALL_AUTOSPAWN = "0";
     await expect(ensureDaemon()).rejects.toBeInstanceOf(DaemonNotRunningError);
   });
 
@@ -264,6 +266,7 @@ describe("SpendwallClient lazy autoSpawn", () => {
       socketPath: join(swDir, "spendwall.sock"),
       bearer: "swk_test",
       failOpen: false,
+      autoSpawn: false, // auto-spawn defaults ON; this test pins the opt-out path
     });
     await expect(
       client.policyCheck({
@@ -308,5 +311,27 @@ describe("resolveBundledBinary", () => {
     const root = mkdtempSync(join(tmpdir(), "sw-empty-"));
     _bundleCleanups.push(root);
     expect(resolveBundledBinary("spendwall-daemon", root)).toBeUndefined();
+  });
+});
+
+describe("envAutoSpawn default-on", () => {
+  const orig = process.env.SPENDWALL_AUTOSPAWN;
+  afterEach(() => {
+    if (orig === undefined) delete process.env.SPENDWALL_AUTOSPAWN;
+    else process.env.SPENDWALL_AUTOSPAWN = orig;
+  });
+  it("defaults to true when unset", () => {
+    delete process.env.SPENDWALL_AUTOSPAWN;
+    expect(envAutoSpawn()).toBe(true);
+  });
+  it("is false for 0/false", () => {
+    process.env.SPENDWALL_AUTOSPAWN = "0";
+    expect(envAutoSpawn()).toBe(false);
+    process.env.SPENDWALL_AUTOSPAWN = "false";
+    expect(envAutoSpawn()).toBe(false);
+  });
+  it("is true for 1/true", () => {
+    process.env.SPENDWALL_AUTOSPAWN = "1";
+    expect(envAutoSpawn()).toBe(true);
   });
 });

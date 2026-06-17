@@ -81,3 +81,18 @@ def test_parse_garbage():
 
 def test_parse_first_of_multiple_tokens():
     assert parse_bearer_token('[bearer]\ntokens = ["swk_a", "swk_b"]\n') == "swk_a"
+
+
+def test_env_auto_spawn_defaults_on(monkeypatch):
+    from spendwall.discovery import env_auto_spawn
+    monkeypatch.delenv("SPENDWALL_AUTOSPAWN", raising=False)
+    assert env_auto_spawn() is True
+
+
+def test_env_auto_spawn_opt_out(monkeypatch):
+    from spendwall.discovery import env_auto_spawn
+    for v in ("0", "false"):
+        monkeypatch.setenv("SPENDWALL_AUTOSPAWN", v)
+        assert env_auto_spawn() is False
+    monkeypatch.setenv("SPENDWALL_AUTOSPAWN", "1")
+    assert env_auto_spawn() is True

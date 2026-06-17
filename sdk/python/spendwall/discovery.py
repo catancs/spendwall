@@ -71,8 +71,8 @@ def resolve_token() -> Optional[str]:
 
 
 def env_auto_spawn() -> bool:
-    """True when ``SPENDWALL_AUTOSPAWN`` opts in to auto-spawn ("1"/"true")."""
-    return os.environ.get("SPENDWALL_AUTOSPAWN", "") in ("1", "true")
+    """Default ON (zero-install). Opt out with SPENDWALL_AUTOSPAWN=0 | false."""
+    return os.environ.get("SPENDWALL_AUTOSPAWN", "") not in ("0", "false")
 
 
 _warned_no_token = False

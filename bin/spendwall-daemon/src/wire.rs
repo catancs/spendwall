@@ -342,18 +342,13 @@ async fn run_until(
     tracing::info!("proxy listening on {proxy_bound}");
 
     // ---- sdk_api UDS listener -----------------------------------------------
-    // Bearer tokens are required — fail-fast if `auth.toml` is missing or empty
-    // because an unauth'd UDS would let any local process spend.
+    // Self-init: generate a fresh bearer if none exists (the daemon's headless,
+    // non-interactive bootstrap). The UDS still REQUIRES a bearer — we
+    // auto-generate one in a 0600 file rather than refuse to start. No-op when a
+    // bearer is already present (managed/pre-provisioned auth.toml).
     // `auth_path` was already defined above when loading the session secret.
-    let bearers = load_bearers(&auth_path).with_context(|| {
-        format!("failed to load bearer tokens from {} — run `spendwall init`", auth_path.display())
-    })?;
-    if bearers.is_empty() {
-        anyhow::bail!(
-            "no bearer tokens in {} — SDK UDS would be unauthenticated; run `spendwall init`",
-            auth_path.display()
-        );
-    }
+    let bearers = crate::auth_init::load_or_create_bearers(&auth_path)
+        .with_context(|| format!("failed to load/create bearer tokens in {}", auth_path.display()))?;
     let bearer_for_status = bearers.first().cloned().unwrap_or_default();
     // Resolve the configured UDS path. Tilde-expand first; if the result is
     // still relative, anchor it under `dir` (the --config-dir) so a daemon
@@ -506,24 +501,4 @@ fn email_alert_to_alerts(c: spendwall_config::EmailAlertConfig) -> spendwall_ale
         smtp_user: c.smtp_user,
         smtp_pass: c.smtp_pass,
     }
-}
-
-/// Read `[bearer]\ntokens = [...]` from `auth.toml`. Returns the token list,
-/// or an empty vec if the file is missing. Bubbles up parse errors so the
-/// caller can fail-fast on a corrupted file.
-fn load_bearers(auth_toml_path: &Path) -> Result<Vec<String>> {
-    if !auth_toml_path.exists() {
-        return Ok(vec![]);
-    }
-    let s = std::fs::read_to_string(auth_toml_path)?;
-    #[derive(serde::Deserialize)]
-    struct AuthFile {
-        bearer: Option<BearerSection>,
-    }
-    #[derive(serde::Deserialize)]
-    struct BearerSection {
-        tokens: Vec<String>,
-    }
-    let parsed: AuthFile = toml::from_str(&s)?;
-    Ok(parsed.bearer.map(|b| b.tokens).unwrap_or_default())
 }

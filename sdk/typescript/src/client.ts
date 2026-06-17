@@ -90,7 +90,8 @@ const DEFAULT_TIMEOUT_MS = 2000;
 
 export class SpendwallClient {
   readonly socketPath: string;
-  readonly bearer?: string;
+  /** Not `readonly`: re-read after auto-spawn so the retry authenticates (see `req`). */
+  bearer?: string;
   readonly timeoutMs: number;
   readonly failOpen: boolean;
   readonly autoSpawn: boolean;
@@ -127,7 +128,7 @@ export class SpendwallClient {
     if (this.isConnFailure(e)) {
       this.warnedDaemonDown = true;
       process.emitWarning(
-        "Spendwall daemon unreachable; failing open — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+        "Spendwall daemon unreachable; failing open — run `spendwall start` (auto-spawn is on by default; set SPENDWALL_AUTOSPAWN=0 to disable)",
         "SpendwallWarning",
       );
     } else if (e instanceof SpendwallError) {
@@ -160,6 +161,9 @@ export class SpendwallClient {
       // The one ensure attempt already settled: don't retry, surface raw.
       if (!this.ensureInFlight) throw e;
       await this.ensureInFlight;
+      // The daemon may have just self-generated its bearer; pick it up so the
+      // retry authenticates (it didn't exist when the client was constructed).
+      if (this.bearer === undefined) this.bearer = resolveToken();
       return this.reqOnce<T>(method, path, body);
     }
   }

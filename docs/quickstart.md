@@ -4,20 +4,29 @@ One daemon, every agent: caps, audit, and human-in-the-loop approvals for all
 your AI spend — local-first. Pick the integration path that matches your stack;
 they all share the same daemon, panel, and ledger.
 
-## 0. Init & start
+## 0. Start
+
+**SDK users (paths 2 and 3) need no setup step** — install the package, make a
+call, done. On first call the SDK auto-spawns the bundled daemon, which
+self-initializes (generates its own `auth.toml`), so there is no `spendwall init`
+and no `spendwall start`. See those sections below.
+
+For the proxy and MCP paths (and to use the `spendwall` CLI), build the binaries
+and put them on `PATH`:
 
 ```bash
 cargo build --release   # local build; binaries land in target/release
 export PATH="$PWD/target/release:$PATH"
 
-spendwall init     # writes ~/.spendwall/{config,caps,auth,...}.toml
-spendwall start    # starts the daemon (no-op if already running)
+spendwall start    # starts the daemon (no-op if already running; self-inits auth.toml)
 spendwall panel    # opens http://127.0.0.1:4747
 ```
 
 Everything below is zero-config: socket and token are auto-discovered from
 `~/.spendwall` (override with `SPENDWALL_DIR` / `SPENDWALL_SOCKET` /
-`SPENDWALL_TOKEN`). `auth.toml` is machine-managed — don't edit it.
+`SPENDWALL_TOKEN`). `auth.toml` is machine-managed — don't edit it. The daemon
+self-initializes it on first run: a fresh random `swk_` bearer in a mode-0600
+file, so the UDS stays authenticated; a pre-existing bearer is left untouched.
 
 ## 1. Proxy — any Anthropic client, no code changes
 
@@ -43,10 +52,12 @@ npm install @spendwall/client
 ```ts
 import { SpendwallClient } from "@spendwall/client";
 
-const client = new SpendwallClient(); // finds socket + token itself
+// Finds the socket + token itself, and auto-spawns the bundled daemon on the
+// first call if none is running (the daemon self-inits its own auth.toml).
+const client = new SpendwallClient();
 
-// Optional: let the SDK manage the daemon too (opt-in)
-// const client = new SpendwallClient({ autoSpawn: true });
+// Opt out of auto-spawn: SPENDWALL_AUTOSPAWN=0 in the env, or
+// const client = new SpendwallClient({ autoSpawn: false });
 
 const decision = await client.policyCheck({
   agentId: "my-agent",
@@ -69,7 +80,11 @@ pip install spendwall   # (local checkout: pip install -e sdk/python)
 ```python
 from spendwall import SpendwallClient
 
-client = SpendwallClient()  # finds socket + token itself
+# Finds the socket + token itself, and auto-spawns the bundled daemon on the
+# first call if none is running (the daemon self-inits its own auth.toml).
+client = SpendwallClient()
+
+# Opt out of auto-spawn: SPENDWALL_AUTOSPAWN=0 in the env, or auto_spawn=False.
 
 decision = client.policy_check(
     agent_id="my-agent", provider="openai", model="gpt-4o",
@@ -77,7 +92,7 @@ decision = client.policy_check(
 )
 ```
 
-See `sdk/python/README.md` for wrappers and `ensure_daemon(auto_spawn=True)`.
+See `sdk/python/README.md` for wrappers and the `ensure_daemon` controls.
 
 ## 4. MCP — Claude Desktop / Claude Code
 

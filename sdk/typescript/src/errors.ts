@@ -91,7 +91,7 @@ export class DaemonNotRunningError extends SpendwallError {
 
   constructor(options: SpendwallErrorOptions = {}) {
     super(
-      "Spendwall daemon not running — run `spendwall start` (or set SPENDWALL_AUTOSPAWN=1)",
+      "Spendwall daemon not running and auto-spawn is disabled — run `spendwall start`, or re-enable auto-spawn (unset SPENDWALL_AUTOSPAWN)",
       options,
     );
   }

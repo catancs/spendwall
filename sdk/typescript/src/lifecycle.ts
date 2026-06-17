@@ -15,7 +15,7 @@ import { resolveDir, resolveSocketPath } from "./discovery.js";
 import { DaemonNotRunningError, DaemonSpawnError, SpendwallVersionMismatch } from "./errors.js";
 
 export interface EnsureDaemonOptions {
-  /** Spawn the daemon if missing. Default: $SPENDWALL_AUTOSPAWN (else false). */
+  /** Spawn the daemon if missing. Default: $SPENDWALL_AUTOSPAWN (on unless set to 0/false). */
   autoSpawn?: boolean;
   /** Max wait for a spawned daemon to become healthy. Default 5000 ms. */
   timeoutMs?: number;
@@ -34,8 +34,9 @@ const PROBE_TIMEOUT_MS = 1000;
 const DEFAULT_ENSURE_TIMEOUT_MS = 5000;
 
 export function envAutoSpawn(): boolean {
+  // Default ON (zero-install). Opt out with SPENDWALL_AUTOSPAWN=0 | false.
   const v = process.env.SPENDWALL_AUTOSPAWN;
-  return v === "1" || v === "true";
+  return v !== "0" && v !== "false";
 }
 
 /** One GET over the UDS; resolves undefined instead of throwing. */
