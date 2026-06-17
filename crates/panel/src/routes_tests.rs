@@ -83,6 +83,59 @@ async fn kill_switch__stop_unseen_agent_sticks() {
     );
 }
 
+#[tokio::test]
+async fn caps_crud_roundtrip_and_validation() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // Empty to start.
+    let resp = server.get("/api/caps").await;
+    resp.assert_status_ok();
+    assert!(resp.json::<serde_json::Value>()["rows"].as_array().unwrap().is_empty());
+
+    // Add a valid cap.
+    let resp = server
+        .post("/api/caps")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({
+            "id": "daily", "period": "1d", "limit_cents": 5000, "action": "block",
+            "scope": { "provider": "anthropic" }
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    let resp = server.get("/api/caps").await;
+    let rows = resp.json::<serde_json::Value>()["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "daily");
+
+    // Invalid action → 400, file unchanged.
+    let resp = server
+        .post("/api/caps")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({ "id": "x", "period": "1d", "limit_cents": 1, "action": "nope" }))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+
+    // Delete.
+    let resp = server.delete("/api/caps/daily").add_header("x-csrf-token", csrf).await;
+    resp.assert_status_ok();
+    let resp = server.get("/api/caps").await;
+    assert!(resp.json::<serde_json::Value>()["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn caps_write_requires_csrf() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server
+        .post("/api/caps")
+        .json(&serde_json::json!({ "id": "x", "period": "1d", "limit_cents": 1, "action": "block" }))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
 /// Helper: build a router + TestServer and return the issued CSRF token.
 async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     let app = build_router(state);

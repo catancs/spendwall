@@ -224,6 +224,7 @@ async fn run_until(
         events: PanelEventSender::new(),
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
         kill_switch: KillSwitchMap::new(),
+        caps_path: Arc::new(caps_path.clone()),
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,

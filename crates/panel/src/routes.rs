@@ -1,5 +1,5 @@
 use crate::AppState;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -43,6 +43,48 @@ pub async fn per_app(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> 
 pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
     let rows = s.audit.period_series(since_from(&q)).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
+}
+
+/// `GET /api/caps` — the caps currently configured in caps.toml.
+pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
+    let caps = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
+        .map(|f| f.caps)
+        .unwrap_or_default();
+    Json(json!({ "rows": caps }))
+}
+
+/// `POST/PUT /api/caps` — add or replace a cap (matched by id). Validates and
+/// writes caps.toml; the daemon's watcher hot-reloads the policy engine.
+pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+    // Deserialize in-handler (not via a typed extractor) so a bad action/period
+    // returns 400 + a usable detail instead of a generic 422 extractor rejection.
+    let cap: spendwall_policy::types::Cap = match serde_json::from_value(body) {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_cap", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    match spendwall_policy::caps_write::upsert_cap(&s.caps_path, &cap) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "id": cap.id.as_str() }))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_cap", "detail": e.to_string() })))
+            .into_response(),
+    }
+}
+
+/// `DELETE /api/caps/{id}` — remove a cap by id (no-op if absent).
+pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+    match spendwall_policy::caps_write::remove_cap(&s.caps_path, &id) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "removed": id }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "write_failed", "detail": e.to_string() })),
+        )
+            .into_response(),
+    }
 }
 
 /// `GET /api/kill_switch` — current global flag + the list of stopped agents,

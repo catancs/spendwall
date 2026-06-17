@@ -1,7 +1,7 @@
 use crate::AppState;
 use axum::{
     middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 
@@ -22,6 +22,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/approvals", get(crate::approvals::get_approvals))
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
         .route("/api/anomalies", get(crate::anomalies::get_anomalies))
+        .route("/api/caps", get(crate::routes::get_caps).post(crate::routes::put_cap))
+        .route("/api/caps/{id}", delete(crate::routes::delete_cap))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))
