@@ -123,6 +123,43 @@ export function fetchRecent(sinceMinutes: number): Promise<SpendEventRow[]> {
   return fetchRows<SpendEventRow>(`/api/spend/recent?since_minutes=${sinceMinutes}`);
 }
 
+export interface CapRow {
+  id: string;
+  period: string; // humanized: "1h" | "1d" | "7d" | "30d"
+  limit_cents: number;
+  action: "alert" | "block" | "require_approval";
+  scope: ScopePredicate;
+}
+
+export async function fetchCaps(): Promise<CapRow[]> {
+  const r = await fetch("/api/caps");
+  const j = await r.json();
+  return (j.rows ?? []) as CapRow[];
+}
+
+/** Add or replace a cap (matched by id). Throws with the server detail on 400. */
+export async function saveCap(cap: CapRow): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/caps", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify(cap),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail).catch(() => r.statusText);
+    throw new Error(detail || `save failed: ${r.status}`);
+  }
+}
+
+export async function deleteCap(id: string): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/caps/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`delete failed: ${r.status}`);
+}
+
 export interface KillSwitchState {
   global: boolean;
   agents: { agent_id: string; stopped: boolean }[];

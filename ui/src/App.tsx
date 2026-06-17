@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { connectEvents } from "./ws";
 import { Controls } from "./Controls";
+import { Caps } from "./Caps";
 import { Spend } from "./Spend";
 import { Approvals } from "./Approvals";
 import { Activity } from "./Activity";
@@ -83,6 +84,7 @@ export function App() {
       </section>
 
       <Controls />
+      <Caps />
       <Spend />
       <Approvals />
       <Activity />
