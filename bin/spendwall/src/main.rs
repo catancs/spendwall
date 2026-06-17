@@ -15,6 +15,7 @@ fn main() -> Result<()> {
         Command::Ls { dir, by, since, limit } => commands::ls(&dir, by, since, limit),
         Command::User { dir, action } => commands::user(&dir, action),
         Command::Session { dir, action } => commands::session(&dir, action),
+        Command::Demo { dir, no_open, no_panel } => commands::demo(&dir, no_open, no_panel),
         Command::Version => commands::version(),
     }
 }

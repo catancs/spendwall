@@ -29,7 +29,9 @@ rpassword   = { workspace = true }
 spendwall-config = { path = "../../crates/config" }
 spendwall-daemon = { path = "../spendwall-daemon" }
 spendwall-audit  = { path = "../../crates/audit" }
+spendwall-core   = { path = "../../crates/core" }
 chrono      = { workspace = true }
+sqlx        = { workspace = true }
 which       = "7"
 libc        = "0.2"
 open        = "5"

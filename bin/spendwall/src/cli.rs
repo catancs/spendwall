@@ -105,6 +105,18 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionAction,
     },
+    /// Seed a throwaway data dir with a realistic scenario and open the panel —
+    /// a zero-config showcase of the dashboard (no API keys, no upstream calls).
+    Demo {
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall-demo")]
+        dir: String,
+        /// Start the daemon + panel but don't open a browser.
+        #[arg(long, default_value_t = false)]
+        no_open: bool,
+        /// Seed only; print the launch commands instead of starting the daemon.
+        #[arg(long, default_value_t = false)]
+        no_panel: bool,
+    },
     Version,
 }
 

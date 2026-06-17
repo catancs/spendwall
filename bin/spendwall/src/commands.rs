@@ -442,6 +442,176 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
     Ok(())
 }
 
+/// A fixed, deterministic catalog for the demo: (agent, app, source).
+const DEMO_ACTORS: &[(&str, &str, spendwall_core::Source)] = &[
+    ("research-agent", "claude-code", spendwall_core::Source::Proxy),
+    ("support-bot", "cursor", spendwall_core::Source::SdkTs),
+    ("data-pipeline", "custom-python", spendwall_core::Source::SdkPython),
+];
+const DEMO_MODELS: &[(&str, &str)] =
+    &[("anthropic", "claude-opus-4-8"), ("openai", "gpt-4o"), ("anthropic", "claude-sonnet-4-6")];
+
+/// Build one synthetic spend AuditEvent for the demo seed.
+fn demo_event(
+    ts: chrono::DateTime<chrono::Utc>,
+    actor_i: usize,
+    model_i: usize,
+    cents: i64,
+    decision: &str,
+    outcome: spendwall_core::Outcome,
+) -> Result<spendwall_core::AuditEvent> {
+    let (agent, app, source) = DEMO_ACTORS[actor_i % DEMO_ACTORS.len()];
+    let (provider, model) = DEMO_MODELS[model_i % DEMO_MODELS.len()];
+    let allowed = decision == "allowed";
+    Ok(spendwall_core::AuditEvent {
+        spend: spendwall_core::SpendEvent {
+            request_id: spendwall_core::RequestId::new(),
+            ts,
+            agent_id: spendwall_core::AgentId::parse(agent)?,
+            provider: provider.to_string(),
+            model: Some(model.to_string()),
+            source,
+            input_tokens: Some(cents * 30),
+            output_tokens: Some(cents * 8),
+            estimated_cost_cents: cents,
+            actual_cost_cents: if allowed { Some(cents) } else { None },
+            tags: std::collections::HashMap::new(),
+        },
+        decision_str: decision.to_string(),
+        binding_caps: vec![],
+        upstream_status: if allowed { Some(200) } else { None },
+        duration_ms: Some(120 + (cents % 400)),
+        outcome,
+        peer: Some(spendwall_core::PeerInfo {
+            pid: 1000 + actor_i as i32,
+            uid: 501,
+            exe_path: None,
+            app_label: Some(app.to_string()),
+        }),
+    })
+}
+
+/// Seed the audit DB with a realistic 24h scenario. Pure data writes — no network.
+async fn seed_demo_data(pool: &spendwall_audit::AuditPool) -> Result<()> {
+    use spendwall_core::Outcome;
+    let now = chrono::Utc::now();
+    let (writer, h) = spendwall_audit::AuditWriter::spawn(pool.clone(), 256);
+
+    // ~24h of mostly-allowed spend: one-plus events per hour, rotating actor/model.
+    let mut n = 0usize;
+    for hour in 0..24i64 {
+        let ts = now - chrono::Duration::hours(23 - hour);
+        let bursts = 1 + (hour % 3); // 1..=3 events that hour
+        for b in 0..bursts {
+            let cents = 6 + ((hour * 7 + b * 13) % 70); // 6..=75
+            h.send(demo_event(ts, n, n + hour as usize, cents, "allowed", Outcome::Success)?);
+            n += 1;
+        }
+    }
+
+    // A few recent gated spends (decision != allowed → gated-activity table).
+    h.send(demo_event(now - chrono::Duration::minutes(42), 2, 0, 180, "blocked", Outcome::CapBlocked)?);
+    h.send(demo_event(now - chrono::Duration::minutes(28), 0, 1, 95, "blocked", Outcome::CapBlocked)?);
+    h.send(demo_event(
+        now - chrono::Duration::minutes(11),
+        2,
+        0,
+        2500,
+        "require_approval",
+        Outcome::ApprovalTimeout,
+    )?);
+    drop(h);
+    writer.await?;
+
+    // One pending approval (expires in the future so expire_stale keeps it).
+    let approval = spendwall_audit::approvals::ApprovalRow {
+        id: spendwall_core::RequestId::new().as_str().to_string(),
+        created_at: now - chrono::Duration::minutes(11),
+        agent_id: "data-pipeline".to_string(),
+        requested_action: "spend up to $25.00 on anthropic/claude-opus-4-8".to_string(),
+        estimated_cost_cents: 2500,
+        justification: Some("Batch summarization job exceeds the $20/hour cap".to_string()),
+        scope_predicate_json: r#"{"agent_id":"data-pipeline","provider":"anthropic"}"#.to_string(),
+        ttl_seconds: 3600,
+        valid_for_seconds: 3600,
+        expires_at: now + chrono::Duration::hours(1),
+    };
+    spendwall_audit::approvals::insert_pending(pool, &approval).await?;
+
+    // Two anomaly detections (critical spike + warning daily-spend).
+    for (kind, sev, observed, base, z, msg, mins) in [
+        ("event_cost", "critical", 4200i64, 300i64, 6.1f64, "single call $42.00 — 6.1σ above baseline", 9i64),
+        ("daily_spend", "warning", 18_900, 11_000, 3.4, "today's spend $189.00 — 3.4σ above 30-day mean", 90),
+    ] {
+        sqlx::query(
+            "INSERT INTO anomaly_detections
+                (id, ts, agent_id, kind, severity, observed_cents, baseline_mean_cents, z_score, message)
+             VALUES (?, ?, 'data-pipeline', ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(spendwall_core::RequestId::new().as_str())
+        .bind((now - chrono::Duration::minutes(mins)).to_rfc3339())
+        .bind(kind)
+        .bind(sev)
+        .bind(observed)
+        .bind(base)
+        .bind(z)
+        .bind(msg)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `spendwall demo` — reset an isolated dir, seed a realistic scenario, launch.
+pub fn demo(dir: &str, no_open: bool, no_panel: bool) -> Result<()> {
+    let path = expand(dir);
+
+    // Reset: stop any daemon bound to this dir, then drop the DB files so the
+    // scenario is reproducible. Best-effort — a fresh dir has nothing to stop.
+    let _ = stop_inner(dir);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for suffix in ["spendwall.db", "spendwall.db-wal", "spendwall.db-shm"] {
+        let _ = std::fs::remove_file(path.join(suffix));
+    }
+
+    // Idempotent config/caps/pricing/auth, then seed the ledger.
+    init(dir)?;
+    let db = path.join("spendwall.db");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async {
+        let pool = spendwall_audit::open_pool(&db).await?;
+        spendwall_audit::migrations::run_migrations(&pool).await?;
+        seed_demo_data(&pool).await
+    })?;
+
+    println!("Seeded demo scenario into {}", path.display());
+    println!("  • 24h of spend across 3 agents / 3 apps");
+    println!("  • 3 gated spends (2 blocked, 1 approval-required)");
+    println!("  • 1 pending approval, 2 anomaly detections");
+
+    if no_panel {
+        println!("\nLaunch it:\n  spendwall start --dir {d}\n  spendwall panel --dir {d}", d = dir);
+        return Ok(());
+    }
+
+    // Reuse start + panel; if the daemon binary isn't built yet, fall back to
+    // printing the commands rather than failing (the data is already on disk).
+    match start(dir, false) {
+        Ok(()) => {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            panel(dir, no_open)?;
+        }
+        Err(e) => {
+            println!("\nCould not start the daemon automatically ({e}).");
+            println!(
+                "Build the binaries, then:\n  spendwall start --dir {d}\n  spendwall panel --dir {d}",
+                d = dir
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Render `(label, cents)` rows as a left-aligned label column + a
 /// right-aligned dollar column. Empty input prints just the header so
 /// callers don't have to special-case `--by app` in a fresh DB.
@@ -668,5 +838,31 @@ mod ls_format_tests {
         // Sanity: each row line has the same width.
         let widths: Vec<usize> = out.lines().map(|l| l.chars().count()).collect();
         assert!(widths.windows(2).all(|w| w[0] == w[1]), "uneven row widths: {widths:?}");
+    }
+}
+
+#[cfg(test)]
+mod demo_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn seed_populates_every_dashboard_surface() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = spendwall_audit::open_pool(&dir.path().join("spendwall.db")).await.unwrap();
+        spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
+        seed_demo_data(&pool).await.unwrap();
+
+        let q = spendwall_audit::AuditQuery::new(pool.clone());
+        let since = chrono::Utc::now() - chrono::Duration::days(2);
+        assert!(!q.per_agent(since, 50).await.unwrap().is_empty(), "per-agent breakdown");
+        assert!(!q.per_app(since, 50).await.unwrap().is_empty(), "per-app breakdown");
+        assert!(!q.period_series(since).await.unwrap().is_empty(), "spend chart");
+        assert_eq!(q.recent_non_allowed(since, 50).await.unwrap().len(), 3, "gated activity");
+        assert_eq!(q.list_recent_detections(10).await.unwrap().len(), 2, "anomalies");
+        assert_eq!(
+            spendwall_audit::approvals::list_pending(&pool).await.unwrap().len(),
+            1,
+            "pending approval"
+        );
     }
 }
