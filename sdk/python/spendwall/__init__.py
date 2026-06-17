@@ -1,5 +1,5 @@
 """Spendwall — local-first agent spending firewall."""
-__version__ = "0.0.2"
+__version__ = "0.0.9"
 
 from spendwall.client import SpendwallClient  # noqa: F401
 from spendwall.errors import (  # noqa: F401

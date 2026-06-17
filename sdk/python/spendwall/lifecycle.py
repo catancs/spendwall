@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import time
+import warnings
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -23,6 +24,11 @@ from spendwall.errors import (
     DaemonNotRunningError,
     DaemonSpawnError,
     SpendwallVersionMismatch,
+)
+from spendwall.version import (
+    COMPAT_WINDOW_MAJORS,
+    is_within_compat_window,
+    read_sdk_version,
 )
 
 _POLL_INTERVAL_SECONDS = 0.1
@@ -45,8 +51,17 @@ def _probe(session: requests.Session, base: str, path: str) -> Optional[dict[str
         return None
 
 
+def _deprecation_message(version: str, deprecation: Any) -> str:
+    if isinstance(deprecation, dict) and "message" in deprecation:
+        detail = str(deprecation["message"])
+    else:
+        detail = str(deprecation)
+    return f"Spendwall daemon {version} reports a deprecation notice: {detail}"
+
+
 def _check_about(session: requests.Session, base: str) -> str:
-    """Verify /v1/about advertises v1; returns the daemon version."""
+    """Verify /v1/about: v1 supported, within the compat window; surface
+    deprecation. Returns the daemon version."""
     about = _probe(session, base, "/v1/about") or {}
     version = about.get("daemon_version", "unknown")
     supported = about.get("api_versions_supported")
@@ -54,6 +69,15 @@ def _check_about(session: requests.Session, base: str) -> str:
         raise SpendwallVersionMismatch(
             f"Spendwall daemon version mismatch: daemon={version} client_expected=v1"
         )
+    sdk_version = read_sdk_version()
+    if sdk_version is not None and not is_within_compat_window(version, sdk_version):
+        raise SpendwallVersionMismatch(
+            f"Spendwall daemon version mismatch: daemon={version} "
+            f"client={sdk_version} (outside {COMPAT_WINDOW_MAJORS}-major window)"
+        )
+    deprecation = about.get("deprecation")
+    if deprecation is not None:
+        warnings.warn(_deprecation_message(version, deprecation))
     return version
 
 

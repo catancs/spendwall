@@ -49,9 +49,14 @@ except OSError:
     sys.exit(0)  # attach (lost the bind race)
 srv.listen(8)
 api_versions = json.loads(os.environ.get("FAKE_DAEMON_API_VERSIONS", '["v1"]'))
+daemon_version = os.environ.get("FAKE_DAEMON_VERSION", "1.0.0")
+about = {"daemon_version": daemon_version, "api_versions_supported": api_versions}
+deprecation = json.loads(os.environ.get("FAKE_DAEMON_DEPRECATION", "null"))
+if deprecation is not None:
+    about["deprecation"] = deprecation
 BODIES = {
     "/v1/health": {"status": "ok"},
-    "/v1/about": {"daemon_version": "9.9.9", "api_versions_supported": api_versions},
+    "/v1/about": about,
     "/v1/policy/check": {"decision": "allowed", "alert_caps": []},
 }
 while True:
@@ -100,6 +105,8 @@ def sw_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         "FAKE_DAEMON_DELAY",
         "FAKE_DAEMON_NEVER_BIND",
         "FAKE_DAEMON_API_VERSIONS",
+        "FAKE_DAEMON_VERSION",
+        "FAKE_DAEMON_DEPRECATION",
     ):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SPENDWALL_DIR", d)
@@ -130,7 +137,7 @@ def test_reuses_healthy_daemon(sw_dir, monkeypatch):
             time.sleep(0.05)
         r = ensure_daemon()
         assert r["spawned"] is False
-        assert r["daemon_version"] == "9.9.9"
+        assert r["daemon_version"] == "1.0.0"
     finally:
         proc.terminate()
         proc.wait(timeout=5)
@@ -147,7 +154,7 @@ def test_autospawn_spawns_daemon(sw_dir, monkeypatch):
     write_fake_daemon(sw_dir, monkeypatch)
     r = ensure_daemon(auto_spawn=True)
     assert r["spawned"] is True
-    assert r["daemon_version"] == "9.9.9"
+    assert r["daemon_version"] == "1.0.0"
 
 
 def test_env_autospawn(sw_dir, monkeypatch):
@@ -198,7 +205,7 @@ def test_concurrent_ensures_are_safe(sw_dir, monkeypatch):
     write_fake_daemon(sw_dir, monkeypatch)
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: ensure_daemon(auto_spawn=True), range(4)))
-    assert all(r["daemon_version"] == "9.9.9" for r in results)
+    assert all(r["daemon_version"] == "1.0.0" for r in results)
     assert any(r["spawned"] for r in results)
 
 
@@ -206,6 +213,27 @@ def test_version_mismatch_raises(sw_dir, monkeypatch):
     write_fake_daemon(sw_dir, monkeypatch)
     monkeypatch.setenv("FAKE_DAEMON_API_VERSIONS", '["v2"]')
     with pytest.raises(SpendwallVersionMismatch):
+        ensure_daemon(auto_spawn=True)
+
+
+def test_rejects_daemon_outside_window(sw_dir, monkeypatch):
+    write_fake_daemon(sw_dir, monkeypatch)
+    monkeypatch.setenv("FAKE_DAEMON_VERSION", "50.0.0")
+    with pytest.raises(SpendwallVersionMismatch):
+        ensure_daemon(auto_spawn=True)
+
+
+def test_unparseable_daemon_version_not_rejected(sw_dir, monkeypatch):
+    write_fake_daemon(sw_dir, monkeypatch)
+    monkeypatch.setenv("FAKE_DAEMON_VERSION", "unknown")
+    r = ensure_daemon(auto_spawn=True)
+    assert r["daemon_version"] == "unknown"
+
+
+def test_deprecation_notice_warns(sw_dir, monkeypatch):
+    write_fake_daemon(sw_dir, monkeypatch)
+    monkeypatch.setenv("FAKE_DAEMON_DEPRECATION", '{"message": "upgrade soon"}')
+    with pytest.warns(UserWarning, match="upgrade soon"):
         ensure_daemon(auto_spawn=True)
 
 
