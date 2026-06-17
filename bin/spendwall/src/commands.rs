@@ -1,4 +1,4 @@
-use crate::cli::{SessionAction, UserAction};
+use crate::cli::{CapsAction, SessionAction, UserAction};
 use anyhow::Result;
 use spendwall_config::Config;
 use std::path::PathBuf;
@@ -442,6 +442,93 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
     Ok(())
 }
 
+/// Coarse humanized label for a cap period (the four supported windows).
+fn period_label(secs: u64) -> String {
+    match secs {
+        3600 => "1h".into(),
+        86400 => "1d".into(),
+        604800 => "7d".into(),
+        2592000 => "30d".into(),
+        n => format!("{n}s"),
+    }
+}
+
+fn scope_summary(scope: &spendwall_core::ScopePredicate) -> String {
+    let mut parts = Vec::new();
+    if let Some(p) = &scope.provider {
+        parts.push(format!("provider={p}"));
+    }
+    if let Some(a) = &scope.agent_id {
+        parts.push(format!("agent={a}"));
+    }
+    if let Some(m) = &scope.model_glob {
+        parts.push(format!("model={m}"));
+    }
+    if let Some(app) = &scope.app {
+        parts.push(format!("app={app}"));
+    }
+    for (k, v) in &scope.tags {
+        parts.push(format!("{k}={v}"));
+    }
+    if parts.is_empty() {
+        "(all)".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// `spendwall caps list|add|rm` — manage caps.toml; the daemon hot-reloads.
+pub fn caps(dir: &str, action: CapsAction) -> Result<()> {
+    let dir = expand(dir);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("caps.toml");
+    match action {
+        CapsAction::List => {
+            let caps = spendwall_policy::caps_file::CapsFile::load_from_path(&path)
+                .map(|f| f.caps)
+                .unwrap_or_default();
+            if caps.is_empty() {
+                println!("no caps configured ({})", path.display());
+                return Ok(());
+            }
+            for c in caps {
+                println!(
+                    "{:<20} {:>9} / {:<4} {:<16} {}",
+                    c.id.as_str(),
+                    format_cents(c.limit_cents),
+                    period_label(c.period.0.as_secs()),
+                    serde_json::to_string(&c.action).unwrap_or_default().trim_matches('"'),
+                    scope_summary(&c.scope),
+                );
+            }
+        }
+        CapsAction::Add { id, period, limit_cents, action, provider, agent, model, app } => {
+            let mut doc = format!(
+                "id = \"{id}\"\nperiod = \"{period}\"\nlimit_cents = {limit_cents}\naction = \"{action}\"\n"
+            );
+            let mut scope = String::new();
+            for (k, v) in [("provider", provider), ("agent_id", agent), ("model_glob", model), ("app", app)] {
+                if let Some(v) = v {
+                    scope.push_str(&format!("{k} = \"{v}\"\n"));
+                }
+            }
+            if !scope.is_empty() {
+                doc.push_str("[scope]\n");
+                doc.push_str(&scope);
+            }
+            let cap: spendwall_policy::types::Cap =
+                toml::from_str(&doc).map_err(|e| anyhow::anyhow!("invalid cap: {e}"))?;
+            spendwall_policy::caps_write::upsert_cap(&path, &cap)?;
+            println!("wrote cap '{id}' to {} (daemon hot-reloads on save)", path.display());
+        }
+        CapsAction::Rm { id } => {
+            spendwall_policy::caps_write::remove_cap(&path, &id)?;
+            println!("removed cap '{id}'");
+        }
+    }
+    Ok(())
+}
+
 /// A fixed, deterministic catalog for the demo: (agent, app, source).
 const DEMO_ACTORS: &[(&str, &str, spendwall_core::Source)] = &[
     ("research-agent", "claude-code", spendwall_core::Source::Proxy),
@@ -838,6 +925,56 @@ mod ls_format_tests {
         // Sanity: each row line has the same width.
         let widths: Vec<usize> = out.lines().map(|l| l.chars().count()).collect();
         assert!(widths.windows(2).all(|w| w[0] == w[1]), "uneven row widths: {widths:?}");
+    }
+}
+
+#[cfg(test)]
+mod caps_tests {
+    use super::*;
+
+    #[test]
+    fn add_list_rm_roundtrips_and_rejects_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        let path = dir.path().join("caps.toml");
+
+        caps(
+            d,
+            CapsAction::Add {
+                id: "t".into(),
+                period: "1d".into(),
+                limit_cents: 5000,
+                action: "block".into(),
+                provider: Some("anthropic".into()),
+                agent: None,
+                model: None,
+                app: None,
+            },
+        )
+        .unwrap();
+        let f = spendwall_policy::caps_file::CapsFile::load_from_path(&path).unwrap();
+        assert_eq!(f.caps.len(), 1);
+        assert_eq!(f.caps[0].scope.provider.as_deref(), Some("anthropic"));
+
+        // Invalid action is rejected without corrupting the file.
+        let bad = caps(
+            d,
+            CapsAction::Add {
+                id: "x".into(),
+                period: "1d".into(),
+                limit_cents: 1,
+                action: "nope".into(),
+                provider: None,
+                agent: None,
+                model: None,
+                app: None,
+            },
+        );
+        assert!(bad.is_err());
+        assert_eq!(spendwall_policy::caps_file::CapsFile::load_from_path(&path).unwrap().caps.len(), 1);
+
+        caps(d, CapsAction::Rm { id: "t".into() }).unwrap();
+        assert_eq!(spendwall_policy::caps_file::CapsFile::load_from_path(&path).unwrap().caps.len(), 0);
     }
 }
 

@@ -2854,6 +2854,7 @@ dependencies = [
  "spendwall-config",
  "spendwall-core",
  "spendwall-daemon",
+ "spendwall-policy",
  "sqlx",
  "tempfile",
  "tokio",

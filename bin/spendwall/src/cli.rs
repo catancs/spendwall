@@ -105,6 +105,13 @@ pub enum Command {
         #[command(subcommand)]
         action: SessionAction,
     },
+    /// Manage spending caps in `caps.toml` (the daemon hot-reloads on save).
+    Caps {
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
+        dir: String,
+        #[command(subcommand)]
+        action: CapsAction,
+    },
     /// Seed a throwaway data dir with a realistic scenario and open the panel —
     /// a zero-config showcase of the dashboard (no API keys, no upstream calls).
     Demo {
@@ -118,6 +125,35 @@ pub enum Command {
         no_panel: bool,
     },
     Version,
+}
+
+#[derive(clap::Subcommand, Debug, PartialEq)]
+pub enum CapsAction {
+    /// List configured caps.
+    List,
+    /// Add or replace a cap (matched by id).
+    Add {
+        #[arg(long)]
+        id: String,
+        /// Window: 1h / 1d / 7d / 30d (humanized duration).
+        #[arg(long)]
+        period: String,
+        #[arg(long)]
+        limit_cents: i64,
+        /// alert | block | require_approval
+        #[arg(long)]
+        action: String,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        app: Option<String>,
+    },
+    /// Remove a cap by id.
+    Rm { id: String },
 }
 
 #[derive(clap::Subcommand, Debug, PartialEq)]
