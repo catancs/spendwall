@@ -92,6 +92,63 @@ async fn list_recent_detections_newest_first() {
 }
 
 #[tokio::test]
+async fn period_series_buckets_by_hour() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+
+    // Two successful events one hour apart, plus a second in the later hour.
+    // Use the writer helper (real column shape) and override only the timestamp.
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+    for (ts, cents) in [
+        ("2026-06-17T10:15:00Z", 100i64),
+        ("2026-06-17T11:05:00Z", 30),
+        ("2026-06-17T11:45:00Z", 70),
+    ] {
+        let mut e = wt::sample_event("a1", cents);
+        e.spend.ts = ts.parse().unwrap();
+        h.send(e);
+    }
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let pts = q.period_series(Utc::now() - Duration::days(3650)).await.unwrap();
+    assert_eq!(pts.len(), 2, "two distinct hour buckets");
+    assert_eq!(pts[0].bucket, "2026-06-17T10:00:00Z"); // ascending
+    assert_eq!(pts[0].cost_cents, 100);
+    assert_eq!(pts[1].bucket, "2026-06-17T11:00:00Z");
+    assert_eq!(pts[1].cost_cents, 100); // 30 + 70
+}
+
+#[tokio::test]
+async fn per_app_breakdown_groups_by_label() {
+    use spendwall_core::PeerInfo;
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    let mut claude = wt::sample_event("a", 100);
+    claude.peer = Some(PeerInfo { pid: 1, uid: 501, exe_path: None, app_label: Some("claude-code".into()) });
+    h.send(claude);
+    let mut cursor = wt::sample_event("a", 40);
+    cursor.peer = Some(PeerInfo { pid: 2, uid: 501, exe_path: None, app_label: Some("cursor".into()) });
+    h.send(cursor);
+    h.send(wt::sample_event("a", 7)); // peer: None -> "(anonymous)"
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.per_app(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let by: std::collections::HashMap<_, _> =
+        rows.iter().map(|r| (r.app.as_str(), r.cost_cents)).collect();
+    assert_eq!(by.get("claude-code"), Some(&100));
+    assert_eq!(by.get("cursor"), Some(&40));
+    assert_eq!(by.get("(anonymous)"), Some(&7));
+}
+
+#[tokio::test]
 async fn tag_filter_finds_matching_customer() {
     let dir = tempdir().unwrap();
     let pool = open_pool(&dir.path().join("a.db")).await.unwrap();

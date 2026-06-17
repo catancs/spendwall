@@ -23,6 +23,14 @@ pub struct PerAppRow {
     pub cost_cents: i64,
 }
 
+/// One hourly bucket of the spend-over-time chart: RFC3339 hour start (UTC,
+/// `…THH:00:00Z`) + summed actual cost of successful spends in that hour.
+#[derive(Debug, Serialize)]
+pub struct SeriesPoint {
+    pub bucket: String,
+    pub cost_cents: i64,
+}
+
 impl AuditQuery {
     pub fn new(pool: AuditPool) -> Self {
         Self { pool }
@@ -80,6 +88,22 @@ impl AuditQuery {
                 cost_cents: c,
             })
             .collect())
+    }
+
+    /// Successful spend grouped into hourly buckets since `since`, ascending.
+    /// Buckets with no spend are simply absent (the UI renders gaps as zero).
+    pub async fn period_series(&self, since: DateTime<Utc>) -> Result<Vec<SeriesPoint>, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT strftime('%Y-%m-%dT%H:00:00Z', ts) AS bucket,
+                    COALESCE(SUM(actual_cost_cents),0) AS c
+             FROM spend_events
+             WHERE ts >= ? AND outcome = 'success'
+             GROUP BY bucket ORDER BY bucket ASC",
+        )
+        .bind(since.to_rfc3339())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(bucket, c)| SeriesPoint { bucket, cost_cents: c }).collect())
     }
 }
 
