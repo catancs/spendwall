@@ -12,6 +12,7 @@ spendwall-config = { path = "../config" }
 serde      = { workspace = true }
 serde_json = { workspace = true }
 toml       = { workspace = true }
+toml_edit  = "0.22"
 notify-debouncer-full = { workspace = true }
 tokio      = { workspace = true }
 tokio-util = { workspace = true }

@@ -1,6 +1,7 @@
 pub mod actor;
 pub mod caps_file;
 pub mod caps_watcher;
+pub mod caps_write;
 pub mod counter;
 pub mod evaluate;
 pub mod kill_switch;
@@ -17,6 +18,8 @@ pub use types::{Cap, Period, PolicyError, PolicyState, SerializableCap, Serializ
 mod actor_tests;
 #[cfg(test)]
 mod caps_file_tests;
+#[cfg(test)]
+mod caps_write_tests;
 #[cfg(test)]
 mod counter_tests;
 #[cfg(test)]
