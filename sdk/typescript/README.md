@@ -36,23 +36,27 @@ const out = await openai.chat.completions.create({
 
 ## Daemon lifecycle
 
-The client can manage the daemon for you:
+Zero-install by default: the client lazily auto-spawns the daemon on the first
+call if none is running, and the daemon self-initializes its data dir — nothing
+to set up.
 
 ```ts
-import { ensureDaemon } from "@spendwall/client";
+import { SpendwallClient, ensureDaemon } from "@spendwall/client";
 
-// Reuse a healthy daemon, or spawn one (finds the binary via
-// SPENDWALL_DAEMON_BIN or PATH) and wait for it to become healthy.
-await ensureDaemon({ autoSpawn: true });
+// Just use it — the daemon is spawned + self-initialized on the first call.
+const client = new SpendwallClient();
 
-// Or lazily: spawn on the first connection failure.
-const client = new SpendwallClient({ autoSpawn: true }); // or SPENDWALL_AUTOSPAWN=1
+// Or manage it explicitly: reuse a healthy daemon, or spawn one (binary via
+// SPENDWALL_DAEMON_BIN, the bundled @spendwall/daemon-* package, or PATH).
+await ensureDaemon();
 ```
 
-Without `autoSpawn`, a down daemon fails open in `observe`/`advisory` modes and
-raises `DaemonNotRunningError` ("run `spendwall start`") in `enforce` mode.
+Opt out of auto-spawn with `SPENDWALL_AUTOSPAWN=0` (or `new SpendwallClient({ autoSpawn: false })`).
+With it disabled, a down daemon fails open in `observe`/`advisory` modes and
+raises `DaemonNotRunningError` in `enforce` mode.
 
-`~/.spendwall/auth.toml` is machine-managed by `spendwall init` — don't edit it.
+`~/.spendwall/auth.toml` is machine-managed — the daemon self-generates its
+bearer token on first run; don't edit it.
 
 ## Modes
 

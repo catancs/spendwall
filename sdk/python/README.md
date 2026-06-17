@@ -12,20 +12,26 @@ client = SpendwallClient()
 
 ## Daemon lifecycle
 
+Zero-install by default: the client lazily auto-spawns the daemon on the first
+call if none is running, and the daemon self-initializes its data dir.
+
 ```python
 from spendwall import ensure_daemon, SpendwallClient
 
-# Reuse a healthy daemon, or spawn one (binary via SPENDWALL_DAEMON_BIN or PATH).
-ensure_daemon(auto_spawn=True)
+# Just use it — the daemon is spawned + self-initialized on the first call.
+client = SpendwallClient()
 
-# Or lazily: spawn on the first connection failure.
-client = SpendwallClient(auto_spawn=True)  # or SPENDWALL_AUTOSPAWN=1
+# Or manage it explicitly: reuse a healthy daemon, or spawn one (binary via
+# SPENDWALL_DAEMON_BIN, the bundled wheel, or PATH).
+ensure_daemon()
 ```
 
-Without auto-spawn, a down daemon fails open in observe/advisory modes and
-raises `DaemonNotRunningError` ("run `spendwall start`") in enforce mode.
+Opt out of auto-spawn with `SPENDWALL_AUTOSPAWN=0` (or `SpendwallClient(auto_spawn=False)`).
+With it disabled, a down daemon fails open in observe/advisory modes and
+raises `DaemonNotRunningError` in enforce mode.
 
-`~/.spendwall/auth.toml` is machine-managed by `spendwall init` — don't edit it.
+`~/.spendwall/auth.toml` is machine-managed — the daemon self-generates its
+bearer token on first run; don't edit it.
 
 ## Provider wrappers
 
