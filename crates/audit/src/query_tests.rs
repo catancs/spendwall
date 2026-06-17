@@ -100,11 +100,9 @@ async fn period_series_buckets_by_hour() {
     // Two successful events one hour apart, plus a second in the later hour.
     // Use the writer helper (real column shape) and override only the timestamp.
     let (w, h) = AuditWriter::spawn(pool.clone(), 64);
-    for (ts, cents) in [
-        ("2026-06-17T10:15:00Z", 100i64),
-        ("2026-06-17T11:05:00Z", 30),
-        ("2026-06-17T11:45:00Z", 70),
-    ] {
+    for (ts, cents) in
+        [("2026-06-17T10:15:00Z", 100i64), ("2026-06-17T11:05:00Z", 30), ("2026-06-17T11:45:00Z", 70)]
+    {
         let mut e = wt::sample_event("a1", cents);
         e.spend.ts = ts.parse().unwrap();
         h.send(e);
@@ -141,8 +139,7 @@ async fn per_app_breakdown_groups_by_label() {
 
     let q = AuditQuery::new(pool);
     let rows = q.per_app(Utc::now() - Duration::hours(1), 10).await.unwrap();
-    let by: std::collections::HashMap<_, _> =
-        rows.iter().map(|r| (r.app.as_str(), r.cost_cents)).collect();
+    let by: std::collections::HashMap<_, _> = rows.iter().map(|r| (r.app.as_str(), r.cost_cents)).collect();
     assert_eq!(by.get("claude-code"), Some(&100));
     assert_eq!(by.get("cursor"), Some(&40));
     assert_eq!(by.get("(anonymous)"), Some(&7));

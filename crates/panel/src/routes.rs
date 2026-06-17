@@ -34,6 +34,17 @@ pub async fn recent_non_allowed(State(s): State<AppState>, Query(q): Query<Since
     Json(json!({ "rows": rows }))
 }
 
+pub async fn per_app(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    let limit = q.limit.unwrap_or(50);
+    let rows = s.audit.per_app(since_from(&q), limit).await.unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
+pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    let rows = s.audit.period_series(since_from(&q)).await.unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
 /// Body for `POST /api/kill_switch`.
 ///
 /// `scope` is either `"global"` or `"agent:<agent_id>"`.

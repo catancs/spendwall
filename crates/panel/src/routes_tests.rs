@@ -27,6 +27,26 @@ async fn per_agent_returns_empty_array_on_empty_db() {
     assert!(json["rows"].as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn per_app_returns_empty_array_on_empty_db() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/per_app?since_minutes=60&limit=10").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert!(json["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn series_returns_empty_array_on_empty_db() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/series?since_minutes=1440").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert!(json["rows"].as_array().unwrap().is_empty());
+}
+
 /// Helper: build a router + TestServer and return the issued CSRF token.
 async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     let app = build_router(state);
