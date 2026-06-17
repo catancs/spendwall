@@ -95,6 +95,11 @@ pub async fn post_kill_switch(State(s): State<AppState>, Json(body): Json<KillSw
             }
         };
         if body.on {
+            // Ensure a token entry exists before cancelling so a stop sticks for an
+            // agent the policy engine hasn't evaluated yet (e.g. stopped pre-emptively
+            // from the panel). `cancel` only acts on an existing entry; `token_for`
+            // creates one, and a later request reuses the now-cancelled token.
+            s.kill_switch.token_for(&agent);
             s.kill_switch.cancel(&agent, body.reason.clone());
         } else {
             s.kill_switch.release(&agent);

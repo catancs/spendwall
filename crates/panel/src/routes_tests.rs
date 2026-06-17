@@ -63,6 +63,26 @@ async fn kill_switch_get_reports_state() {
     assert!(agents.iter().any(|a| a["agent_id"] == "zed" && a["stopped"] == true));
 }
 
+#[tokio::test]
+async fn kill_switch__stop_unseen_agent_sticks() {
+    // An agent the policy engine never evaluated has no token entry; stopping it
+    // from the panel must still register (create-then-cancel), so GET reports it.
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+    server
+        .post("/api/kill_switch")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({"scope": "agent:never-seen", "on": true, "reason": "x"}))
+        .await
+        .assert_status_ok();
+    let resp = server.get("/api/kill_switch").await;
+    let json = resp.json::<serde_json::Value>();
+    assert!(
+        json["agents"].as_array().unwrap().iter().any(|a| a["agent_id"] == "never-seen"),
+        "stopped unseen agent should appear in state, got {json}"
+    );
+}
+
 /// Helper: build a router + TestServer and return the issued CSRF token.
 async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     let app = build_router(state);
