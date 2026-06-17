@@ -1,30 +1,86 @@
 import { useEffect, useState } from "react";
-import { fetchAuthCheck, fetchPeriodTotal } from "./api";
+import {
+  fetchAuthCheck,
+  fetchPeriodTotal,
+  fetchRecent,
+  fetchAnomalies,
+  fetchApprovals,
+} from "./api";
+import { connectEvents } from "./ws";
 import { Spend } from "./Spend";
 import { Approvals } from "./Approvals";
 import { Activity } from "./Activity";
 import { Anomalies } from "./Anomalies";
 
+function usd(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+interface Kpis {
+  total24h: number;
+  pending: number;
+  blocked24h: number;
+  anomalies: number;
+}
+
 export function App() {
   const [mode, setMode] = useState<string>("loading");
-  const [total, setTotal] = useState<number>(0);
+  const [k, setK] = useState<Kpis>({ total24h: 0, pending: 0, blocked24h: 0, anomalies: 0 });
+
+  const refresh = () => {
+    fetchPeriodTotal(1440).then((total24h) => setK((p) => ({ ...p, total24h })));
+    fetchApprovals().then(({ rows }) => setK((p) => ({ ...p, pending: rows.length })));
+    fetchRecent(1440).then((rows) =>
+      setK((p) => ({ ...p, blocked24h: rows.filter((r) => r.decision === "blocked").length })),
+    );
+    fetchAnomalies().then((rows) => setK((p) => ({ ...p, anomalies: rows.length })));
+  };
 
   useEffect(() => {
     fetchAuthCheck().then(({ mode }) => setMode(mode));
-    fetchPeriodTotal(60).then(setTotal);
+    refresh();
+    const disconnect = connectEvents(() => refresh());
+    return disconnect;
   }, []);
 
-  if (mode === "loading") return <div>Loading…</div>;
+  if (mode === "loading") return <div className="app">Loading…</div>;
 
   return (
-    <div style={{ fontFamily: "system-ui", padding: 24 }}>
-      <h1>Spendwall</h1>
-      <p>
-        Auth mode: <strong>{mode}</strong>
-      </p>
-      <p>
-        Last 60 minutes: <strong>${(total / 100).toFixed(2)}</strong>
-      </p>
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" />
+          <h1>Spendwall</h1>
+        </div>
+        <span className="status-pill">
+          <span className="status-dot" />
+          live · {mode} mode
+        </span>
+      </header>
+
+      <section className="kpis">
+        <div className="kpi">
+          <div className="kpi-label">Spend · 24h</div>
+          <div className="kpi-value">{usd(k.total24h)}</div>
+          <div className="kpi-sub">across all agents</div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Pending approvals</div>
+          <div className={"kpi-value" + (k.pending > 0 ? " accent" : "")}>{k.pending}</div>
+          <div className="kpi-sub">awaiting a decision</div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Blocked · 24h</div>
+          <div className={"kpi-value" + (k.blocked24h > 0 ? " warn" : "")}>{k.blocked24h}</div>
+          <div className="kpi-sub">spends stopped by a cap</div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">Anomalies</div>
+          <div className={"kpi-value" + (k.anomalies > 0 ? " bad" : "")}>{k.anomalies}</div>
+          <div className="kpi-sub">detected spend spikes</div>
+        </div>
+      </section>
+
       <Spend />
       <Approvals />
       <Activity />

@@ -8,13 +8,14 @@ function usd(cents: number | null): string {
 
 function shortTime(ts: string): string {
   const ms = Date.parse(ts);
-  return Number.isNaN(ms) ? ts : new Date(ms).toLocaleString();
+  return Number.isNaN(ms) ? ts : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-const DECISION_COLOR: Record<string, string> = {
-  blocked: "#cf222e",
-  require_approval: "#b35900",
-};
+function decisionBadge(decision: string) {
+  const cls =
+    decision === "blocked" ? "badge badge-bad" : decision === "require_approval" ? "badge badge-warn" : "badge badge-neutral";
+  return <span className={cls}>{decision.replace("_", " ")}</span>;
+}
 
 export function Activity() {
   const [rows, setRows] = useState<SpendEventRow[]>([]);
@@ -32,36 +33,40 @@ export function Activity() {
   }, []);
 
   return (
-    <section style={{ marginTop: 24 }}>
-      <h2>Gated activity{rows.length > 0 ? ` (${rows.length})` : ""}</h2>
+    <div className="card flush">
+      <div className="card-h">
+        <h2>
+          Gated activity
+          {rows.length > 0 && <span className="count">{rows.length}</span>}
+        </h2>
+        <span className="meta">blocked &amp; approval-gated · last 24h</span>
+      </div>
       {rows.length === 0 ? (
-        <p style={{ color: "#666" }}>No blocked or approval-gated spends.</p>
+        <p className="empty">No blocked or approval-gated spends.</p>
       ) : (
-        <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <table className="table">
           <thead>
-            <tr style={{ textAlign: "left", borderBottom: "1px solid #ddd" }}>
-              <th style={{ padding: "6px 8px" }}>Time</th>
-              <th style={{ padding: "6px 8px" }}>Agent</th>
-              <th style={{ padding: "6px 8px" }}>Provider</th>
-              <th style={{ padding: "6px 8px" }}>Decision</th>
-              <th style={{ padding: "6px 8px", textAlign: "right" }}>Est.</th>
+            <tr>
+              <th>Time</th>
+              <th>Agent</th>
+              <th>Provider</th>
+              <th>Decision</th>
+              <th className="num">Est.</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} style={{ borderBottom: "1px solid #f0f0f0" }}>
-                <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>{shortTime(r.ts)}</td>
-                <td style={{ padding: "6px 8px" }}>{r.agent_id}</td>
-                <td style={{ padding: "6px 8px" }}>{r.provider}</td>
-                <td style={{ padding: "6px 8px", color: DECISION_COLOR[r.decision] ?? "#444", fontWeight: 600 }}>
-                  {r.decision}
-                </td>
-                <td style={{ padding: "6px 8px", textAlign: "right" }}>{usd(r.estimated_cost_cents)}</td>
+              <tr key={r.id}>
+                <td className="muted nowrap">{shortTime(r.ts)}</td>
+                <td>{r.agent_id}</td>
+                <td className="muted">{r.provider}</td>
+                <td>{decisionBadge(r.decision)}</td>
+                <td className="num">{usd(r.estimated_cost_cents)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-    </section>
+    </div>
   );
 }

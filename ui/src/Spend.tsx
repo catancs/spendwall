@@ -13,56 +13,74 @@ function usd(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-/** Hourly spend as inline SVG bars — no chart library. Empty data renders nothing. */
+/** Hourly spend as an inline-SVG gradient bar chart — no chart library. */
 function SpendChart({ points }: { points: SeriesPoint[] }) {
-  if (points.length === 0) return <p style={{ color: "#666" }}>No spend in the last 24 hours.</p>;
-  const w = 640;
-  const h = 120;
-  const gap = 2;
+  if (points.length === 0) return <p className="empty">No spend in the last 24 hours.</p>;
+  const w = 1000;
+  const h = 180;
+  const pad = 18;
+  const gap = 6;
   const max = Math.max(...points.map((p) => p.cost_cents), 1);
-  const barW = Math.max(1, (w - gap * (points.length - 1)) / points.length);
+  const barW = Math.max(2, (w - gap * (points.length - 1)) / points.length);
   return (
-    <svg width="100%" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Hourly spend">
+    <svg className="chart" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Hourly spend, last 24 hours">
+      <defs>
+        <linearGradient id="barFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#7cb0ff" />
+          <stop offset="100%" stopColor="#4f7fe0" />
+        </linearGradient>
+      </defs>
+      <line className="chart-base" x1="0" y1={h - pad} x2={w} y2={h - pad} />
       {points.map((p, i) => {
-        const bh = (p.cost_cents / max) * (h - 16);
+        const bh = Math.max(2, (p.cost_cents / max) * (h - pad * 2));
+        const x = i * (barW + gap);
+        const y = h - pad - bh;
         const hour = p.bucket.slice(11, 13);
         return (
-          <rect key={p.bucket} x={i * (barW + gap)} y={h - bh} width={barW} height={bh} fill="#1f6feb">
-            <title>{`${hour}:00 — ${usd(p.cost_cents)}`}</title>
-          </rect>
+          <g key={p.bucket}>
+            <rect className="bar" x={x} y={y} width={barW} height={bh} rx={3} fill="url(#barFill)">
+              <title>{`${hour}:00 — ${usd(p.cost_cents)}`}</title>
+            </rect>
+            {i % 4 === 0 && (
+              <text className="chart-axis" x={x + barW / 2} y={h - 4} textAnchor="middle">
+                {hour}
+              </text>
+            )}
+          </g>
         );
       })}
     </svg>
   );
 }
 
-function BreakdownTable({
-  title,
+function Breakdown({
   label,
   rows,
 }: {
-  title: string;
   label: string;
   rows: { name: string; cost_cents: number }[];
 }) {
+  const total = rows.reduce((s, r) => s + r.cost_cents, 0) || 1;
   return (
-    <div style={{ flex: 1, minWidth: 240 }}>
-      <h3 style={{ marginBottom: 8 }}>{title}</h3>
+    <div className="card flush">
+      <div className="card-h">
+        <h2>{label}</h2>
+        <span className="meta">last 60 min</span>
+      </div>
       {rows.length === 0 ? (
-        <p style={{ color: "#666" }}>No spend yet.</p>
+        <p className="empty">No spend yet.</p>
       ) : (
-        <table style={{ borderCollapse: "collapse", width: "100%" }}>
-          <thead>
-            <tr style={{ textAlign: "left", borderBottom: "1px solid #ddd" }}>
-              <th style={{ padding: "6px 8px" }}>{label}</th>
-              <th style={{ padding: "6px 8px", textAlign: "right" }}>Spend</th>
-            </tr>
-          </thead>
+        <table className="table">
           <tbody>
             {rows.map((r) => (
-              <tr key={r.name} style={{ borderBottom: "1px solid #f0f0f0" }}>
-                <td style={{ padding: "6px 8px" }}>{r.name}</td>
-                <td style={{ padding: "6px 8px", textAlign: "right" }}>{usd(r.cost_cents)}</td>
+              <tr key={r.name}>
+                <td>{r.name}</td>
+                <td className="muted num" style={{ width: 64 }}>
+                  {Math.round((r.cost_cents / total) * 100)}%
+                </td>
+                <td className="num" style={{ width: 88 }}>
+                  {usd(r.cost_cents)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -99,21 +117,18 @@ export function Spend() {
   }, []);
 
   return (
-    <section style={{ marginTop: 24 }}>
-      <h2>Spend over time (24h)</h2>
-      <SpendChart points={series} />
-      <div style={{ display: "flex", gap: 24, marginTop: 16, flexWrap: "wrap" }}>
-        <BreakdownTable
-          title="By agent (60m)"
-          label="Agent"
-          rows={agents.map((a) => ({ name: a.agent_id, cost_cents: a.cost_cents }))}
-        />
-        <BreakdownTable
-          title="By app (60m)"
-          label="App"
-          rows={apps.map((a) => ({ name: a.app, cost_cents: a.cost_cents }))}
-        />
+    <>
+      <div className="card">
+        <div className="card-h">
+          <h2>Spend over time</h2>
+          <span className="meta">hourly · last 24h</span>
+        </div>
+        <SpendChart points={series} />
       </div>
-    </section>
+      <div className="grid-2">
+        <Breakdown label="By agent" rows={agents.map((a) => ({ name: a.agent_id, cost_cents: a.cost_cents }))} />
+        <Breakdown label="By app" rows={apps.map((a) => ({ name: a.app, cost_cents: a.cost_cents }))} />
+      </div>
+    </>
   );
 }

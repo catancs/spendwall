@@ -7,16 +7,14 @@ function usd(cents: number): string {
 }
 
 function shortTime(ts: string): string {
-  // Render the wire RFC3339 timestamp in the viewer's locale; fall back to the
-  // raw string if it doesn't parse so we never show "Invalid Date".
   const ms = Date.parse(ts);
-  return Number.isNaN(ms) ? ts : new Date(ms).toLocaleString();
+  return Number.isNaN(ms) ? ts : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-const SEVERITY_COLOR: Record<Detection["severity"], string> = {
-  info: "#1a7f37",
-  warning: "#b35900",
-  critical: "#cf222e",
+const SEVERITY_CLASS: Record<Detection["severity"], string> = {
+  info: "badge badge-info",
+  warning: "badge badge-warn",
+  critical: "badge badge-bad",
 };
 
 export function Anomalies() {
@@ -29,55 +27,50 @@ export function Anomalies() {
   useEffect(() => {
     refresh();
     const disconnect = connectEvents((ev) => {
-      // The WS frame carries only agent_id/anomaly_kind/severity, not the full
-      // detection row (observed_cents, message, ts). Refetch on each live event
-      // so the list reflects the newest persisted rows, newest first.
-      if (ev.kind === "anomaly_detected") {
-        refresh();
-      }
+      if (ev.kind === "anomaly_detected") refresh();
     });
     return disconnect;
   }, []);
 
   return (
-    <section style={{ marginTop: 24 }}>
-      <h2>Recent anomalies{rows.length > 0 ? ` (${rows.length})` : ""}</h2>
+    <div className="card flush">
+      <div className="card-h">
+        <h2>
+          Anomalies
+          {rows.length > 0 && <span className="count">{rows.length}</span>}
+        </h2>
+        <span className="meta">statistical spend spikes</span>
+      </div>
       {rows.length === 0 ? (
-        <p style={{ color: "#666" }}>No anomalies detected.</p>
+        <p className="empty">No anomalies detected.</p>
       ) : (
-        <table style={{ borderCollapse: "collapse", width: "100%" }}>
+        <table className="table">
           <thead>
-            <tr style={{ textAlign: "left", borderBottom: "1px solid #ddd" }}>
-              <th style={{ padding: "6px 8px" }}>Time</th>
-              <th style={{ padding: "6px 8px" }}>Agent</th>
-              <th style={{ padding: "6px 8px" }}>Kind</th>
-              <th style={{ padding: "6px 8px" }}>Severity</th>
-              <th style={{ padding: "6px 8px", textAlign: "right" }}>Observed</th>
-              <th style={{ padding: "6px 8px" }}>Detail</th>
+            <tr>
+              <th>Time</th>
+              <th>Agent</th>
+              <th>Kind</th>
+              <th>Severity</th>
+              <th className="num">Observed</th>
+              <th>Detail</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} style={{ borderBottom: "1px solid #f0f0f0" }}>
-                <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>{shortTime(r.ts)}</td>
-                <td style={{ padding: "6px 8px" }}>{r.agent_id}</td>
-                <td style={{ padding: "6px 8px" }}>{r.kind}</td>
-                <td
-                  style={{
-                    padding: "6px 8px",
-                    color: SEVERITY_COLOR[r.severity],
-                    fontWeight: 600,
-                  }}
-                >
-                  {r.severity}
+              <tr key={r.id}>
+                <td className="muted nowrap">{shortTime(r.ts)}</td>
+                <td>{r.agent_id}</td>
+                <td className="muted">{r.kind.replace("_", " ")}</td>
+                <td>
+                  <span className={SEVERITY_CLASS[r.severity]}>{r.severity}</span>
                 </td>
-                <td style={{ padding: "6px 8px", textAlign: "right" }}>{usd(r.observed_cents)}</td>
-                <td style={{ padding: "6px 8px", color: "#444" }}>{r.message}</td>
+                <td className="num">{usd(r.observed_cents)}</td>
+                <td className="muted">{r.message}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-    </section>
+    </div>
   );
 }
