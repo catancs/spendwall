@@ -58,6 +58,15 @@ raises `DaemonNotRunningError` in `enforce` mode.
 `~/.spendwall/auth.toml` is machine-managed — the daemon self-generates its
 bearer token on first run; don't edit it.
 
+### Compatibility window
+
+The SDK checks the daemon's version from `/v1/about` on first use and refuses a
+daemon whose SemVer **major** is more than 2 away from the SDK's (in either
+direction) — raising `SpendwallVersionMismatch`, which fail-open clients
+(`observe`/`advisory`) swallow and `enforce` surfaces. If the daemon advertises a
+deprecation notice, the SDK emits a non-fatal warning. (Pre-1.0 every version is
+major 0, so the window is always satisfied today.)
+
 ## Modes
 
 - `observe` (default): record-only.

@@ -49,7 +49,10 @@ the product's whole point. So the packaging answer is **"hide the daemon," not
    to detect a healthy daemon and check compatibility before reusing or spawning.
 5. **Path-versioned UDS API + compatibility window.** `/v1/...` stays stable;
    honor the 2-major-version SDK↔daemon window so an npm-installed SDK can manage
-   a daemon it didn't ship with.
+   a daemon it didn't ship with. *(Enforced: both SDKs reject a daemon whose
+   SemVer major is >2 from the SDK's via `/v1/about`, and surface the daemon's
+   `deprecation` notice — `sdk/*/…/version.*`. Inert while both sides are 0.x;
+   begins enforcing at 1.0.)*
 6. **Cross-platform, prebuilt-binary-friendly daemon.** Keep the daemon a single
    statically-linkable binary (the distroless build already proves this) and
    `cargo-dist`-friendly. Avoid dependencies that break cross-compilation or
