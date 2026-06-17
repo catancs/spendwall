@@ -123,6 +123,27 @@ export function fetchRecent(sinceMinutes: number): Promise<SpendEventRow[]> {
   return fetchRows<SpendEventRow>(`/api/spend/recent?since_minutes=${sinceMinutes}`);
 }
 
+export interface KillSwitchState {
+  global: boolean;
+  agents: { agent_id: string; stopped: boolean }[];
+}
+
+export async function fetchKillSwitch(): Promise<KillSwitchState> {
+  const r = await fetch("/api/kill_switch");
+  const j = await r.json();
+  return { global: !!j.global, agents: j.agents ?? [] };
+}
+
+export async function postKillSwitch(scope: string, on: boolean, reason = ""): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/kill_switch", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ scope, on, reason }),
+  });
+  if (!r.ok) throw new Error(`kill_switch failed: ${r.status}`);
+}
+
 export async function resolveApproval(
   id: string,
   action: "granted" | "denied",
