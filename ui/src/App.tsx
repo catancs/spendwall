@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchAuthCheck, fetchPeriodTotal } from "./api";
+import { Spend } from "./Spend";
 import { Approvals } from "./Approvals";
+import { Activity } from "./Activity";
 import { Anomalies } from "./Anomalies";
 
 export function App() {
@@ -23,7 +25,9 @@ export function App() {
       <p>
         Last 60 minutes: <strong>${(total / 100).toFixed(2)}</strong>
       </p>
+      <Spend />
       <Approvals />
+      <Activity />
       <Anomalies />
     </div>
   );
