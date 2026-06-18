@@ -48,6 +48,22 @@ async fn series_returns_empty_array_on_empty_db() {
 }
 
 #[tokio::test]
+async fn spend_events_returns_empty_array_on_empty_db() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    // Plain window, then with filters present — both 200 with an empty list.
+    for path in [
+        "/api/spend/events?since_minutes=60",
+        "/api/spend/events?since_minutes=60&agent=a&app=b&tag_key=customer_id&tag_value=acme",
+    ] {
+        let resp = server.get(path).await;
+        resp.assert_status_ok();
+        let json = resp.json::<serde_json::Value>();
+        assert!(json["rows"].as_array().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn kill_switch_get_reports_state() {
     let state = AppState::for_test().await;
     let agent = spendwall_core::AgentId::parse("zed").unwrap();

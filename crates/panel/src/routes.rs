@@ -45,6 +45,37 @@ pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> J
     Json(json!({ "rows": rows }))
 }
 
+#[derive(Deserialize)]
+pub struct EventsQuery {
+    pub since_minutes: Option<i64>,
+    pub limit: Option<i64>,
+    pub agent: Option<String>,
+    pub app: Option<String>,
+    pub tag_key: Option<String>,
+    pub tag_value: Option<String>,
+}
+
+/// `GET /api/spend/events` — per-request rows narrowed by any combination of
+/// agent / app / tag over the time window. Powers the Usage drill-down. An
+/// absent filter is not applied; no filters means "everything since".
+pub async fn spend_events(State(s): State<AppState>, Query(q): Query<EventsQuery>) -> Json<Value> {
+    let since = Utc::now() - Duration::minutes(q.since_minutes.unwrap_or(60));
+    let limit = q.limit.unwrap_or(200);
+    let rows = s
+        .audit
+        .events_filtered(
+            since,
+            q.agent.as_deref(),
+            q.app.as_deref(),
+            q.tag_key.as_deref(),
+            q.tag_value.as_deref(),
+            limit,
+        )
+        .await
+        .unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
 /// `GET /api/caps` — the caps currently configured in caps.toml.
 pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
     let caps = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)

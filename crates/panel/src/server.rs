@@ -19,6 +19,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/spend/recent", get(crate::routes::recent_non_allowed))
         .route("/api/spend/per_app", get(crate::routes::per_app))
         .route("/api/spend/series", get(crate::routes::series))
+        .route("/api/spend/events", get(crate::routes::spend_events))
         .route("/api/approvals", get(crate::approvals::get_approvals))
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
         .route("/api/anomalies", get(crate::anomalies::get_anomalies))
