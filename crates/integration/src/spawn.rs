@@ -89,6 +89,8 @@ impl TestDaemon {
             caps_path: Arc::new(
                 std::env::temp_dir().join(format!("sw-int-caps-{}.toml", std::process::id())),
             ),
+            config_path: Arc::new(dir.path().join("config.toml")),
+            labels_path: Arc::new(dir.path().join("labels.toml")),
             users: UserStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
