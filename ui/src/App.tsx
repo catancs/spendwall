@@ -14,6 +14,7 @@ import { Usage } from "./Usage";
 import { Approvals } from "./Approvals";
 import { Activity } from "./Activity";
 import { Anomalies } from "./Anomalies";
+import { Settings } from "./Settings";
 
 function usd(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
@@ -91,6 +92,7 @@ export function App() {
       <Approvals />
       <Activity />
       <Anomalies />
+      <Settings />
     </div>
   );
 }

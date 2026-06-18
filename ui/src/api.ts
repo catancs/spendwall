@@ -217,3 +217,98 @@ export async function resolveApproval(
     throw new Error(`resolve failed: ${r.status}`);
   }
 }
+
+/* ---- Settings: alert channels --------------------------------------- */
+
+/** Non-secret view of the email channel as returned by GET /api/config/alerts.
+ *  Secrets are never returned — only the `has_smtp_pass` boolean. */
+export interface EmailView {
+  from: string;
+  to: string[];
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string | null;
+  has_smtp_pass: boolean;
+}
+
+/** GET /api/config/alerts shape. Slack webhook presence is a boolean only. */
+export interface AlertsView {
+  has_slack_webhook: boolean;
+  email: EmailView | null;
+}
+
+/** Email block for the PUT body. Omit `smtp_pass` to keep the existing one. */
+export interface EmailUpdate {
+  from: string;
+  to: string[];
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user?: string | null;
+  smtp_pass?: string;
+}
+
+/** PUT /api/config/alerts body. Omitted keys keep their existing value:
+ *  omit `slack_webhook` to keep the current webhook; omit `email` to keep
+ *  the current email channel. */
+export interface AlertsUpdate {
+  slack_webhook?: string;
+  email?: EmailUpdate;
+}
+
+export interface TestAlertResult {
+  ok: boolean;
+  detail: string;
+}
+
+export async function fetchAlerts(): Promise<AlertsView> {
+  const r = await fetch("/api/config/alerts");
+  const j = await r.json();
+  return { has_slack_webhook: !!j.has_slack_webhook, email: j.email ?? null };
+}
+
+export async function saveAlerts(update: AlertsUpdate): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/config/alerts", {
+    method: "PUT",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify(update),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail).catch(() => r.statusText);
+    throw new Error(detail || `save failed: ${r.status}`);
+  }
+}
+
+export async function testAlert(): Promise<TestAlertResult> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/alerts/test", {
+    method: "POST",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  const j = await r.json().catch(() => ({}));
+  return { ok: !!j.ok, detail: j.detail ?? (r.ok ? "" : `test failed: ${r.status}`) };
+}
+
+/* ---- Settings: app labels ------------------------------------------- */
+
+/** Flat map of exec-substring → display label. */
+export type LabelMap = Record<string, string>;
+
+export async function fetchLabels(): Promise<LabelMap> {
+  const r = await fetch("/api/labels");
+  const j = await r.json();
+  return (j.rows ?? {}) as LabelMap;
+}
+
+export async function saveLabels(map: LabelMap): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/labels", {
+    method: "PUT",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify(map),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail).catch(() => r.statusText);
+    throw new Error(detail || `save failed: ${r.status}`);
+  }
+}
