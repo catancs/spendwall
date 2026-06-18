@@ -165,3 +165,37 @@ async fn tag_filter_finds_matching_customer() {
         q.tag_filter("customer_id", "acme", chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
     assert_eq!(rows.len(), 1);
 }
+
+#[tokio::test]
+async fn events_filtered_combines_axes() {
+    use spendwall_core::PeerInfo;
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    let mut acme = wt::sample_event("support-bot", 10);
+    acme.spend.tags.insert("customer_id".into(), "acme".into());
+    h.send(acme);
+    h.send(wt::sample_event("support-bot", 5)); // same agent, no tag
+    let mut research = wt::sample_event("research-agent", 7);
+    research.peer = Some(PeerInfo { pid: 1, uid: 501, exe_path: None, app_label: Some("cursor".into()) });
+    h.send(research);
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let since = Utc::now() - Duration::hours(1);
+    // No filters: every event in the window.
+    assert_eq!(q.events_filtered(since, None, None, None, None, 100).await.unwrap().len(), 3);
+    // Agent axis.
+    assert_eq!(q.events_filtered(since, Some("support-bot"), None, None, None, 100).await.unwrap().len(), 2);
+    // App axis (peer_app).
+    assert_eq!(q.events_filtered(since, None, Some("cursor"), None, None, 100).await.unwrap().len(), 1);
+    // Agent AND tag combine to a single row.
+    let rows = q
+        .events_filtered(since, Some("support-bot"), None, Some("customer_id"), Some("acme"), 100)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+}

@@ -139,34 +139,70 @@ pub struct EventRow {
 // `type_complexity` lint and to give the column projection a name.
 type EventRowTuple = (String, String, String, String, String, i64, Option<i64>, String);
 
+/// Column projection shared by every event query (`recent_non_allowed`,
+/// `tag_filter`, `events_filtered`).
+const EVENT_COLS: &str =
+    "id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome";
+
+fn event_from_tuple(t: EventRowTuple) -> EventRow {
+    let (id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome) = t;
+    EventRow { id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome }
+}
+
 impl AuditQuery {
     pub async fn recent_non_allowed(
         &self,
         since: DateTime<Utc>,
         limit: i64,
     ) -> Result<Vec<EventRow>, sqlx::Error> {
-        let rows: Vec<EventRowTuple> = sqlx::query_as(
-            "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
-             FROM spend_events WHERE decision != 'allowed' AND ts >= ?
+        let rows: Vec<EventRowTuple> = sqlx::query_as(&format!(
+            "SELECT {EVENT_COLS} FROM spend_events WHERE decision != 'allowed' AND ts >= ?
              ORDER BY ts DESC LIMIT ?",
-        )
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, ts, agent_id, provider, decision, est, act, outcome)| EventRow {
-                id,
-                ts,
-                agent_id,
-                provider,
-                decision,
-                estimated_cost_cents: est,
-                actual_cost_cents: act,
-                outcome,
-            })
-            .collect())
+        Ok(rows.into_iter().map(event_from_tuple).collect())
+    }
+
+    /// Per-request events matching any combination of agent / app / tag, within
+    /// the time window, newest first. Filters that are `None` are not applied —
+    /// no filter means "all events since". Powers the panel's usage drill-down.
+    pub async fn events_filtered(
+        &self,
+        since: DateTime<Utc>,
+        agent: Option<&str>,
+        app: Option<&str>,
+        tag_key: Option<&str>,
+        tag_value: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<EventRow>, sqlx::Error> {
+        let mut sql = format!("SELECT {EVENT_COLS} FROM spend_events WHERE ts >= ?");
+        if agent.is_some() {
+            sql.push_str(" AND agent_id = ?");
+        }
+        if app.is_some() {
+            sql.push_str(" AND peer_app = ?");
+        }
+        let tag = tag_key.zip(tag_value);
+        if tag.is_some() {
+            sql.push_str(" AND json_extract(tags, ?) = ?");
+        }
+        sql.push_str(" ORDER BY ts DESC LIMIT ?");
+
+        let mut q = sqlx::query_as::<_, EventRowTuple>(&sql).bind(since.to_rfc3339());
+        if let Some(a) = agent {
+            q = q.bind(a.to_string());
+        }
+        if let Some(a) = app {
+            q = q.bind(a.to_string());
+        }
+        if let Some((k, v)) = tag {
+            q = q.bind(format!("$.{k}")).bind(v.to_string());
+        }
+        let rows = q.bind(limit).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(event_from_tuple).collect())
     }
 
     /// Recent anomaly detections, newest first. Read-only feed for the panel
@@ -191,29 +227,16 @@ impl AuditQuery {
         limit: i64,
     ) -> Result<Vec<EventRow>, sqlx::Error> {
         let path = format!("$.{key}");
-        let rows: Vec<EventRowTuple> = sqlx::query_as(
-            "SELECT id, ts, agent_id, provider, decision, estimated_cost_cents, actual_cost_cents, outcome
-             FROM spend_events WHERE json_extract(tags, ?) = ? AND ts >= ?
+        let rows: Vec<EventRowTuple> = sqlx::query_as(&format!(
+            "SELECT {EVENT_COLS} FROM spend_events WHERE json_extract(tags, ?) = ? AND ts >= ?
              ORDER BY ts DESC LIMIT ?",
-        )
+        ))
         .bind(&path)
         .bind(value)
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, ts, agent_id, provider, decision, est, act, outcome)| EventRow {
-                id,
-                ts,
-                agent_id,
-                provider,
-                decision,
-                estimated_cost_cents: est,
-                actual_cost_cents: act,
-                outcome,
-            })
-            .collect())
+        Ok(rows.into_iter().map(event_from_tuple).collect())
     }
 }
