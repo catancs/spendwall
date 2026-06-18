@@ -24,10 +24,12 @@ a *drop-in*, not a refactor.
 
 The daemon is **shared across all of a user's agents** (Claude Code via the
 proxy, custom Python/TS agents via the SDK, MCP agents) → **one panel, one
-ledger, one set of caps**. A pure in-process embed (napi-rs / PyO3) would be
-more "npm-pure" but throws away the unified cross-agent observability that is
-the product's whole point. So the packaging answer is **"hide the daemon," not
-"remove it."**
+ledger, one set of caps**. That panel is now a **full control plane** (caps,
+kill switch, usage investigation, alerts/labels), not a view-only dashboard, so
+"one panel" also means one place to operate the daemon — another reason the
+daemon stays. A pure in-process embed (napi-rs / PyO3) would be more "npm-pure"
+but throws away the unified cross-agent observability that is the product's
+whole point. So the packaging answer is **"hide the daemon," not "remove it."**
 
 ## Invariants every future sub-project MUST preserve
 

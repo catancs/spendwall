@@ -1,8 +1,10 @@
 # Spendwall Quickstart
 
 One daemon, every agent: caps, audit, and human-in-the-loop approvals for all
-your AI spend — local-first. Pick the integration path that matches your stack;
-they all share the same daemon, panel, and ledger.
+your AI spend — local-first. The panel is a full control plane (caps, kill
+switch, usage investigation, alerts/labels), not a view-only dashboard. Pick the
+integration path that matches your stack; they all share the same daemon, panel,
+and ledger.
 
 ## See it instantly (no setup)
 
@@ -33,6 +35,31 @@ spendwall caps --dir ~/.spendwall rm daily-anthropic
 
 `--action` is `alert`, `block`, or `require_approval`; scope is optional
 (`--provider/--agent/--model/--app`) — omit it for an org-wide cap.
+
+### Alert channels (Slack & email)
+
+Wire up where cap alerts and anomaly notices go from the panel's **Settings**
+card: a **Slack** webhook URL and/or **email** (SMTP host/port/from/to, with
+auth). Hit **Send test alert** to confirm delivery before you rely on it — a bad
+URL surfaces a clear failure instead of going silent. Secrets (the Slack webhook
+and the SMTP password) are never shown back; the panel displays `set` / `not
+set`, and you leave a secret blank to keep the existing one.
+
+These settings live in the `[alerts]` block of `config.toml`. The panel writes
+it via `PUT /api/config/alerts`, but the file stays hand-editable and the panel
+write is format-preserving (your comments survive). The daemon's `ConfigWatcher`
+**hot-reloads `config.toml`**, so edits — from the panel or by hand — take effect
+without a restart.
+
+### App labels (friendly names for execs)
+
+Map an exec-path substring to a display label so spend is attributed to a
+readable name instead of a raw binary path. Edit these from the panel's
+**Settings** card (backed by `PUT /api/labels`) or by hand.
+
+Labels live in `labels.toml`, which is **not** watched — unlike `config.toml`,
+changes (panel or hand-edit) take effect on the **next daemon restart**, not
+live. The panel write is format-preserving, and the file stays hand-editable.
 
 ## 0. Start
 
