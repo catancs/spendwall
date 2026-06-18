@@ -118,6 +118,169 @@ pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Re
     }
 }
 
+// ── alerts / labels / test-alert (SP4 T2) ────────────────────────────────────
+
+/// `GET /api/config/alerts` — the current `[alerts]` config, MASKED.
+///
+/// Security: secrets are NEVER echoed. The Slack webhook is reported as a
+/// presence bool `has_slack_webhook` (not the string, not any suffix); the
+/// email block returns every field EXCEPT `smtp_pass`, replaced by a presence
+/// bool `has_smtp_pass`. The UI uses these flags to render "set / not set"
+/// without ever receiving the secret.
+pub async fn get_alerts(State(s): State<AppState>) -> Json<Value> {
+    let alerts =
+        spendwall_config::Config::load_from_path(&s.config_path).map(|c| c.alerts).unwrap_or_default();
+    let email = alerts.email.as_ref().map(|e| {
+        json!({
+            "from": e.from,
+            "to": e.to,
+            "smtp_host": e.smtp_host,
+            "smtp_port": e.smtp_port,
+            "smtp_user": e.smtp_user,
+            "has_smtp_pass": e.smtp_pass.is_some(),
+        })
+    });
+    Json(json!({
+        "has_slack_webhook": alerts.slack_webhook.is_some(),
+        "email": email,
+    }))
+}
+
+/// `PUT /api/config/alerts` — update the `[alerts]` block of config.toml.
+///
+/// Secret-merge rule (security-critical): the UI never receives secrets, so it
+/// cannot re-send them. We load the CURRENT on-disk `AlertsConfig` first and,
+/// for `slack_webhook` and `email.smtp_pass`, KEEP the existing value when the
+/// incoming field is absent/null (omitted = keep), and overwrite only when the
+/// caller explicitly provides one. Non-secret email fields come from the body.
+/// This prevents a save-from-the-panel from blanking a secret it never saw.
+pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+    // Deserialize the incoming partial alerts payload in-handler so a bad body
+    // returns 400 + a usable detail instead of a generic 422.
+    let incoming: spendwall_config::AlertsConfig = match serde_json::from_value(body) {
+        Ok(a) => a,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_alerts", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    // Load current on-disk alerts to honor the omitted=keep rule for secrets.
+    let current =
+        spendwall_config::Config::load_from_path(&s.config_path).map(|c| c.alerts).unwrap_or_default();
+
+    let mut merged = incoming;
+    // Slack webhook: omitted (None) keeps the existing one.
+    if merged.slack_webhook.is_none() {
+        merged.slack_webhook = current.slack_webhook.clone();
+    }
+    // Email smtp_pass: only meaningful when the caller sends an email block.
+    if let Some(new_email) = merged.email.as_mut() {
+        if new_email.smtp_pass.is_none() {
+            // Carry over the existing password only if the previous config had
+            // an email block with one set.
+            new_email.smtp_pass = current.email.as_ref().and_then(|e| e.smtp_pass.clone());
+        }
+    }
+
+    match spendwall_config::config_write::set_alerts(&s.config_path, &merged) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(e) => {
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_alerts", "detail": e.to_string() })))
+                .into_response()
+        }
+    }
+}
+
+/// `GET /api/labels` — the exec-substring → label overrides from labels.toml.
+/// Absent file ⇒ empty map. The map is returned under the `rows` key (mirrors
+/// the other table endpoints; Task 3's UI consumes `rows`).
+pub async fn get_labels(State(s): State<AppState>) -> Json<Value> {
+    let map: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&*s.labels_path)
+        .ok()
+        .and_then(|body| toml::from_str(&body).ok())
+        .unwrap_or_default();
+    Json(json!({ "rows": map }))
+}
+
+/// `PUT /api/labels` — replace labels.toml with the posted flat string map.
+pub async fn put_labels(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+    let map: std::collections::BTreeMap<String, String> = match serde_json::from_value(body) {
+        Ok(m) => m,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_labels", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    match spendwall_config::config_write::set_labels(&s.labels_path, &map) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(e) => {
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_labels", "detail": e.to_string() })))
+                .into_response()
+        }
+    }
+}
+
+/// `POST /api/alerts/test` — deliver a fixed "Spendwall test alert" through the
+/// currently-configured channel (Slack preferred, else email). Returns
+/// `{ ok, detail }`. If no channel is configured we return `200 { ok:false }`
+/// (a missing channel is a normal "not set up yet" state, not a server error).
+pub async fn post_test_alert(State(s): State<AppState>) -> Response {
+    let alerts =
+        spendwall_config::Config::load_from_path(&s.config_path).map(|c| c.alerts).unwrap_or_default();
+
+    // Pick a transport from the current config: Slack first, else email.
+    let transport: Option<Box<dyn spendwall_alerts::Transport>> =
+        if let Some(url) = alerts.slack_webhook.as_ref() {
+            Some(Box::new(spendwall_alerts::SlackTransport::new(url.clone())))
+        } else if let Some(email) = alerts.email.as_ref() {
+            let cfg = spendwall_alerts::EmailConfig {
+                from: email.from.clone(),
+                to: email.to.clone(),
+                smtp_host: email.smtp_host.clone(),
+                smtp_port: email.smtp_port,
+                smtp_user: email.smtp_user.clone(),
+                smtp_pass: email.smtp_pass.clone(),
+            };
+            match spendwall_alerts::EmailTransport::new(cfg) {
+                Ok(t) => Some(Box::new(t)),
+                Err(e) => {
+                    return (
+                        StatusCode::OK,
+                        Json(json!({ "ok": false, "detail": format!("invalid email config: {e}") })),
+                    )
+                        .into_response();
+                }
+            }
+        } else {
+            None
+        };
+
+    let Some(transport) = transport else {
+        return (StatusCode::OK, Json(json!({ "ok": false, "detail": "no alert channel configured" })))
+            .into_response();
+    };
+
+    // AlertKind has no dedicated "test" variant; reuse KillSwitchToggled with an
+    // unmistakable payload. payload must carry `agent_id` + `message` strings.
+    let alert = spendwall_alerts::Alert {
+        ts: Utc::now(),
+        kind: spendwall_alerts::AlertKind::KillSwitchToggled,
+        severity: spendwall_alerts::Severity::Info,
+        payload: json!({ "agent_id": "(test)", "message": "Spendwall test alert" }),
+    };
+    match transport.deliver(&alert).await {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true, "detail": "alert delivered" }))).into_response(),
+        Err(e) => (StatusCode::OK, Json(json!({ "ok": false, "detail": e.to_string() }))).into_response(),
+    }
+}
+
 /// `GET /api/kill_switch` — current global flag + the list of stopped agents,
 /// so the panel can render toggle state on load.
 pub async fn get_kill_switch(State(s): State<AppState>) -> Json<Value> {

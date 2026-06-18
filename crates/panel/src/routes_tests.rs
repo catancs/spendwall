@@ -163,6 +163,185 @@ async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     (server, token)
 }
 
+// ── alerts / labels / test-alert (SP4 T2) ────────────────────────────────────
+
+/// Recursively assert a JSON value contains no key named `key` and no string
+/// value equal to `forbidden`. The security guard: a masked GET must NEVER
+/// leak `smtp_pass`, the raw `slack_webhook`, or any secret string.
+fn assert_no_secret(v: &serde_json::Value, forbidden_keys: &[&str], forbidden_vals: &[&str]) {
+    match v {
+        serde_json::Value::Object(map) => {
+            for (k, val) in map {
+                assert!(!forbidden_keys.contains(&k.as_str()), "leaked forbidden key `{k}` in {v}");
+                assert_no_secret(val, forbidden_keys, forbidden_vals);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for val in arr {
+                assert_no_secret(val, forbidden_keys, forbidden_vals);
+            }
+        }
+        serde_json::Value::String(s) => {
+            assert!(!forbidden_vals.contains(&s.as_str()), "leaked secret value `{s}` in {v}");
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn alerts__get_masks_secrets_and_defaults_empty() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/config/alerts").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    // Default config has no slack webhook and no email.
+    assert_eq!(json["has_slack_webhook"], false);
+    assert_eq!(json["email"], serde_json::Value::Null);
+    // Security regression guard: NEVER echo secrets back.
+    assert_no_secret(&json, &["smtp_pass", "slack_webhook"], &[]);
+}
+
+#[tokio::test]
+async fn alerts__put_slack_webhook_then_get_does_not_echo_it() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+    let secret = "https://hooks.slack.com/services/T000/B000/XXXXXXXX";
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({ "slack_webhook": secret }))
+        .await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["ok"], true);
+
+    let resp = server.get("/api/config/alerts").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["has_slack_webhook"], true);
+    // Presence flag only — the raw webhook string must NOT appear anywhere.
+    assert_no_secret(&json, &["slack_webhook"], &[secret]);
+}
+
+#[tokio::test]
+async fn alerts__put_without_csrf_returns_403() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server
+        .put("/api/config/alerts")
+        .json(&serde_json::json!({ "slack_webhook": "https://hooks.slack.com/x" }))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn alerts__omitted_smtp_pass_preserves_existing() {
+    use spendwall_config::Config;
+    let state = AppState::for_test().await;
+    let config_path = state.config_path.clone();
+    let (server, csrf) = with_csrf(state).await;
+
+    // 1) Set an email config WITH a smtp_pass.
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({
+            "email": {
+                "from": "a@b.com",
+                "to": ["ops@b.com"],
+                "smtp_host": "smtp.b.com",
+                "smtp_port": 587,
+                "smtp_user": "user",
+                "smtp_pass": "s3cret"
+            }
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    // 2) PUT again WITHOUT smtp_pass (omitted ⇒ keep existing). Change a
+    // non-secret field so we can prove the write actually happened.
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({
+            "email": {
+                "from": "a@b.com",
+                "to": ["ops@b.com", "more@b.com"],
+                "smtp_host": "smtp.b.com",
+                "smtp_port": 587,
+                "smtp_user": "user"
+            }
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    // 3) Re-load config from disk: smtp_pass must be PRESERVED, recipients updated.
+    let cfg = Config::load_from_path(&config_path).unwrap();
+    let email = cfg.alerts.email.expect("email should be set");
+    assert_eq!(email.smtp_pass.as_deref(), Some("s3cret"), "omitted smtp_pass must be preserved");
+    assert_eq!(email.to, vec!["ops@b.com".to_string(), "more@b.com".to_string()]);
+}
+
+#[tokio::test]
+async fn labels__roundtrip_empty_then_set() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // Absent file ⇒ empty map.
+    let resp = server.get("/api/labels").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert!(json["rows"].as_object().unwrap().is_empty());
+
+    // Set a couple of overrides.
+    let resp = server
+        .put("/api/labels")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({
+            "node-mcp-server": "MCP server (custom)",
+            "/Applications/MyAgent": "My Agent"
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    // GET reflects it.
+    let resp = server.get("/api/labels").await;
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["rows"]["node-mcp-server"], "MCP server (custom)");
+    assert_eq!(json["rows"]["/Applications/MyAgent"], "My Agent");
+}
+
+#[tokio::test]
+async fn labels__put_without_csrf_returns_403() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.put("/api/labels").json(&serde_json::json!({ "x": "y" })).await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_alert__no_channel_configured_returns_ok_false() {
+    // Default config has no slack/email ⇒ 200 with ok:false, no network call.
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+    let resp = server.post("/api/alerts/test").add_header("x-csrf-token", csrf).await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["ok"], false);
+    assert!(json["detail"].as_str().unwrap().contains("no alert channel"));
+}
+
+#[tokio::test]
+async fn test_alert__without_csrf_returns_403() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.post("/api/alerts/test").await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn kill_switch__global_scope_calls_policy_engine() {
     let state = AppState::for_test().await;

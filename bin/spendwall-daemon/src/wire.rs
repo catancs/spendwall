@@ -68,7 +68,7 @@ async fn run_until(
         cfg.listeners.sdk_uds.path = dir.join("spendwall.sock").to_string_lossy().into_owned();
     }
     let cfg_handle = ConfigHandle::new(cfg.clone());
-    let _watcher = ConfigWatcher::start(cfg_path, cfg_handle.clone()).ok();
+    let _watcher = ConfigWatcher::start(cfg_path.clone(), cfg_handle.clone()).ok();
 
     let pricing_path = dir.join("pricing.toml");
     let pricing_initial = if pricing_path.exists() {
@@ -225,6 +225,8 @@ async fn run_until(
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
         kill_switch: KillSwitchMap::new(),
         caps_path: Arc::new(caps_path.clone()),
+        config_path: Arc::new(cfg_path.clone()),
+        labels_path: Arc::new(dir.join("labels.toml")),
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,
