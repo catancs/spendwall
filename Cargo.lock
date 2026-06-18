@@ -2974,6 +2974,7 @@ dependencies = [
  "tiktoken-rs",
  "tokio",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 

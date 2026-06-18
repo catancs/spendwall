@@ -10,6 +10,7 @@ spendwall-core = { path = "../core" }
 serde       = { workspace = true }
 ipnet       = { workspace = true }
 toml        = { workspace = true }
+toml_edit   = "0.22"
 arc-swap    = { workspace = true }
 notify-debouncer-full = { workspace = true }
 shellexpand = { workspace = true }

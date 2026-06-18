@@ -1,3 +1,4 @@
+pub mod config_write;
 pub mod handle;
 pub mod paths;
 pub mod pricing_handle;
@@ -14,6 +15,8 @@ pub use schema::{
 pub use tokenizer::{ProviderTokenizer, TokenizerError, TokenizerHandle};
 pub use watcher::ConfigWatcher;
 
+#[cfg(test)]
+mod config_write_tests;
 #[cfg(test)]
 mod handle_tests;
 #[cfg(test)]
