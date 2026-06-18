@@ -10,6 +10,7 @@ import { connectEvents } from "./ws";
 import { Controls } from "./Controls";
 import { Caps } from "./Caps";
 import { Spend } from "./Spend";
+import { Usage } from "./Usage";
 import { Approvals } from "./Approvals";
 import { Activity } from "./Activity";
 import { Anomalies } from "./Anomalies";
@@ -86,6 +87,7 @@ export function App() {
       <Controls />
       <Caps />
       <Spend />
+      <Usage />
       <Approvals />
       <Activity />
       <Anomalies />

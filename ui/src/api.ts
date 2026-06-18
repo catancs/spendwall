@@ -123,6 +123,27 @@ export function fetchRecent(sinceMinutes: number): Promise<SpendEventRow[]> {
   return fetchRows<SpendEventRow>(`/api/spend/recent?since_minutes=${sinceMinutes}`);
 }
 
+export interface EventFilters {
+  agent?: string;
+  app?: string;
+  tagKey?: string;
+  tagValue?: string;
+  sinceMinutes: number;
+}
+
+/** GET /api/spend/events — per-request rows narrowed by the given filters.
+ *  Empty filter strings are omitted; a tag needs both key and value to apply. */
+export function fetchEvents(f: EventFilters): Promise<SpendEventRow[]> {
+  const p = new URLSearchParams({ since_minutes: String(f.sinceMinutes) });
+  if (f.agent) p.set("agent", f.agent);
+  if (f.app) p.set("app", f.app);
+  if (f.tagKey && f.tagValue) {
+    p.set("tag_key", f.tagKey);
+    p.set("tag_value", f.tagValue);
+  }
+  return fetchRows<SpendEventRow>(`/api/spend/events?${p}`);
+}
+
 export interface CapRow {
   id: string;
   period: string; // humanized: "1h" | "1d" | "7d" | "30d"

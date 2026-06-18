@@ -55,9 +55,11 @@ function SpendChart({ points }: { points: SeriesPoint[] }) {
 
 function Breakdown({
   label,
+  kind,
   rows,
 }: {
   label: string;
+  kind: "agent" | "app";
   rows: { name: string; cost_cents: number }[];
 }) {
   const total = rows.reduce((s, r) => s + r.cost_cents, 0) || 1;
@@ -73,7 +75,14 @@ function Breakdown({
         <table className="table">
           <tbody>
             {rows.map((r) => (
-              <tr key={r.name}>
+              <tr
+                key={r.name}
+                style={{ cursor: "pointer" }}
+                title={`Drill into ${kind} ${r.name}`}
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent("usage:filter", { detail: { [kind]: r.name } }))
+                }
+              >
                 <td>{r.name}</td>
                 <td className="muted num" style={{ width: 64 }}>
                   {Math.round((r.cost_cents / total) * 100)}%
@@ -126,8 +135,16 @@ export function Spend() {
         <SpendChart points={series} />
       </div>
       <div className="grid-2">
-        <Breakdown label="By agent" rows={agents.map((a) => ({ name: a.agent_id, cost_cents: a.cost_cents }))} />
-        <Breakdown label="By app" rows={apps.map((a) => ({ name: a.app, cost_cents: a.cost_cents }))} />
+        <Breakdown
+          label="By agent"
+          kind="agent"
+          rows={agents.map((a) => ({ name: a.agent_id, cost_cents: a.cost_cents }))}
+        />
+        <Breakdown
+          label="By app"
+          kind="app"
+          rows={apps.map((a) => ({ name: a.app, cost_cents: a.cost_cents }))}
+        />
       </div>
     </>
   );
