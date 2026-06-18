@@ -52,6 +52,8 @@ fn commit_labels(path: &Path, rendered: &str) -> Result<(), ConfigWriteError> {
     // Validate the rendered string is a well-formed flat string table.
     toml::from_str::<BTreeMap<String, String>>(rendered)
         .map_err(|e| ConfigWriteError::Invalid(e.to_string()))?;
+    // Atomic + untouched-on-failure is guaranteed by crate::paths::atomic_write
+    // (temp+rename), covered by paths_tests — no separate failure-path test here.
     atomic_write(path, rendered.as_bytes())?;
     Ok(())
 }
@@ -115,6 +117,9 @@ pub fn set_labels(path: &Path, labels: &BTreeMap<String, String>) -> Result<(), 
     // correctly (bare keys, quoted keys with slashes/spaces, etc.).
     let body = toml::to_string(labels)?;
 
+    // Safe to concat: toml::to_string escapes all keys/values and TOML basic strings
+    // cannot contain literal newlines, so neither a key nor a value can break out past
+    // the header boundary.
     let rendered = format!("{header}{body}");
     commit_labels(path, &rendered)
 }

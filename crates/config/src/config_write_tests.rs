@@ -231,11 +231,12 @@ fn set_labels_creates_file_when_missing() {
     assert_eq!(reloaded.get("agent").map(String::as_str), Some("Agent X"));
 }
 
-/// set_labels with non-string values in the on-disk file is rejected.
+/// set_labels discards a malformed existing body and writes valid new content.
 #[test]
-fn set_labels_rejects_non_string_values_on_existing_file() {
-    // We forcibly splice a non-string value into labels.toml, then attempt
-    // a write. The reparse through BTreeMap<String,String> must reject it.
+fn set_labels_overwrites_broken_file_with_valid_content() {
+    // Write a broken labels.toml (non-string value) to verify that set_labels
+    // replaces the whole doc body. Since only leading comments are preserved,
+    // a malformed file is completely discarded and replaced with valid content.
     let dir = tempdir().unwrap();
     let path = dir.path().join("labels.toml");
 
@@ -246,8 +247,9 @@ fn set_labels_rejects_non_string_values_on_existing_file() {
     let mut labels = BTreeMap::new();
     labels.insert("new-key".to_string(), "new-val".to_string());
 
-    // set_labels replaces the whole doc, so the broken file is irrelevant to
-    // the write path — the new labels are always valid. Just verify it works.
+    // set_labels replaces the whole doc body, so the broken file is discarded.
+    // Only the preserved header comments carry over; the body is fully replaced
+    // with the new, always-valid labels.
     set_labels(&path, &labels).unwrap();
     let content = std::fs::read_to_string(&path).unwrap();
     let reloaded: BTreeMap<String, String> = toml::from_str(&content).unwrap();
