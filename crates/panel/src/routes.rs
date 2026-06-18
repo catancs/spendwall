@@ -177,12 +177,18 @@ pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> R
     if merged.slack_webhook.is_none() {
         merged.slack_webhook = current.slack_webhook.clone();
     }
-    // Email smtp_pass: only meaningful when the caller sends an email block.
-    if let Some(new_email) = merged.email.as_mut() {
-        if new_email.smtp_pass.is_none() {
-            // Carry over the existing password only if the previous config had
-            // an email block with one set.
-            new_email.smtp_pass = current.email.as_ref().and_then(|e| e.smtp_pass.clone());
+    // Email block: honor omitted=keep at block granularity.
+    match merged.email.as_mut() {
+        Some(new_email) => {
+            // Email block present but smtp_pass omitted → keep the existing password.
+            if new_email.smtp_pass.is_none() {
+                new_email.smtp_pass = current.email.as_ref().and_then(|e| e.smtp_pass.clone());
+            }
+        }
+        None => {
+            // Omitted email block keeps the existing channel entirely (mirrors the
+            // omitted=keep rule for secrets). Clearing a channel is not supported in v1.
+            merged.email = current.email.clone();
         }
     }
 

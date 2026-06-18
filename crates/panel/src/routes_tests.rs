@@ -284,6 +284,71 @@ async fn alerts__omitted_smtp_pass_preserves_existing() {
 }
 
 #[tokio::test]
+async fn alerts__put_slack_only_preserves_email_block() {
+    use spendwall_config::Config;
+    let state = AppState::for_test().await;
+    let config_path = state.config_path.clone();
+    let (server, csrf) = with_csrf(state).await;
+
+    // 1) Set an email block (with smtp_pass) AND a slack webhook.
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({
+            "slack_webhook": "https://hooks.slack.com/services/T1/B1/first",
+            "email": {
+                "from": "a@b.com",
+                "to": ["ops@b.com"],
+                "smtp_host": "smtp.b.com",
+                "smtp_port": 587,
+                "smtp_user": "user",
+                "smtp_pass": "p4ss"
+            }
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    // 2) PUT a body with ONLY a slack_webhook — NO `email` key at all. The
+    // omitted email block must keep the existing channel (the bug this guards:
+    // a slack-only PUT silently dropped the whole email block + password).
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({
+            "slack_webhook": "https://hooks.slack.com/services/T2/B2/second"
+        }))
+        .await;
+    resp.assert_status_ok();
+
+    // 3) Re-load from disk (truth, not the masked GET): the email block must
+    // STILL exist with every field — including smtp_pass — intact.
+    let cfg = Config::load_from_path(&config_path).unwrap();
+    let email = cfg.alerts.email.expect("email block must survive a slack-only PUT");
+    assert_eq!(email.smtp_pass.as_deref(), Some("p4ss"), "omitted email block must keep smtp_pass");
+    assert_eq!(email.from, "a@b.com");
+    assert_eq!(email.to, vec!["ops@b.com".to_string()]);
+    assert_eq!(email.smtp_host, "smtp.b.com");
+    // And the slack webhook itself was updated by the second PUT.
+    assert_eq!(cfg.alerts.slack_webhook.as_deref(), Some("https://hooks.slack.com/services/T2/B2/second"));
+}
+
+#[tokio::test]
+async fn alerts__put_malformed_email_returns_400() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // Email block missing required fields (to/smtp_host/smtp_port) ⇒ the
+    // in-handler deserialize fails ⇒ 400 with error "invalid_alerts".
+    let resp = server
+        .put("/api/config/alerts")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({ "email": { "from": "x@y.z" } }))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json::<serde_json::Value>()["error"], "invalid_alerts");
+}
+
+#[tokio::test]
 async fn labels__roundtrip_empty_then_set() {
     let state = AppState::for_test().await;
     let (server, csrf) = with_csrf(state).await;
