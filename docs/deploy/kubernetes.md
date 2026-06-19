@@ -14,6 +14,14 @@ out of scope.
 ## Install
 
 ```bash
+helm install sw deploy/helm/spendwall --namespace spendwall --create-namespace
+```
+
+By default the chart pulls its image from GHCR (`ghcr.io/catancs/spendwall`),
+tagged to the chart's AppVersion. To point at a different registry or tag, add
+the optional override:
+
+```bash
 helm install sw deploy/helm/spendwall --namespace spendwall --create-namespace \
   --set image.repository=YOUR_REGISTRY/spendwall --set image.tag=YOUR_TAG
 ```
