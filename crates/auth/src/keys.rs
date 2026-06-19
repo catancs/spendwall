@@ -223,6 +223,17 @@ pub fn new_handle(store: KeyStore) -> KeyHandle {
     std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(store))
 }
 
+/// Mint a fresh opaque virtual-key secret: `swk_<48 hex chars>` (24 random
+/// bytes). Used by the CRUD surfaces (panel + CLI) when creating a key, so both
+/// produce the same token shape. The secret is shown once at creation and never
+/// returned again.
+pub fn generate_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    format!("swk_{}", hex::encode(bytes))
+}
+
 #[cfg(test)]
 #[path = "keys_tests.rs"]
 mod keys_tests;
