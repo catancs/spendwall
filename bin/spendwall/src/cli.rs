@@ -112,6 +112,13 @@ pub enum Command {
         #[command(subcommand)]
         action: CapsAction,
     },
+    /// Manage virtual keys in `auth.toml` (the daemon hot-reloads on save).
+    Key {
+        #[arg(long, env = "SPENDWALL_DIR", default_value = "~/.spendwall")]
+        dir: String,
+        #[command(subcommand)]
+        action: KeyAction,
+    },
     /// Seed a throwaway data dir with a realistic scenario and open the panel —
     /// a zero-config showcase of the dashboard (no API keys, no upstream calls).
     Demo {
@@ -154,6 +161,43 @@ pub enum CapsAction {
     },
     /// Remove a cap by id.
     Rm { id: String },
+}
+
+#[derive(clap::Subcommand, Debug, PartialEq)]
+pub enum KeyAction {
+    /// List configured (named) virtual keys. Never prints tokens.
+    List,
+    /// Mint a new virtual key. The secret token is printed ONCE.
+    Add {
+        /// Stable key id (handle used for revoke/audit).
+        id: String,
+        /// Restrict the key to a provider (scope axis).
+        #[arg(long)]
+        scope_provider: Option<String>,
+        /// Restrict the key to an agent_id (scope axis).
+        #[arg(long)]
+        scope_agent: Option<String>,
+        /// Restrict the key to a model glob (scope axis).
+        #[arg(long)]
+        scope_model: Option<String>,
+        /// Restrict the key to an app label (scope axis).
+        #[arg(long)]
+        scope_app: Option<String>,
+        /// Per-key budget window: 1h / 1d / 7d / 30d (humanized duration).
+        #[arg(long)]
+        budget_period: Option<String>,
+        /// Per-key budget limit, in cents.
+        #[arg(long)]
+        budget_limit_cents: Option<i64>,
+        /// Per-key budget action: alert | block | require_approval.
+        #[arg(long)]
+        budget_action: Option<String>,
+        /// Expiry timestamp (RFC3339, e.g. 2026-12-31T23:59:59Z).
+        #[arg(long)]
+        expires: Option<String>,
+    },
+    /// Revoke a key by id (soft delete; keeps audit history).
+    Revoke { id: String },
 }
 
 #[derive(clap::Subcommand, Debug, PartialEq)]

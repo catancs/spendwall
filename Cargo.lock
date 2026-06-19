@@ -2851,6 +2851,7 @@ dependencies = [
  "serde_json",
  "shellexpand",
  "spendwall-audit",
+ "spendwall-auth",
  "spendwall-config",
  "spendwall-core",
  "spendwall-daemon",
@@ -2962,6 +2963,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -3005,6 +3007,7 @@ dependencies = [
  "clap",
  "data-encoding",
  "libc",
+ "notify-debouncer-full",
  "rand 0.8.6",
  "serde",
  "serde_json",

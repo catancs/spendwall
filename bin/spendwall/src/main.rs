@@ -16,6 +16,7 @@ fn main() -> Result<()> {
         Command::User { dir, action } => commands::user(&dir, action),
         Command::Session { dir, action } => commands::session(&dir, action),
         Command::Caps { dir, action } => commands::caps(&dir, action),
+        Command::Key { dir, action } => commands::key(&dir, action),
         Command::Demo { dir, no_open, no_panel } => commands::demo(&dir, no_open, no_panel),
         Command::Version => commands::version(),
     }

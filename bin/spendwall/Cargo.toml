@@ -31,6 +31,7 @@ spendwall-daemon = { path = "../spendwall-daemon" }
 spendwall-audit  = { path = "../../crates/audit" }
 spendwall-core   = { path = "../../crates/core" }
 spendwall-policy = { path = "../../crates/policy" }
+spendwall-auth   = { path = "../../crates/auth" }
 chrono      = { workspace = true }
 sqlx        = { workspace = true }
 which       = "7"

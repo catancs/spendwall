@@ -1,4 +1,4 @@
-use crate::cli::{CapsAction, SessionAction, UserAction};
+use crate::cli::{CapsAction, KeyAction, SessionAction, UserAction};
 use anyhow::Result;
 use spendwall_config::Config;
 use std::path::PathBuf;
@@ -529,6 +529,126 @@ pub fn caps(dir: &str, action: CapsAction) -> Result<()> {
     Ok(())
 }
 
+/// One-line status for a key relative to `now`: revoked / expired / active.
+fn key_status(rec: &spendwall_auth::KeyRecord, now: chrono::DateTime<chrono::Utc>) -> &'static str {
+    if rec.revoked_at.is_some() {
+        "revoked"
+    } else if rec.expires_at.is_some_and(|exp| now >= exp) {
+        "expired"
+    } else {
+        "active"
+    }
+}
+
+/// Compact `period limit action` summary for a key's optional budget, or `-`.
+fn budget_summary(budget: &Option<spendwall_auth::KeyBudget>) -> String {
+    match budget {
+        Some(b) => format!("{} {} {}", b.period, format_cents(b.limit_cents), b.action),
+        None => "-".into(),
+    }
+}
+
+/// `spendwall key list|add|revoke` — manage `auth.toml`'s `[[key]]` tables; the
+/// daemon's `AuthWatcher` hot-reloads on save. Writes the file directly (no
+/// daemon connection), mirroring `spendwall caps`.
+pub fn key(dir: &str, action: KeyAction) -> Result<()> {
+    let dir = expand(dir);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("auth.toml");
+    match action {
+        KeyAction::List => {
+            let store = spendwall_auth::KeyStore::load_from_path(&path).unwrap_or_default();
+            let now = chrono::Utc::now();
+            // Named keys only — legacy `[bearer]` tokens are anonymous and have
+            // no id/scope/budget to show (and we never print secrets).
+            let named: Vec<&spendwall_auth::KeyRecord> = store.records().filter(|r| !r.anonymous).collect();
+            if named.is_empty() {
+                println!("no keys configured ({})", path.display());
+                return Ok(());
+            }
+            for r in named {
+                println!(
+                    "{:<20} {:<8} {:<24} {}",
+                    r.id.as_str(),
+                    key_status(r, now),
+                    budget_summary(&r.budget),
+                    scope_summary(&r.scope),
+                );
+            }
+        }
+        KeyAction::Add {
+            id,
+            scope_provider,
+            scope_agent,
+            scope_model,
+            scope_app,
+            budget_period,
+            budget_limit_cents,
+            budget_action,
+            expires,
+        } => {
+            // Build the optional per-key budget, validating it through the policy
+            // engine (same checks the daemon applies when materializing the cap)
+            // so a bad budget is rejected here rather than breaking daemon reload.
+            let budget = match (budget_period, budget_limit_cents, budget_action) {
+                (None, None, None) => None,
+                (Some(period), Some(limit_cents), Some(action)) => {
+                    spendwall_policy::key_budget_cap(&id, &period, limit_cents, &action)
+                        .map_err(|e| anyhow::anyhow!("invalid budget: {e}"))?;
+                    Some(spendwall_auth::KeyBudget { period, limit_cents, action })
+                }
+                _ => anyhow::bail!(
+                    "budget requires all of --budget-period, --budget-limit-cents, --budget-action (or none)"
+                ),
+            };
+
+            let expires_at = match expires {
+                Some(s) => Some(
+                    chrono::DateTime::parse_from_rfc3339(&s)
+                        .map_err(|e| anyhow::anyhow!("invalid --expires (want RFC3339): {e}"))?
+                        .with_timezone(&chrono::Utc),
+                ),
+                None => None,
+            };
+
+            let scope = spendwall_core::ScopePredicate {
+                provider: scope_provider,
+                agent_id: scope_agent,
+                model_glob: scope_model,
+                app: scope_app,
+                ..Default::default()
+            };
+
+            let token = spendwall_auth::generate_token();
+            let rec = spendwall_auth::KeyRecord {
+                id: id.clone(),
+                token: token.clone(),
+                scope,
+                budget,
+                created_at: Some(chrono::Utc::now()),
+                expires_at,
+                revoked_at: None,
+                anonymous: false,
+            };
+            spendwall_auth::upsert_key(&path, &rec)?;
+
+            println!("created key '{id}' in {}", path.display());
+            println!();
+            println!("  token: {token}");
+            println!();
+            println!("Save this token now — it will NOT be shown again.");
+        }
+        KeyAction::Revoke { id } => match spendwall_auth::revoke_key(&path, &id, chrono::Utc::now()) {
+            Ok(()) => println!("revoked key '{id}'"),
+            Err(spendwall_auth::KeyWriteError::NotFound(_)) => {
+                anyhow::bail!("no such key: {id}")
+            }
+            Err(e) => return Err(e.into()),
+        },
+    }
+    Ok(())
+}
+
 /// A fixed, deterministic catalog for the demo: (agent, app, source).
 const DEMO_ACTORS: &[(&str, &str, spendwall_core::Source)] = &[
     ("research-agent", "claude-code", spendwall_core::Source::Proxy),
@@ -975,6 +1095,109 @@ mod caps_tests {
 
         caps(d, CapsAction::Rm { id: "t".into() }).unwrap();
         assert_eq!(spendwall_policy::caps_file::CapsFile::load_from_path(&path).unwrap().caps.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn add(id: &str, budget: Option<(&str, i64, &str)>) -> KeyAction {
+        let (budget_period, budget_limit_cents, budget_action) = match budget {
+            Some((p, l, a)) => (Some(p.into()), Some(l), Some(a.into())),
+            None => (None, None, None),
+        };
+        KeyAction::Add {
+            id: id.into(),
+            scope_provider: None,
+            scope_agent: None,
+            scope_model: None,
+            scope_app: None,
+            budget_period,
+            budget_limit_cents,
+            budget_action,
+            expires: None,
+        }
+    }
+
+    #[test]
+    fn add_list_revoke_roundtrips_and_rejects_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        let path = dir.path().join("auth.toml");
+
+        // Add a scoped key with a valid budget.
+        key(
+            d,
+            KeyAction::Add {
+                id: "ci".into(),
+                scope_provider: Some("anthropic".into()),
+                scope_agent: None,
+                scope_model: None,
+                scope_app: None,
+                budget_period: Some("30d".into()),
+                budget_limit_cents: Some(10_000),
+                budget_action: Some("block".into()),
+                expires: None,
+            },
+        )
+        .unwrap();
+
+        let store = spendwall_auth::KeyStore::load_from_path(&path).unwrap();
+        let rec = store.records().find(|r| r.id == "ci").expect("key persisted");
+        assert!(!rec.anonymous);
+        assert!(rec.token.starts_with("swk_"));
+        assert_eq!(rec.scope.provider.as_deref(), Some("anthropic"));
+        let b = rec.budget.as_ref().expect("budget persisted");
+        assert_eq!((b.period.as_str(), b.limit_cents, b.action.as_str()), ("30d", 10_000, "block"));
+        assert!(rec.is_valid(chrono::Utc::now()));
+
+        // Invalid budget action is rejected without corrupting the file.
+        let bad = key(d, add("bad", Some(("30d", 10_000, "nuke"))));
+        assert!(bad.is_err());
+        let store = spendwall_auth::KeyStore::load_from_path(&path).unwrap();
+        assert!(store.records().all(|r| r.id != "bad"));
+
+        // A partial budget (missing fields) is also rejected.
+        let partial = key(
+            d,
+            KeyAction::Add {
+                id: "partial".into(),
+                scope_provider: None,
+                scope_agent: None,
+                scope_model: None,
+                scope_app: None,
+                budget_period: Some("30d".into()),
+                budget_limit_cents: None,
+                budget_action: Some("block".into()),
+                expires: None,
+            },
+        );
+        assert!(partial.is_err());
+
+        // Revoke stamps revoked_at so the key no longer resolves as valid.
+        key(d, KeyAction::Revoke { id: "ci".into() }).unwrap();
+        let store = spendwall_auth::KeyStore::load_from_path(&path).unwrap();
+        let rec = store.records().find(|r| r.id == "ci").expect("record kept after revoke");
+        assert!(rec.revoked_at.is_some());
+        assert!(!rec.is_valid(chrono::Utc::now()));
+
+        // Revoking an unknown key is a friendly error, not a panic.
+        let missing = key(d, KeyAction::Revoke { id: "ghost".into() });
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn add_without_budget_persists_bare_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().to_str().unwrap();
+        let path = dir.path().join("auth.toml");
+
+        key(d, add("plain", None)).unwrap();
+        let store = spendwall_auth::KeyStore::load_from_path(&path).unwrap();
+        let rec = store.records().find(|r| r.id == "plain").expect("key persisted");
+        assert!(rec.budget.is_none());
+        assert!(rec.expires_at.is_none());
     }
 }
 
