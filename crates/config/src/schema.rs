@@ -396,7 +396,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PricingTable {
     #[serde(rename = "model", default)]
     pub models: Vec<ModelPrice>,
@@ -406,8 +406,138 @@ pub struct PricingTable {
 pub struct ModelPrice {
     pub provider: String,
     pub name: String,
-    pub input_cents_per_1k: i64,
-    pub output_cents_per_1k: i64,
+    pub input_cents_per_1m: i64,
+    pub output_cents_per_1m: i64,
+}
+
+/// Canonical bundled pricing table — the single source of truth for default
+/// per-model prices. Values are **cents per 1,000,000 tokens** (so a model
+/// listed at $2.50/1M input is `250`). Using per-1M (not per-1K) is required
+/// because modern model prices are fractions of a cent per 1K — integer
+/// per-1K fields would round every such model to $0 and the firewall would
+/// enforce nothing.
+///
+/// Conversion: `dollars_per_1M * 100 = cents_per_1M`.
+///
+/// SNAPSHOT as of ~2026-06 (public list pricing). Prices drift frequently;
+/// operators should override via their own `pricing.toml`, which takes
+/// precedence per-model but still falls back to this table for any model it
+/// does not list (see `PricingTable::lookup`). Trailing-`*` globs cover a
+/// whole model family that shares a price.
+pub const DEFAULT_PRICING_TOML: &str = r#"# Spendwall bundled pricing — cents per 1,000,000 tokens.
+# SNAPSHOT ~2026-06 from public list pricing; prices drift, treat as a floor.
+# Conversion: dollars_per_1M * 100 = cents_per_1M (e.g. $2.50/1M -> 250).
+# An operator pricing.toml overrides any model it lists but never loses
+# coverage: lookups fall back to this table for models the operator omits.
+
+# --- OpenAI ---------------------------------------------------------------
+[[model]]
+provider = "openai"
+name = "gpt-4o"
+input_cents_per_1m = 250
+output_cents_per_1m = 1000
+
+[[model]]
+provider = "openai"
+name = "gpt-4o-mini"
+input_cents_per_1m = 15
+output_cents_per_1m = 60
+
+[[model]]
+provider = "openai"
+name = "gpt-4.1"
+input_cents_per_1m = 200
+output_cents_per_1m = 800
+
+[[model]]
+provider = "openai"
+name = "gpt-4.1-mini"
+input_cents_per_1m = 40
+output_cents_per_1m = 160
+
+[[model]]
+provider = "openai"
+name = "gpt-4.1-nano"
+input_cents_per_1m = 10
+output_cents_per_1m = 40
+
+[[model]]
+provider = "openai"
+name = "o3"
+input_cents_per_1m = 200
+output_cents_per_1m = 800
+
+[[model]]
+provider = "openai"
+name = "o3-mini"
+input_cents_per_1m = 110
+output_cents_per_1m = 440
+
+[[model]]
+provider = "openai"
+name = "o4-mini"
+input_cents_per_1m = 55
+output_cents_per_1m = 220
+
+# Family globs — match unknown point-revisions/snapshots of a family. Listed
+# AFTER the exact rows above so exact matches win; the glob is the fallback.
+[[model]]
+provider = "openai"
+name = "gpt-4o*"
+input_cents_per_1m = 250
+output_cents_per_1m = 1000
+
+[[model]]
+provider = "openai"
+name = "gpt-4.1*"
+input_cents_per_1m = 200
+output_cents_per_1m = 800
+
+# --- Anthropic ------------------------------------------------------------
+[[model]]
+provider = "anthropic"
+name = "claude-opus-4-*"
+input_cents_per_1m = 500
+output_cents_per_1m = 2500
+
+[[model]]
+provider = "anthropic"
+name = "claude-sonnet-4-*"
+input_cents_per_1m = 300
+output_cents_per_1m = 1500
+
+[[model]]
+provider = "anthropic"
+name = "claude-haiku-4-*"
+input_cents_per_1m = 100
+output_cents_per_1m = 500
+
+# Legacy 3.5 Sonnet family.
+[[model]]
+provider = "anthropic"
+name = "claude-3-5-sonnet-*"
+input_cents_per_1m = 300
+output_cents_per_1m = 1500
+"#;
+
+/// Parse `DEFAULT_PRICING_TOML` exactly once, then hand out shared refs. The
+/// const is a compile-time literal we author, so the parse is infallible in
+/// practice; `expect` here would only fire on a malformed edit to the literal
+/// above (caught by `pricing_tests`).
+fn default_pricing_table() -> &'static PricingTable {
+    static TABLE: std::sync::OnceLock<PricingTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        toml::from_str(DEFAULT_PRICING_TOML).expect("DEFAULT_PRICING_TOML must be valid TOML")
+    })
+}
+
+impl Default for PricingTable {
+    /// The default table is the bundled snapshot, so an operator who never
+    /// ships a `pricing.toml` still gets non-zero prices for known models
+    /// (the firewall enforces *something* out of the box).
+    fn default() -> Self {
+        default_pricing_table().clone()
+    }
 }
 
 impl PricingTable {
@@ -416,35 +546,55 @@ impl PricingTable {
         Ok(toml::from_str(&s)?)
     }
 
+    /// Resolve a (provider, model) price. Tries this table first (exact, then
+    /// trailing-`*` glob); on a miss it falls back to the bundled default
+    /// table the same way. So an operator `pricing.toml` overrides per-model
+    /// but never loses coverage for models it does not list. A genuinely
+    /// unknown model (in neither table) still returns `None` → 0 cents.
     pub fn lookup(&self, provider: &str, model: &str) -> Option<&ModelPrice> {
-        // Exact match first.
-        if let Some(p) = self.models.iter().find(|m| m.provider == provider && m.name == model) {
+        if let Some(p) = Self::lookup_in(&self.models, provider, model) {
             return Some(p);
         }
-        // Glob fallback — pattern with trailing '*' matches by prefix.
-        self.models.iter().find(|m| {
+        // Fall back to the bundled defaults. Skip the borrow when `self` *is*
+        // the default table (e.g. `PricingTable::default()`), since we already
+        // searched the same Vec contents above.
+        let defaults = default_pricing_table();
+        if std::ptr::eq(self, defaults) {
+            return None;
+        }
+        Self::lookup_in(&defaults.models, provider, model)
+    }
+
+    /// Exact match first, then a trailing-`*` glob (prefix) match, within a
+    /// single model list.
+    fn lookup_in<'a>(models: &'a [ModelPrice], provider: &str, model: &str) -> Option<&'a ModelPrice> {
+        if let Some(p) = models.iter().find(|m| m.provider == provider && m.name == model) {
+            return Some(p);
+        }
+        models.iter().find(|m| {
             m.provider == provider && m.name.strip_suffix('*').is_some_and(|prefix| model.starts_with(prefix))
         })
     }
 }
 
 impl ModelPrice {
-    /// Cents = ceil(input_tokens * input_price / 1000) + ceil(output_tokens * output_price / 1000).
-    /// Ceil avoids under-counting partial-1k usage that would otherwise round to zero.
+    /// Cents = ceil(input_tokens * input_price / 1_000_000) + ceil(output_tokens * output_price / 1_000_000),
+    /// where prices are cents-per-1,000,000-tokens. Ceil avoids under-counting
+    /// partial-1M usage that would otherwise round to zero.
     pub fn estimate_cents(&self, input_tokens: i64, output_tokens: i64) -> i64 {
-        fn ceil_div_1k(tokens: i64, cents_per_1k: i64) -> i64 {
-            if tokens <= 0 || cents_per_1k <= 0 {
+        fn ceil_div_1m(tokens: i64, cents_per_1m: i64) -> i64 {
+            if tokens <= 0 || cents_per_1m <= 0 {
                 return 0;
             }
             // Cast through u64 because `i64::div_ceil` is unstable in Rust 1.92;
             // both operands are guarded non-negative above so the cast is lossless.
             let t = tokens as u64;
-            let p = cents_per_1k as u64;
+            let p = cents_per_1m as u64;
             let n = t.saturating_mul(p);
-            n.div_ceil(1000) as i64
+            n.div_ceil(1_000_000) as i64
         }
-        ceil_div_1k(input_tokens, self.input_cents_per_1k)
-            + ceil_div_1k(output_tokens, self.output_cents_per_1k)
+        ceil_div_1m(input_tokens, self.input_cents_per_1m)
+            + ceil_div_1m(output_tokens, self.output_cents_per_1m)
     }
 }
 

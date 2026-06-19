@@ -37,13 +37,13 @@ pub struct ApprovalOutcome {
     pub approval_id: String,
 }
 
-/// Per-1k-token pricing for a (provider, model) pair, as returned by
+/// Per-1M-token pricing for a (provider, model) pair, as returned by
 /// `/v1/pricing/lookup`. Mirrors `spendwall_config::schema::ModelPrice` but
 /// kept private to avoid the MCP crate depending on `spendwall-config`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PriceRow {
-    pub input_cents_per_1k: i64,
-    pub output_cents_per_1k: i64,
+    pub input_cents_per_1m: i64,
+    pub output_cents_per_1m: i64,
 }
 
 /// Read-only daemon view used by the MCP tool handlers.
@@ -147,13 +147,13 @@ impl SnapshotClient for UdsSnapshotClient {
         }
         #[derive(serde::Deserialize)]
         struct Resp {
-            input_cents_per_1k: i64,
-            output_cents_per_1k: i64,
+            input_cents_per_1m: i64,
+            output_cents_per_1m: i64,
         }
         let r: Resp = serde_json::from_slice(&body).with_context(|| "parse pricing JSON")?;
         Ok(Some(PriceRow {
-            input_cents_per_1k: r.input_cents_per_1k,
-            output_cents_per_1k: r.output_cents_per_1k,
+            input_cents_per_1m: r.input_cents_per_1m,
+            output_cents_per_1m: r.output_cents_per_1m,
         }))
     }
 
@@ -224,7 +224,7 @@ impl FakeSnapshotClient {
         let mut s = Self::default();
         s.pricing.insert(
             (provider.to_string(), model.to_string()),
-            PriceRow { input_cents_per_1k: input, output_cents_per_1k: output },
+            PriceRow { input_cents_per_1m: input, output_cents_per_1m: output },
         );
         s
     }

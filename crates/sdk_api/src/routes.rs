@@ -598,7 +598,7 @@ async fn policy_forecast(State(s): State<SdkApiState>, headers: HeaderMap) -> Re
     }
 }
 
-/// `/v1/pricing/lookup?provider=...&model=...` returns the per-1k token
+/// `/v1/pricing/lookup?provider=...&model=...` returns the per-1M token
 /// pricing for a given (provider, model) pair, or 404 if unknown. Backs the
 /// MCP `estimate_cost` tool's pre-flight cost calculation.
 async fn pricing_lookup(
@@ -620,8 +620,8 @@ async fn pricing_lookup(
         Some(p) => Json(serde_json::json!({
             "provider": p.provider,
             "model": p.name,
-            "input_cents_per_1k": p.input_cents_per_1k,
-            "output_cents_per_1k": p.output_cents_per_1k,
+            "input_cents_per_1m": p.input_cents_per_1m,
+            "output_cents_per_1m": p.output_cents_per_1m,
         }))
         .into_response(),
         None => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error":"unknown_model"}))).into_response(),

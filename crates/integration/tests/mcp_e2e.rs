@@ -157,8 +157,9 @@ async fn mcp_e2e__estimate_cost_round_trip_via_daemon() {
     let mut p = McpProc::spawn(&d.uds_path, &d.bearer).await;
     initialize(&mut p).await;
 
-    // claude-3-5-sonnet pricing seeded by TestDaemon: 300c/1k input, 1500c/1k output.
-    // 1000 input + 500 output -> 300 + 750 = 1050c.
+    // claude-3-5-sonnet pricing seeded by TestDaemon: 300c/1M input, 1500c/1M output.
+    // 1000 input -> ceil(1000*300/1_000_000) = ceil(0.3) = 1c.
+    // 500 output -> ceil(500*1500/1_000_000) = ceil(0.75) = 1c. Total = 2c.
     let id = p
         .send(
             "tools/call",
@@ -177,7 +178,7 @@ async fn mcp_e2e__estimate_cost_round_trip_via_daemon() {
     let content = &resp["result"]["content"][0]["text"];
     let text = content.as_str().expect("text content");
     let parsed: Value = serde_json::from_str(text).expect("estimate_cost result is JSON");
-    assert_eq!(parsed["cents"], 1050, "got {parsed}");
+    assert_eq!(parsed["cents"], 2, "got {parsed}");
 
     drop(p);
     d.shutdown().await;

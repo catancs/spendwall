@@ -303,8 +303,8 @@ async fn pricing_lookup_returns_cents_for_known_model() {
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-3-5-sonnet-20241022".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     });
     let app = build_router(s);
@@ -318,8 +318,8 @@ async fn pricing_lookup_returns_cents_for_known_model() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["input_cents_per_1k"], 300);
-    assert_eq!(v["output_cents_per_1k"], 1500);
+    assert_eq!(v["input_cents_per_1m"], 300);
+    assert_eq!(v["output_cents_per_1m"], 1500);
 }
 
 #[tokio::test]

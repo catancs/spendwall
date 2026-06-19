@@ -28,8 +28,8 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-3-5-sonnet-*".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     };
     let state = ProxyState {
@@ -164,8 +164,8 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-3-5-sonnet-*".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     };
     ProxyState {
@@ -268,8 +268,8 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-3-5-sonnet-*".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     };
 
@@ -451,8 +451,8 @@ async fn approval_required_state_with_ttl(
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-3-5-sonnet-*".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     };
     let cap = Cap {

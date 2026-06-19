@@ -50,7 +50,7 @@ pub async fn handle_get_spend_forecast<C: SnapshotClient + ?Sized>(client: &C) -
     Ok(forecast.to_string())
 }
 
-/// MCP `estimate_cost` tool: computes ceil-1k cents for the given token
+/// MCP `estimate_cost` tool: computes ceil-1M cents for the given token
 /// counts using the daemon's pricing table.
 pub async fn handle_estimate_cost<C: SnapshotClient + ?Sized>(
     client: &C,
@@ -124,21 +124,22 @@ pub async fn handle_request_preapproval<C: SnapshotClient + ?Sized>(
     Ok(body.to_string())
 }
 
-/// Ceil-1k pricing: matches `ModelPrice::estimate_cents` semantics in the
-/// config crate. Kept duplicated rather than depending on `spendwall-config`
-/// from the MCP crate, because we want the MCP runtime to be a thin shim
-/// over the SDK API and not pull in config parsing / hot-reload machinery.
+/// Ceil-1M pricing: matches `ModelPrice::estimate_cents` semantics in the
+/// config crate (cents per 1,000,000 tokens). Kept duplicated rather than
+/// depending on `spendwall-config` from the MCP crate, because we want the
+/// MCP runtime to be a thin shim over the SDK API and not pull in config
+/// parsing / hot-reload machinery.
 fn compute_cents(input_tokens: u64, output_tokens: u64, price: PriceRow) -> i64 {
-    fn ceil_div_1k(tokens: u64, cents_per_1k: i64) -> i64 {
-        if tokens == 0 || cents_per_1k <= 0 {
+    fn ceil_div_1m(tokens: u64, cents_per_1m: i64) -> i64 {
+        if tokens == 0 || cents_per_1m <= 0 {
             return 0;
         }
-        let p = cents_per_1k as u64;
+        let p = cents_per_1m as u64;
         let n = tokens.saturating_mul(p);
-        n.div_ceil(1000) as i64
+        n.div_ceil(1_000_000) as i64
     }
-    ceil_div_1k(input_tokens, price.input_cents_per_1k)
-        + ceil_div_1k(output_tokens, price.output_cents_per_1k)
+    ceil_div_1m(input_tokens, price.input_cents_per_1m)
+        + ceil_div_1m(output_tokens, price.output_cents_per_1m)
 }
 
 #[cfg(test)]

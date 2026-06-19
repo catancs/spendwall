@@ -27,8 +27,8 @@ async fn state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
         models: vec![ModelPrice {
             provider: "openai".into(),
             name: "gpt-4o".into(),
-            input_cents_per_1k: 250,
-            output_cents_per_1k: 1000,
+            input_cents_per_1m: 250,
+            output_cents_per_1m: 1000,
         }],
     };
     let state = ProxyState {
@@ -78,8 +78,8 @@ async fn state_for(upstream: String) -> ProxyState {
         models: vec![ModelPrice {
             provider: "openai".into(),
             name: "gpt-4o".into(),
-            input_cents_per_1k: 250,
-            output_cents_per_1k: 1000,
+            input_cents_per_1m: 250,
+            output_cents_per_1m: 1000,
         }],
     };
     ProxyState {

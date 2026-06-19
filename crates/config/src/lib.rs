@@ -10,7 +10,7 @@ pub use handle::ConfigHandle;
 pub use pricing_handle::PricingHandle;
 pub use schema::{
     AlertsConfig, AuthCfg, AuthMode, Config, ConfigError, EmailAlertConfig, ProviderCfg, RateLimitCfg,
-    TokenizerSection,
+    TokenizerSection, DEFAULT_PRICING_TOML,
 };
 pub use tokenizer::{ProviderTokenizer, TokenizerError, TokenizerHandle};
 pub use watcher::ConfigWatcher;

@@ -121,14 +121,14 @@ impl TestDaemon {
                 ModelPrice {
                     provider: "anthropic".into(),
                     name: "claude-3-5-sonnet-20241022".into(),
-                    input_cents_per_1k: 300,
-                    output_cents_per_1k: 1500,
+                    input_cents_per_1m: 300,
+                    output_cents_per_1m: 1500,
                 },
                 ModelPrice {
                     provider: "openai".into(),
                     name: "gpt-4o".into(),
-                    input_cents_per_1k: 250,
-                    output_cents_per_1k: 1000,
+                    input_cents_per_1m: 250,
+                    output_cents_per_1m: 1000,
                 },
             ],
         });

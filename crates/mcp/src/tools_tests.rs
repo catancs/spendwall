@@ -52,17 +52,17 @@ async fn handle_get_spend_forecast__propagates_daemon_error() {
 
 #[tokio::test]
 async fn handle_estimate_cost__returns_cents_using_pricing_table() {
-    // claude-3-5-sonnet pricing: 300c / 1k input, 1500c / 1k output.
-    // 1000 input -> ceil(1000*300/1000) = 300c.
-    // 500 output -> ceil(500*1500/1000) = 750c.
-    // Total = 1050c. (Plan-3 sample assertion was looser; keep ours exact.)
+    // claude-3-5-sonnet pricing: 300c / 1M input, 1500c / 1M output.
+    // 1000 input  -> ceil(1000*300/1_000_000)  = ceil(0.3)  = 1c.
+    // 500 output  -> ceil(500*1500/1_000_000)  = ceil(0.75) = 1c.
+    // Total = 2c.
     let client = FakeSnapshotClient::with_pricing_for("anthropic", "claude-3-5-sonnet-20241022", 300, 1500);
     let out = handle_estimate_cost(&client, "anthropic", "claude-3-5-sonnet-20241022", 1000, Some(500))
         .await
         .unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
     let cents = parsed["cents"].as_i64().unwrap();
-    assert_eq!(cents, 1050, "got {cents}");
+    assert_eq!(cents, 2, "got {cents}");
 }
 
 #[tokio::test]
@@ -71,8 +71,9 @@ async fn handle_estimate_cost__zero_output_when_unspecified() {
     let out = handle_estimate_cost(&client, "openai", "gpt-4o", 1000, None).await.unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
     let cents = parsed["cents"].as_i64().unwrap();
-    // 1000 input @ 250c/1k = 250c, no output tokens => 250c total.
-    assert_eq!(cents, 250);
+    // 1000 input @ 250c/1M = ceil(1000*250/1_000_000) = ceil(0.25) = 1c, no
+    // output tokens => 1c total.
+    assert_eq!(cents, 1);
 }
 
 #[tokio::test]

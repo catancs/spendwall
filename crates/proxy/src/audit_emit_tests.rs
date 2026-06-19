@@ -84,8 +84,8 @@ fn test_pricing() -> Arc<PricingTable> {
         models: vec![ModelPrice {
             provider: "anthropic".into(),
             name: "claude-test".into(),
-            input_cents_per_1k: 300,
-            output_cents_per_1k: 1500,
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
         }],
     })
 }

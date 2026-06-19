@@ -42,8 +42,8 @@ async fn pricing_watcher_swaps_handle_on_file_change() {
         br#"[[model]]
 provider = "openai"
 name = "gpt-4o"
-input_cents_per_1k = 100
-output_cents_per_1k = 200
+input_cents_per_1m = 100
+output_cents_per_1m = 200
 "#,
     )
     .unwrap();
@@ -53,7 +53,7 @@ output_cents_per_1k = 200
     let _w = PricingWatcher::start(path.clone(), handle.clone()).unwrap();
 
     let v1 = handle.snapshot();
-    assert_eq!(v1.lookup("openai", "gpt-4o").unwrap().input_cents_per_1k, 100);
+    assert_eq!(v1.lookup("openai", "gpt-4o").unwrap().input_cents_per_1m, 100);
 
     // Modify on disk.
     atomic_write(
@@ -61,8 +61,8 @@ output_cents_per_1k = 200
         br#"[[model]]
 provider = "openai"
 name = "gpt-4o"
-input_cents_per_1k = 999
-output_cents_per_1k = 1999
+input_cents_per_1m = 999
+output_cents_per_1m = 1999
 "#,
     )
     .unwrap();
@@ -70,7 +70,7 @@ output_cents_per_1k = 1999
     // Wait up to ~5s for the debounced reload.
     for _ in 0..50 {
         let v = handle.snapshot();
-        if v.lookup("openai", "gpt-4o").map(|p| p.input_cents_per_1k) == Some(999) {
+        if v.lookup("openai", "gpt-4o").map(|p| p.input_cents_per_1m) == Some(999) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
