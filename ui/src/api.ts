@@ -158,6 +158,22 @@ export async function fetchCaps(): Promise<CapRow[]> {
   return (j.rows ?? []) as CapRow[];
 }
 
+export interface ForecastRow {
+  id: string;
+  period: string;
+  limit_cents: number;
+  used_cents: number;
+  remaining_cents: number;
+  pct_used: number;
+  rate_cents_per_day: number;
+  eta_to_breach_secs: number | null;
+  status: "over" | "at_risk" | "on_track";
+}
+
+export function fetchForecast(): Promise<ForecastRow[]> {
+  return fetchRows<ForecastRow>("/api/forecast"); // fetchRows already returns j.rows
+}
+
 /** Add or replace a cap (matched by id). Throws with the server detail on 400. */
 export async function saveCap(cap: CapRow): Promise<void> {
   const { csrf_token } = await fetchAuthCheck();

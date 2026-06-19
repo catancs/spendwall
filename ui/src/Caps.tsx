@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { fetchCaps, saveCap, deleteCap, type CapRow, type ScopePredicate } from "./api";
+import {
+  fetchCaps,
+  fetchForecast,
+  saveCap,
+  deleteCap,
+  type CapRow,
+  type ForecastRow,
+  type ScopePredicate,
+} from "./api";
 
 const PERIODS = ["1h", "1d", "7d", "30d"] as const;
 const ACTIONS = ["block", "require_approval", "alert"] as const;
@@ -12,6 +20,25 @@ const ACTION_CLASS: Record<CapRow["action"], string> = {
 
 function usd(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** Compact d/h/m string from a seconds count, e.g. "3d" / "5h" / "12m". */
+function compactEta(secs: number): string {
+  if (secs >= 86400) return `${Math.round(secs / 86400)}d`;
+  if (secs >= 3600) return `${Math.round(secs / 3600)}h`;
+  if (secs >= 60) return `${Math.round(secs / 60)}m`;
+  return `${Math.round(secs)}s`;
+}
+
+/** Presentational forecast badge for a cap, keyed off `status`. */
+function ForecastCell({ f }: { f: ForecastRow | undefined }) {
+  if (!f) return <span className="muted">—</span>;
+  if (f.status === "over") return <span className="badge badge-bad">over limit</span>;
+  if (f.status === "at_risk") {
+    const eta = f.eta_to_breach_secs != null ? `~${compactEta(f.eta_to_breach_secs)} to limit` : "at risk";
+    return <span className="badge badge-warn">{eta}</span>;
+  }
+  return <span className="badge badge-info">on track</span>;
 }
 
 function scopeSummary(s: ScopePredicate): string {
@@ -34,11 +61,17 @@ const BLANK = {
 
 export function Caps() {
   const [rows, setRows] = useState<CapRow[]>([]);
+  const [forecasts, setForecasts] = useState<Record<string, ForecastRow>>({});
   const [form, setForm] = useState({ ...BLANK });
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
-  const refresh = () => fetchCaps().then(setRows);
+  const refresh = () => {
+    fetchCaps().then(setRows);
+    fetchForecast()
+      .then((fs) => setForecasts(Object.fromEntries(fs.map((f) => [f.id, f]))))
+      .catch(() => setForecasts({}));
+  };
   useEffect(() => {
     refresh();
   }, []);
@@ -150,6 +183,7 @@ export function Caps() {
               <th className="num">Limit</th>
               <th>Period</th>
               <th>Action</th>
+              <th>Forecast</th>
               <th></th>
             </tr>
           </thead>
@@ -162,6 +196,9 @@ export function Caps() {
                 <td className="muted">{c.period}</td>
                 <td>
                   <span className={ACTION_CLASS[c.action]}>{c.action.replace("_", " ")}</span>
+                </td>
+                <td>
+                  <ForecastCell f={forecasts[c.id]} />
                 </td>
                 <td className="num">
                   <button className="btn btn-danger" onClick={() => remove(c.id)}>

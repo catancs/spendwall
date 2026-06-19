@@ -23,6 +23,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/approvals", get(crate::approvals::get_approvals))
         .route("/api/approvals/{id}/resolve", post(crate::approvals::post_resolve))
         .route("/api/anomalies", get(crate::anomalies::get_anomalies))
+        .route("/api/forecast", get(crate::routes::forecast))
         .route("/api/caps", get(crate::routes::get_caps).post(crate::routes::put_cap))
         .route("/api/caps/{id}", delete(crate::routes::delete_cap))
         .route("/api/config/alerts", get(crate::routes::get_alerts).put(crate::routes::put_alerts))

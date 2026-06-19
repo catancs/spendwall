@@ -152,6 +152,68 @@ async fn caps_write_requires_csrf() {
     assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
 }
 
+#[tokio::test]
+async fn forecast_empty_snapshot_returns_no_rows() {
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/forecast").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert!(json["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn forecast_seeded_cap_reports_row_with_usage() {
+    use spendwall_policy::evaluate::SpendRequest;
+    use spendwall_policy::types::{Cap, Period, PolicyState};
+    use std::time::Duration;
+
+    let state = AppState::for_test().await;
+
+    // Seed one `alert` cap (action=Alert so spend is allowed AND accrues usage)
+    // with a 30d window and a 10_000-cent limit.
+    let cap = Cap {
+        id: spendwall_core::CapId::parse("monthly").unwrap(),
+        scope: spendwall_core::ScopePredicate::default(),
+        period: Period(Duration::from_secs(30 * 86_400)),
+        limit_cents: 10_000,
+        action: spendwall_core::Action::Alert,
+        alert_channels: vec![],
+    };
+    state.policy.replace_state(PolicyState { caps: vec![cap], kill_switch_global: false }).await.unwrap();
+
+    // Accrue 7_200 cents of usage against the window (allowed under an alert cap).
+    state
+        .policy
+        .evaluate(SpendRequest {
+            agent_id: spendwall_core::AgentId::parse("a1").unwrap(),
+            provider: "openai".into(),
+            model: "gpt-4".into(),
+            tags: Default::default(),
+            estimated_cost_cents: 7_200,
+            app: None,
+        })
+        .await
+        .unwrap();
+
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/forecast").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    let rows = json["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["id"], "monthly");
+    assert_eq!(row["period"], "30d");
+    assert_eq!(row["limit_cents"], 10_000);
+    assert_eq!(row["used_cents"], 7_200);
+    // 7_200 over 30d ⇒ 240 cents/day; eta present; high burn ⇒ at_risk.
+    assert_eq!(row["rate_cents_per_day"], 240);
+    assert_eq!(row["status"], "at_risk");
+    assert!(row["eta_to_breach_secs"].is_i64(), "at_risk row carries an integer eta");
+}
+
 /// Helper: build a router + TestServer and return the issued CSRF token.
 async fn with_csrf(state: AppState) -> (axum_test::TestServer, String) {
     let app = build_router(state);

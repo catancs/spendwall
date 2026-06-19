@@ -84,6 +84,30 @@ pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
     Json(json!({ "rows": caps }))
 }
 
+/// `GET /api/forecast` — per-cap spend forecast (trailing run-rate +
+/// time-to-breach), one row per snapshot cap, in snapshot order. Read-only and
+/// derived entirely from the policy snapshot (no extra audit query). Fail-soft:
+/// a snapshot error yields `{ "rows": [] }`, mirroring the other read routes.
+pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
+    let rows: Vec<crate::forecast::CapForecast> = match s.policy.snapshot().await {
+        Ok(snap) => snap
+            .caps
+            .iter()
+            .map(|c| {
+                crate::forecast::forecast_cap(
+                    &c.id,
+                    &c.period,
+                    c.limit_cents,
+                    c.used_cents,
+                    c.remaining_cents,
+                )
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    Json(json!({ "rows": rows }))
+}
+
 /// `POST/PUT /api/caps` — add or replace a cap (matched by id). Validates and
 /// writes caps.toml; the daemon's watcher hot-reloads the policy engine.
 pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
