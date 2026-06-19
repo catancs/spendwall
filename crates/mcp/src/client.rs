@@ -54,6 +54,7 @@ pub struct PriceRow {
 #[async_trait]
 pub trait SnapshotClient: Send + Sync {
     async fn snapshot(&self) -> Result<serde_json::Value>;
+    async fn forecast(&self) -> Result<serde_json::Value>;
     async fn lookup_price(&self, provider: &str, model: &str) -> Result<Option<PriceRow>>;
     async fn request_approval(&self, req: ReqApproval) -> Result<ApprovalOutcome>;
 }
@@ -116,6 +117,19 @@ impl SnapshotClient for UdsSnapshotClient {
         }
         let v: serde_json::Value =
             serde_json::from_slice(&body).with_context(|| "parse /v1/policy/snapshot JSON")?;
+        Ok(v)
+    }
+
+    async fn forecast(&self) -> Result<serde_json::Value> {
+        let (status, body) = self.get("/v1/policy/forecast").await?;
+        if !status.is_success() {
+            return Err(anyhow!(
+                "daemon returned {status} for /v1/policy/forecast: {}",
+                String::from_utf8_lossy(&body)
+            ));
+        }
+        let v: serde_json::Value =
+            serde_json::from_slice(&body).with_context(|| "parse /v1/policy/forecast JSON")?;
         Ok(v)
     }
 
@@ -187,6 +201,7 @@ fn urlencode(s: &str) -> String {
 #[derive(Clone, Default)]
 pub struct FakeSnapshotClient {
     snapshot: Option<serde_json::Value>,
+    forecast: Option<serde_json::Value>,
     pricing: std::collections::HashMap<(String, String), PriceRow>,
     fail_with: Option<String>,
     approval_outcome: Option<ApprovalOutcome>,
@@ -199,6 +214,10 @@ impl FakeSnapshotClient {
 
     pub fn with_snapshot(snapshot: serde_json::Value) -> Self {
         Self { snapshot: Some(snapshot), ..Self::default() }
+    }
+
+    pub fn with_forecast(forecast: serde_json::Value) -> Self {
+        Self { forecast: Some(forecast), ..Self::default() }
     }
 
     pub fn with_pricing_for(provider: &str, model: &str, input: i64, output: i64) -> Self {
@@ -235,6 +254,13 @@ impl SnapshotClient for FakeSnapshotClient {
             .snapshot
             .clone()
             .unwrap_or_else(|| serde_json::json!({"caps": [], "kill_switch_global": false})))
+    }
+
+    async fn forecast(&self) -> Result<serde_json::Value> {
+        if let Some(m) = &self.fail_with {
+            return Err(anyhow!(m.clone()));
+        }
+        Ok(self.forecast.clone().unwrap_or_else(|| serde_json::json!({"rows": []})))
     }
 
     async fn lookup_price(&self, provider: &str, model: &str) -> Result<Option<PriceRow>> {

@@ -128,6 +128,7 @@ pub fn build_router(state: SdkApiState) -> Router {
     Router::new()
         .route("/v1/policy/check", post(policy_check))
         .route("/v1/policy/snapshot", get(policy_snapshot))
+        .route("/v1/policy/forecast", get(policy_forecast))
         .route("/v1/pricing/lookup", get(pricing_lookup))
         .route("/v1/spend/observe", post(spend_observe))
         .route("/v1/approvals", post(create_approval))
@@ -529,6 +530,36 @@ async fn policy_snapshot(State(s): State<SdkApiState>, headers: HeaderMap) -> Re
     }
     match s.policy.snapshot().await {
         Ok(snap) => Json(snap).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error":"policy_unavailable"})))
+            .into_response(),
+    }
+}
+
+/// `GET /v1/policy/forecast` — per-cap spend forecast (trailing run-rate +
+/// time-to-breach), one row per snapshot cap, in snapshot order. Computed in the
+/// daemon from the policy snapshot so the MCP subprocess can proxy it without
+/// linking the policy engine. Mirrors `policy_snapshot`'s auth + fail behavior.
+async fn policy_forecast(State(s): State<SdkApiState>, headers: HeaderMap) -> Response {
+    if let Some(r) = auth_check(&headers, &s.bearer) {
+        return r;
+    }
+    match s.policy.snapshot().await {
+        Ok(snap) => {
+            let rows: Vec<spendwall_policy::CapForecast> = snap
+                .caps
+                .iter()
+                .map(|c| {
+                    spendwall_policy::forecast_cap(
+                        &c.id,
+                        &c.period,
+                        c.limit_cents,
+                        c.used_cents,
+                        c.remaining_cents,
+                    )
+                })
+                .collect();
+            Json(serde_json::json!({ "rows": rows })).into_response()
+        }
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({"error":"policy_unavailable"})))
             .into_response(),
     }

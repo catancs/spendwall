@@ -39,6 +39,17 @@ pub async fn handle_get_remaining_budget<C: SnapshotClient + ?Sized>(
     Ok(snap.to_string())
 }
 
+/// MCP `get_spend_forecast` tool: returns the per-cap forecast JSON unmodified.
+///
+/// The daemon computes the forecast (trailing run-rate + time-to-breach) from
+/// its policy snapshot at `GET /v1/policy/forecast`; this tool proxies it so a
+/// cost-aware agent can check whether it is on track to breach a budget before a
+/// large run. Returns the raw JSON string for a 1:1 `Content::text` wrap.
+pub async fn handle_get_spend_forecast<C: SnapshotClient + ?Sized>(client: &C) -> Result<String, ToolError> {
+    let forecast = client.forecast().await.map_err(|e| ToolError::Daemon(e.to_string()))?;
+    Ok(forecast.to_string())
+}
+
 /// MCP `estimate_cost` tool: computes ceil-1k cents for the given token
 /// counts using the daemon's pricing table.
 pub async fn handle_estimate_cost<C: SnapshotClient + ?Sized>(

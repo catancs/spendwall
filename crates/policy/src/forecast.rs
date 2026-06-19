@@ -1,4 +1,4 @@
-//! Per-cap spend forecasting (M4 F1).
+//! Per-cap spend forecasting (M4 F1/F2).
 //!
 //! Caps are evaluated over **rolling windows** spanning `[now-period, now]`, so
 //! there is no "elapsed since period start" — the forecast is **rate-based**,
@@ -8,10 +8,15 @@
 //! seconds.* This needs zero extra audit queries — everything comes from the
 //! policy snapshot. (EWMA-weighting for recent acceleration is the spec's v1.1
 //! follow-up and is intentionally not built here.)
+//!
+//! Lives in `policy` (next to [`crate::SerializableCap`]) so both the panel
+//! (`GET /api/forecast`) and the MCP `get_spend_forecast` tool can compute it
+//! from the same snapshot without duplicating the math.
 
 use serde::Serialize;
 
-/// One forecast row — the pinned wire contract for `GET /api/forecast`.
+/// One forecast row — the pinned wire contract for `GET /api/forecast` and the
+/// MCP `get_spend_forecast` tool.
 #[derive(Debug, Clone, Serialize)]
 pub struct CapForecast {
     pub id: String,
@@ -57,7 +62,7 @@ pub fn forecast_cap(
     }
 
     // A malformed period can't yield a meaningful rate — fall back softly.
-    let period_secs = match spendwall_policy::Period::parse(period) {
+    let period_secs = match crate::Period::parse(period) {
         Ok(p) => p.0.as_secs(),
         Err(_) => return base,
     };

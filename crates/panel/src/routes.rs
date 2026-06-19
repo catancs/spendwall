@@ -89,12 +89,12 @@ pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
 /// derived entirely from the policy snapshot (no extra audit query). Fail-soft:
 /// a snapshot error yields `{ "rows": [] }`, mirroring the other read routes.
 pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
-    let rows: Vec<crate::forecast::CapForecast> = match s.policy.snapshot().await {
+    let rows: Vec<spendwall_policy::CapForecast> = match s.policy.snapshot().await {
         Ok(snap) => snap
             .caps
             .iter()
             .map(|c| {
-                crate::forecast::forecast_cap(
+                spendwall_policy::forecast_cap(
                     &c.id,
                     &c.period,
                     c.limit_cents,

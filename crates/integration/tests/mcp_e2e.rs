@@ -143,6 +143,7 @@ async fn mcp_e2e__lists_tools() {
     let tools = resp["result"]["tools"].as_array().expect("tools array");
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert!(names.contains(&"get_remaining_budget"), "tools listed: {names:?}");
+    assert!(names.contains(&"get_spend_forecast"), "tools listed: {names:?}");
     assert!(names.contains(&"estimate_cost"), "tools listed: {names:?}");
     assert!(names.contains(&"request_preapproval"), "tools listed: {names:?}");
 

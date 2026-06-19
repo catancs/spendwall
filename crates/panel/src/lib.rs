@@ -4,7 +4,6 @@ pub mod assets;
 pub mod auth;
 pub mod bootstrap;
 pub mod client_context;
-pub mod forecast;
 pub mod login;
 pub mod loopback;
 pub mod routes;

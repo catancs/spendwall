@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 
 use super::client::FakeSnapshotClient;
-use super::tools::{handle_estimate_cost, handle_get_remaining_budget, ToolError};
+use super::tools::{handle_estimate_cost, handle_get_remaining_budget, handle_get_spend_forecast, ToolError};
 
 #[tokio::test]
 async fn handle_get_remaining_budget__returns_caps_with_remaining() {
@@ -24,6 +24,29 @@ async fn handle_get_remaining_budget__returns_caps_with_remaining() {
 async fn handle_get_remaining_budget__propagates_daemon_error() {
     let client = FakeSnapshotClient::failing("daemon down");
     let res = handle_get_remaining_budget(&client, None).await;
+    assert!(matches!(res, Err(ToolError::Daemon(_))));
+}
+
+#[tokio::test]
+async fn handle_get_spend_forecast__returns_forecast_rows_unmodified() {
+    let client = FakeSnapshotClient::with_forecast(serde_json::json!({
+        "rows": [
+            {"id":"monthly","period":"30d","limit_cents":10000,"used_cents":7200,
+             "remaining_cents":2800,"pct_used":0.72,"rate_cents_per_day":240,
+             "eta_to_breach_secs":1008000,"status":"at_risk"}
+        ]
+    }));
+    let out = handle_get_spend_forecast(&client).await.unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["rows"][0]["id"], "monthly");
+    assert_eq!(parsed["rows"][0]["status"], "at_risk");
+    assert_eq!(parsed["rows"][0]["eta_to_breach_secs"], 1_008_000);
+}
+
+#[tokio::test]
+async fn handle_get_spend_forecast__propagates_daemon_error() {
+    let client = FakeSnapshotClient::failing("daemon down");
+    let res = handle_get_spend_forecast(&client).await;
     assert!(matches!(res, Err(ToolError::Daemon(_))));
 }
 

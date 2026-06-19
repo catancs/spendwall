@@ -1,7 +1,8 @@
 //! rmcp `ServerHandler` implementation that exposes the Spendwall MCP tools
-//! over JSON-RPC stdio: `get_remaining_budget` and `estimate_cost` (read-only
-//! snapshots), plus `request_preapproval` — a BLOCKING human-in-the-loop spend
-//! approval request that holds until a human resolves it in the panel.
+//! over JSON-RPC stdio: `get_remaining_budget`, `get_spend_forecast`, and
+//! `estimate_cost` (read-only), plus `request_preapproval` — a BLOCKING
+//! human-in-the-loop spend approval request that holds until a human resolves
+//! it in the panel.
 //!
 //! Implementation note: this uses the **manual** `ServerHandler` impl rather
 //! than rmcp 0.1's `#[tool]` proc macros. Reasons:
@@ -36,7 +37,8 @@ use std::sync::Arc;
 
 use crate::client::{SnapshotClient, UdsSnapshotClient};
 use crate::tools::{
-    handle_estimate_cost, handle_get_remaining_budget, handle_request_preapproval, ToolError,
+    handle_estimate_cost, handle_get_remaining_budget, handle_get_spend_forecast, handle_request_preapproval,
+    ToolError,
 };
 
 /// rmcp service for Spendwall. Cheap to clone — the inner snapshot client is
@@ -58,6 +60,15 @@ impl SpendwallMcpService {
 struct GetRemainingBudgetArgs {
     /// Optional agent id; reserved for per-agent scoping in M2. Currently
     /// the snapshot is global so this is accepted-but-ignored.
+    #[serde(default)]
+    agent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[allow(dead_code)] // reserved for per-agent scoping; forecast is global today
+struct GetSpendForecastArgs {
+    /// Optional agent id; reserved for per-agent scoping. Currently the
+    /// forecast is global so this is accepted-but-ignored.
     #[serde(default)]
     agent_id: Option<String>,
 }
@@ -106,6 +117,17 @@ impl SpendwallMcpService {
                 input_schema: cached_schema_for_type::<GetRemainingBudgetArgs>(),
             },
             Tool {
+                name: "get_spend_forecast".into(),
+                description: "Forecast each spend cap's trajectory: trailing run-rate \
+                    (cents/day), projected time-to-breach, and a status of \
+                    over / at_risk / on_track. Read-only. Call this before a large \
+                    run to check whether you are on track to exhaust a budget. \
+                    Returns {\"rows\": [{\"id\", \"status\", \
+                    \"eta_to_breach_secs\", \"rate_cents_per_day\", ...}]}."
+                    .into(),
+                input_schema: cached_schema_for_type::<GetSpendForecastArgs>(),
+            },
+            Tool {
                 name: "estimate_cost".into(),
                 description: "Estimate the cost in cents of a request given (provider, \
                     model, input_tokens, output_tokens). Returns \
@@ -141,6 +163,18 @@ impl SpendwallMcpService {
                     None => GetRemainingBudgetArgs { agent_id: None },
                 };
                 match handle_get_remaining_budget(&*self.client, parsed.agent_id.as_deref()).await {
+                    Ok(json) => Ok(CallToolResult::success(vec![Content::text(json)])),
+                    Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+                }
+            }
+            "get_spend_forecast" => {
+                // agent_id is parsed-but-ignored (forecast is global today); parse
+                // so unknown fields fail loudly via serde rather than silently.
+                let _parsed: GetSpendForecastArgs = match args {
+                    Some(o) => parse_json_object(o)?,
+                    None => GetSpendForecastArgs { agent_id: None },
+                };
+                match handle_get_spend_forecast(&*self.client).await {
                     Ok(json) => Ok(CallToolResult::success(vec![Content::text(json)])),
                     Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
                 }
@@ -205,9 +239,11 @@ impl ServerHandler for SpendwallMcpService {
             instructions: Some(
                 "Spendwall cost-control tools. Use get_remaining_budget before \
                 spending and estimate_cost to predict a model call's cost from \
-                token counts (both read-only). Use request_preapproval to ask a \
-                human to approve a planned spend before incurring it — it BLOCKS \
-                until the human approves or denies, or it times out."
+                token counts. Use get_spend_forecast to check whether you are on \
+                track to breach a budget (trailing run-rate + time-to-breach) \
+                before a large run (all three read-only). Use request_preapproval \
+                to ask a human to approve a planned spend before incurring it — it \
+                BLOCKS until the human approves or denies, or it times out."
                     .into(),
             ),
             ..ServerInfo::default()
