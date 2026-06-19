@@ -18,6 +18,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check Helm appVersion matches workspace version
+        run: bash scripts/check-appversion.sh
   test:
     runs-on: ${{ matrix.os }}
     strategy:
