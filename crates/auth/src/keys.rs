@@ -12,7 +12,7 @@
 //! materialization, and CRUD are later sub-projects (VK2–VK4).
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 /// Errors building a [`KeyStore`] from a TOML document.
@@ -29,7 +29,7 @@ pub enum KeyStoreError {
 /// A per-key spend budget, materialized into a synthetic cap in the policy load
 /// path (VK3). Kept as raw strings here so `crates/auth` stays free of a policy
 /// dependency; period/action are validated when the cap is built or on write.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyBudget {
     pub period: String,
     pub limit_cents: i64,
@@ -39,25 +39,25 @@ pub struct KeyBudget {
 /// One virtual key. The on-disk `[[key]]` shape and the in-memory record are the
 /// same struct (serde-driven). Legacy `[bearer] tokens` entries are synthesized
 /// into anonymous records with an empty scope and no budget/expiry.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KeyRecord {
     pub id: String,
     pub token: String,
     #[serde(default)]
     pub scope: spendwall_core::ScopePredicate,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<KeyBudget>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<DateTime<Utc>>,
     /// A legacy `[bearer] tokens` entry — no identity, no scope, no budget.
     /// Anonymous keys are never stamped as a `key_id` on a request and never
     /// bind a per-key cap, so the legacy bearer keeps its old "unscoped" meaning.
-    /// Always `false` for a `[[key]]` table (serde default).
-    #[serde(default, skip_deserializing)]
+    /// Internal flag only — never read from or written to disk.
+    #[serde(default, skip)]
     pub anonymous: bool,
 }
 

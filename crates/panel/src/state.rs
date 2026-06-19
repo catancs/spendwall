@@ -22,6 +22,11 @@ pub struct AppState {
     /// Path to `labels.toml` — the labels routes read/write it
     /// (`config_write::set_labels`); a daemon restart picks up changes.
     pub labels_path: std::sync::Arc<std::path::PathBuf>,
+    /// Path to `auth.toml` — the virtual-key CRUD routes read/write its
+    /// `[[key]]` tables (`spendwall_auth::keys_write`); the daemon's
+    /// `auth_watcher` hot-reloads the live `KeyHandle` and per-key budget caps
+    /// on change (so, like caps, the routes never touch in-process state).
+    pub auth_path: std::sync::Arc<std::path::PathBuf>,
     pub users: spendwall_auth::UserStore,
     pub sessions: spendwall_auth::SessionStore,
     pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
@@ -40,6 +45,7 @@ impl AppState {
         let caps_path = std::sync::Arc::new(dir.path().join("caps.toml"));
         let config_path = std::sync::Arc::new(dir.path().join("config.toml"));
         let labels_path = std::sync::Arc::new(dir.path().join("labels.toml"));
+        let auth_path = std::sync::Arc::new(dir.path().join("auth.toml"));
         // The alerts routes read/write config.toml ON DISK, and `set_alerts`
         // validates by reparsing the WHOLE Config (every required section must
         // be present). So write a complete default config here; do NOT
@@ -58,6 +64,7 @@ impl AppState {
             caps_path,
             config_path,
             labels_path,
+            auth_path,
             users,
             sessions,
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),

@@ -47,6 +47,7 @@ libc         = "0.2"
 rand         = { workspace = true }
 data-encoding = { workspace = true }
 toml_edit     = { workspace = true }
+notify-debouncer-full = { workspace = true }
 
 [dev-dependencies]
 tempfile     = { workspace = true }

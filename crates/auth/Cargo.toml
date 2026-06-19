@@ -11,6 +11,7 @@ spendwall-core   = { path = "../core" }
 sqlx        = { workspace = true }
 serde       = { workspace = true }
 toml        = { workspace = true }
+toml_edit   = { workspace = true }
 subtle      = { workspace = true }
 arc-swap    = { workspace = true }
 thiserror   = { workspace = true }

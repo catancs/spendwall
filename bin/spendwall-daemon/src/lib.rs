@@ -1,5 +1,6 @@
 pub mod anomaly_tick;
 pub mod auth_init;
+pub mod auth_watcher;
 pub mod expirer;
 pub mod pid;
 pub mod runtime;

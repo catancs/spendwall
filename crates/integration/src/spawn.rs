@@ -91,6 +91,7 @@ impl TestDaemon {
             ),
             config_path: Arc::new(dir.path().join("config.toml")),
             labels_path: Arc::new(dir.path().join("labels.toml")),
+            auth_path: Arc::new(dir.path().join("auth.toml")),
             users: UserStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),

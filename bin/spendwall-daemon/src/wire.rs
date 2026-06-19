@@ -253,6 +253,7 @@ async fn run_until(
         caps_path: Arc::new(caps_path.clone()),
         config_path: Arc::new(cfg_path.clone()),
         labels_path: Arc::new(dir.join("labels.toml")),
+        auth_path: Arc::new(auth_path.clone()),
         users: spendwall_auth::UserStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,
@@ -386,6 +387,10 @@ async fn run_until(
     let key_store = spendwall_auth::KeyStore::load_from_path(&auth_path)
         .with_context(|| format!("failed to load virtual keys from {}", auth_path.display()))?;
     let key_handle = spendwall_auth::new_handle(key_store);
+    // Hot-reload auth.toml on edit: swap the live key store (scope/expiry/revoke/
+    // new-key auth) and re-push per-key budget caps. Best-effort, like CapsWatcher.
+    let _auth_watcher =
+        crate::auth_watcher::AuthWatcher::start(auth_path.clone(), key_handle.clone(), policy.clone()).ok();
     // Resolve the configured UDS path. Tilde-expand first; if the result is
     // still relative, anchor it under `dir` (the --config-dir) so a daemon
     // started against a non-default dir doesn't accidentally collide with
