@@ -1,6 +1,6 @@
 use super::actor::*;
 use super::evaluate::SpendRequest;
-use super::types::{Cap, Period, PolicyState};
+use super::types::{BudgetReset, Cap, Period, PolicyState};
 use spendwall_core::{Action, AgentId, CapId, ScopePredicate};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -13,6 +13,7 @@ fn cap(id: &str, limit: i64) -> Cap {
         limit_cents: limit,
         action: Action::Block,
         alert_channels: vec![],
+        reset: BudgetReset::Rolling,
     }
 }
 
@@ -24,6 +25,7 @@ fn key_cap(id: &str, key_id: &str, limit: i64) -> Cap {
         limit_cents: limit,
         action: Action::Block,
         alert_channels: vec![],
+        reset: BudgetReset::Rolling,
     }
 }
 

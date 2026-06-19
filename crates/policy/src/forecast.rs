@@ -34,15 +34,40 @@ pub struct CapForecast {
     pub status: String,
 }
 
-/// Compute a [`CapForecast`] from a cap's snapshot fields. Pure and total: a
-/// malformed `period` (or a non-positive `limit_cents`) falls back softly to an
-/// `on_track` row with a zero rate and no eta rather than panicking.
+/// Compute a [`CapForecast`] from a cap's snapshot fields, assuming a **rolling**
+/// window. Pure and total: a malformed `period` (or a non-positive `limit_cents`)
+/// falls back softly to an `on_track` row with a zero rate and no eta rather than
+/// panicking.
+///
+/// This is the historical entry point and its signature is a pinned wire contract
+/// (called from the panel and the MCP `get_spend_forecast` route). For
+/// calendar-aligned caps prefer [`forecast_cap_calendar`], which bounds `at_risk`
+/// to time-until-reset; `forecast_cap` delegates to it with no reset horizon.
 pub fn forecast_cap(
     id: &str,
     period: &str,
     limit_cents: i64,
     used_cents: i64,
     remaining_cents: i64,
+) -> CapForecast {
+    forecast_cap_calendar(id, period, limit_cents, used_cents, remaining_cents, None)
+}
+
+/// Like [`forecast_cap`], but `reset_horizon_secs` (when `Some`) is the number of
+/// seconds until the calendar window resets. For a calendar cap the meaningful
+/// `at_risk` horizon is *time until the budget resets*, not the full `period`
+/// duration — so we flag `at_risk` when the projected eta-to-breach lands before
+/// the next reset. The run-rate / eta math is unchanged: it stays elapsed-rate
+/// based (`used_cents` over the window length), exactly as in rolling mode.
+///
+/// `None` ⇒ rolling behavior (horizon == `period`), identical to the original.
+pub fn forecast_cap_calendar(
+    id: &str,
+    period: &str,
+    limit_cents: i64,
+    used_cents: i64,
+    remaining_cents: i64,
+    reset_horizon_secs: Option<i64>,
 ) -> CapForecast {
     let base = CapForecast {
         id: id.to_string(),
@@ -85,8 +110,12 @@ pub fn forecast_cap(
         None
     };
 
+    // Horizon for the `at_risk` test: time-until-reset for a calendar cap, else
+    // the full rolling period. `at_risk` means "projected to breach before the
+    // window's edge" — for a calendar budget that edge is the next reset.
+    let horizon_secs = reset_horizon_secs.unwrap_or(period_secs as i64);
     let status = match eta_to_breach_secs {
-        Some(e) if e <= period_secs as i64 => "at_risk",
+        Some(e) if e <= horizon_secs => "at_risk",
         _ => "on_track",
     };
 

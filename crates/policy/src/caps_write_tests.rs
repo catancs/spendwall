@@ -56,6 +56,35 @@ fn scoped_caps_round_trip() {
 }
 
 #[test]
+fn reset_field_round_trips_through_caps_toml() {
+    use crate::types::BudgetReset;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("caps.toml");
+    // A calendar (monthly) cap written via the same path the panel/CLI use.
+    let monthly: Cap = toml::from_str(
+        "id = \"billing\"\nperiod = \"30d\"\nlimit_cents = 50000\naction = \"block\"\nreset = \"monthly\"\n",
+    )
+    .unwrap();
+    assert_eq!(monthly.reset, BudgetReset::Monthly);
+    upsert_cap(&path, &monthly).unwrap();
+
+    // The serialized TOML carries the scalar `reset` key...
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(on_disk.contains("reset = \"monthly\""), "reset serialized as a scalar: {on_disk}");
+
+    // ...and reloads to the same value.
+    let f = CapsFile::load_from_path(&path).unwrap();
+    assert_eq!(f.caps.len(), 1);
+    assert_eq!(f.caps[0].reset, BudgetReset::Monthly);
+
+    // A second, omitted-reset cap defaults to Rolling (back-compat).
+    upsert_cap(&path, &cap("legacy", "alert", 100)).unwrap();
+    let f = CapsFile::load_from_path(&path).unwrap();
+    let legacy = f.caps.iter().find(|c| c.id.as_str() == "legacy").unwrap();
+    assert_eq!(legacy.reset, BudgetReset::Rolling);
+}
+
+#[test]
 fn write_is_atomic_no_temp_left() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("caps.toml");

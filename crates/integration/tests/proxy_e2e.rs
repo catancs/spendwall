@@ -47,6 +47,7 @@ async fn proxy_path__exceeds_cap_returns_402_with_appeal_url() {
         limit_cents: 1,
         action: Action::Block,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     daemon
         .state

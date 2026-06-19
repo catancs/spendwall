@@ -110,12 +110,15 @@ impl PolicyEngine {
                         }
                     }
                     PolicyCommand::Snapshot { reply } => {
+                        // Single wall-clock read so every cap's window resolves
+                        // against a consistent `now` (matches `evaluate`).
+                        let now_utc = chrono::Utc::now();
                         let caps: Vec<SerializableCap> = merged
                             .iter()
                             .map(|cap| {
                                 let used = counters
                                     .get_mut(&cap.id)
-                                    .map(|c| c.sum_in_window(cap.period.0))
+                                    .map(|c| c.sum_in_window(cap.window_len(now_utc)))
                                     .unwrap_or(0);
                                 let remaining = cap.limit_cents.saturating_sub(used);
                                 SerializableCap {
@@ -125,6 +128,8 @@ impl PolicyEngine {
                                     used_cents: used,
                                     remaining_cents: remaining,
                                     action: action_to_str(cap.action).to_string(),
+                                    reset: cap.reset.as_str().to_string(),
+                                    secs_until_reset: cap.secs_until_reset(now_utc),
                                 }
                             })
                             .collect();

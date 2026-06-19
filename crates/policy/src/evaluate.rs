@@ -43,10 +43,16 @@ pub fn evaluate(
     let scope = req.axes();
     let matching: Vec<&Cap> = caps.iter().filter(|c| c.scope.matches(&scope)).collect();
 
+    // One wall-clock read for the whole evaluation so every matching cap resolves
+    // its window against a consistent `now`. For rolling caps `window_len` returns
+    // `period` exactly (behavior unchanged); for calendar caps it returns
+    // `now - boundary`, which the Instant-based counter consumes identically.
+    let now_utc = chrono::Utc::now();
+
     let mut decision = PolicyDecision::default();
     for cap in &matching {
         let counter = counters.entry(cap.id.clone()).or_default();
-        let used = counter.sum_in_window(cap.period.0);
+        let used = counter.sum_in_window(cap.window_len(now_utc));
         let projected = used + req.estimated_cost_cents;
         // Approaching fires once per cap whenever this request *first crosses*
         // the 80% line (regardless of action). Computed against the

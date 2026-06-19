@@ -261,6 +261,7 @@ async fn snapshot_returns_caps_and_running_totals() {
                 period: spendwall_policy::types::Period(std::time::Duration::from_secs(86_400)),
                 limit_cents: 10_000,
                 alert_channels: vec![],
+                reset: spendwall_policy::BudgetReset::Rolling,
             }],
             kill_switch_global: false,
         })
@@ -398,6 +399,7 @@ async fn approval_state() -> SdkApiState {
             limit_cents: 1,
             action: Action::RequireApproval,
             alert_channels: vec![],
+            reset: spendwall_policy::BudgetReset::Rolling,
         }],
         kill_switch_global: false,
     });

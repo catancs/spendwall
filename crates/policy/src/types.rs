@@ -1,3 +1,4 @@
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use spendwall_core::{Action, CapId, ScopePredicate};
 use std::time::Duration;
@@ -57,6 +58,34 @@ impl Period {
     }
 }
 
+/// How a cap's spending window resets.
+///
+/// `Rolling` (the default) keeps the historical behavior exactly: the window is
+/// the trailing `[now - period, now]` interval driven by the cap's `period`
+/// duration. The calendar variants instead count spend since the start of the
+/// current UTC calendar **day** / ISO **week** (Monday 00:00) / **month** (1st
+/// 00:00) — aligning with how market tools (TrueFoundry, OpenRouter, provider
+/// consoles) and real billing cycles reset budgets.
+///
+/// For the calendar variants the cap's `period` **duration is irrelevant to the
+/// window math** — the boundary is computed from the wall clock, not `period`.
+/// `period` is still required on the struct (kept for back-compat parsing and so
+/// the forecast/snapshot have a horizon to display), but it does not affect which
+/// spend is counted when `reset != Rolling`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetReset {
+    /// Trailing `[now - period, now]` window (historical default).
+    #[default]
+    Rolling,
+    /// Since 00:00:00 UTC of the current calendar day.
+    Daily,
+    /// Since Monday 00:00:00 UTC of the current ISO week.
+    Weekly,
+    /// Since the 1st at 00:00:00 UTC of the current calendar month.
+    Monthly,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cap {
     pub id: CapId,
@@ -71,6 +100,73 @@ pub struct Cap {
     pub action: Action,
     #[serde(default)]
     pub alert_channels: Vec<String>,
+    /// Opt-in calendar-aligned reset mode. Omitted in caps.toml ⇒ `Rolling`
+    /// (`#[serde(default)]`), so every existing cap keeps its trailing-window
+    /// behavior and the on-disk format stays backward compatible.
+    #[serde(default, skip_serializing_if = "BudgetReset::is_rolling")]
+    pub reset: BudgetReset,
+}
+
+/// Start of the current UTC calendar day (00:00:00) at or before `now`.
+fn start_of_utc_day(now: DateTime<Utc>) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
+        .single()
+        // 00:00:00 UTC always exists and is unambiguous; the fallback only
+        // guards the (impossible-for-UTC) `LocalResult::None/Ambiguous` arms.
+        .unwrap_or(now)
+}
+
+/// Start of the current ISO week (Monday 00:00:00 UTC) at or before `now`.
+fn start_of_utc_iso_week(now: DateTime<Utc>) -> DateTime<Utc> {
+    // `weekday().num_days_from_monday()` is 0 for Monday … 6 for Sunday.
+    let back = now.weekday().num_days_from_monday() as i64;
+    start_of_utc_day(now) - ChronoDuration::days(back)
+}
+
+/// Start of the current UTC calendar month (1st, 00:00:00) at or before `now`.
+fn start_of_utc_month(now: DateTime<Utc>) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0).single().unwrap_or(now)
+}
+
+impl Cap {
+    /// How far back the cap's spend window starts, expressed as a [`Duration`]
+    /// *before* `now`. This is the single place the rolling-vs-calendar choice is
+    /// resolved into the trailing-`Duration` shape the [`crate::counter`] already
+    /// understands, which is why `SpendWindowCounter::sum_in_window` did not need
+    /// a new signature — callers compute this `Duration` and pass it through.
+    ///
+    /// * `Rolling`  → exactly `period` (historical, unchanged).
+    /// * calendar   → `now - boundary`, clamped to `>= 0`. A clamp to zero would
+    ///   only happen if `now` were before the boundary, which can't occur since
+    ///   the boundary is derived from `now` itself.
+    pub fn window_len(&self, now: DateTime<Utc>) -> Duration {
+        let boundary = match self.reset {
+            BudgetReset::Rolling => return self.period.0,
+            BudgetReset::Daily => start_of_utc_day(now),
+            BudgetReset::Weekly => start_of_utc_iso_week(now),
+            BudgetReset::Monthly => start_of_utc_month(now),
+        };
+        (now - boundary).to_std().unwrap_or(Duration::ZERO)
+    }
+
+    /// Seconds until this cap's window *resets* (the next calendar boundary),
+    /// measured from `now`. `None` for `Rolling`, which never resets as a step —
+    /// it slides continuously, so "time until reset" is undefined. Used by the
+    /// forecast to bound `at_risk` to the time actually remaining in a calendar
+    /// budget period rather than the full `period` duration.
+    pub fn secs_until_reset(&self, now: DateTime<Utc>) -> Option<i64> {
+        let next = match self.reset {
+            BudgetReset::Rolling => return None,
+            BudgetReset::Daily => start_of_utc_day(now) + ChronoDuration::days(1),
+            BudgetReset::Weekly => start_of_utc_iso_week(now) + ChronoDuration::weeks(1),
+            BudgetReset::Monthly => {
+                let (y, m) =
+                    if now.month() == 12 { (now.year() + 1, 1) } else { (now.year(), now.month() + 1) };
+                Utc.with_ymd_and_hms(y, m, 1, 0, 0, 0).single().unwrap_or(now)
+            }
+        };
+        Some((next - now).num_seconds().max(0))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -93,11 +189,39 @@ pub struct SerializableSnapshot {
 pub struct SerializableCap {
     pub id: String,
     /// Human-readable period (e.g. `"1d"`, `"1h"`). Mirrors the on-disk
-    /// representation used by `Period`'s humantime serde implementation.
+    /// representation used by `Period`'s humantime serde implementation. For
+    /// calendar caps this is still the configured `period` duration, but the
+    /// `reset` field below is what actually governs the window — the panel
+    /// shows `reset` (e.g. "monthly") in preference to `period` for those.
     pub period: String,
     pub limit_cents: i64,
     pub used_cents: i64,
     pub remaining_cents: i64,
     /// Lower-snake-case action — `alert` / `block` / `require_approval`.
     pub action: String,
+    /// Calendar reset mode: `rolling` / `daily` / `weekly` / `monthly`. Stable
+    /// wire field consumed by the panel Caps card. `rolling` for every legacy cap.
+    pub reset: String,
+    /// Seconds until the calendar window next resets, or `null` for rolling caps
+    /// (which never reset as a discrete step). Lets the forecast bound `at_risk`
+    /// to the time remaining in the current calendar budget period.
+    pub secs_until_reset: Option<i64>,
+}
+
+impl BudgetReset {
+    /// True for the default rolling mode — used to omit `reset` from serialized
+    /// caps.toml so existing/panel-written files don't gain `reset = "rolling"`.
+    pub fn is_rolling(&self) -> bool {
+        matches!(self, BudgetReset::Rolling)
+    }
+
+    /// Lower-snake-case wire form, matching the serde rename used on-disk.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BudgetReset::Rolling => "rolling",
+            BudgetReset::Daily => "daily",
+            BudgetReset::Weekly => "weekly",
+            BudgetReset::Monthly => "monthly",
+        }
+    }
 }

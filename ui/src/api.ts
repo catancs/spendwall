@@ -202,12 +202,18 @@ export function fetchEvents(f: EventFilters): Promise<SpendEventRow[]> {
   return fetchRows<SpendEventRow>(`/api/spend/events?${p}`);
 }
 
+/** Calendar reset mode for a cap. `rolling` (default) keeps the trailing
+ *  `[now - period, now]` window; the others reset on UTC calendar boundaries. */
+export type BudgetReset = "rolling" | "daily" | "weekly" | "monthly";
+
 export interface CapRow {
   id: string;
   period: string; // humanized: "1h" | "1d" | "7d" | "30d"
   limit_cents: number;
   action: "alert" | "block" | "require_approval";
   scope: ScopePredicate;
+  /** Optional on write (omitted ⇒ rolling); always present on read snapshots. */
+  reset?: BudgetReset;
 }
 
 export async function fetchCaps(): Promise<CapRow[]> {

@@ -476,6 +476,7 @@ async fn forecast_seeded_cap_reports_row_with_usage() {
         limit_cents: 10_000,
         action: spendwall_core::Action::Alert,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     state.policy.replace_state(PolicyState { caps: vec![cap], kill_switch_global: false }).await.unwrap();
 

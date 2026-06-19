@@ -200,6 +200,7 @@ async fn mcp_e2e__get_remaining_budget_round_trip_via_daemon() {
                 period: Period(Duration::from_secs(86_400)),
                 limit_cents: 10_000,
                 alert_channels: vec![],
+                reset: spendwall_policy::BudgetReset::Rolling,
             }],
             kill_switch_global: false,
         })

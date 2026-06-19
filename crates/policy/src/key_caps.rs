@@ -8,7 +8,7 @@
 //! dependency on `auth` — mirroring `forecast_cap`. The daemon's `wire.rs`, which
 //! depends on both crates, does the gluing.
 
-use crate::types::{Cap, Period, PolicyError};
+use crate::types::{BudgetReset, Cap, Period, PolicyError};
 use spendwall_core::{Action, CapId, ScopePredicate};
 
 /// Build the synthetic per-key budget cap for `key_id`. Validates period/action/
@@ -42,6 +42,9 @@ pub fn key_budget_cap(
         limit_cents,
         action,
         alert_channels: vec![],
+        // Per-key budgets reset on the rolling window, matching their existing
+        // semantics; calendar resets are a caps.toml-only opt-in for now.
+        reset: BudgetReset::Rolling,
     })
 }
 

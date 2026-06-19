@@ -188,12 +188,16 @@ pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
             .caps
             .iter()
             .map(|c| {
-                spendwall_policy::forecast_cap(
+                // `secs_until_reset` is `Some(..)` only for calendar caps; for
+                // those it bounds the `at_risk` horizon to time-until-reset.
+                // Rolling caps pass `None`, giving the historical period horizon.
+                spendwall_policy::forecast_cap_calendar(
                     &c.id,
                     &c.period,
                     c.limit_cents,
                     c.used_cents,
                     c.remaining_cents,
+                    c.secs_until_reset,
                 )
             })
             .collect(),

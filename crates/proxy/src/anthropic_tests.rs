@@ -281,6 +281,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         limit_cents: 1,
         action: Action::Block,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     let state = PolicyState { caps: vec![cap], kill_switch_global: false };
     let policy = PolicyEngine::spawn(state);
@@ -462,6 +463,7 @@ async fn approval_required_state_with_ttl(
         limit_cents: 1, // tiny limit → any non-zero estimate triggers RequireApproval
         action: Action::RequireApproval,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     let policy = PolicyEngine::spawn(PolicyState { caps: vec![cap], kill_switch_global: false });
     let state = ProxyState {
@@ -645,6 +647,7 @@ async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
         period: Period(std::time::Duration::from_secs(3600)),
         limit_cents: 1,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     let state_val = PolicyState { caps: vec![cap], kill_switch_global: false };
 

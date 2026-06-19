@@ -41,6 +41,7 @@ fn approval_cap() -> Cap {
         limit_cents: 1, // any non-zero estimate requires approval
         action: Action::RequireApproval,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     }
 }
 

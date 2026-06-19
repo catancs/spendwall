@@ -13,10 +13,10 @@ pub use actor::{PolicyCommand, PolicyEngine};
 pub use caps_file::{CapsFile, CapsFileError};
 pub use caps_watcher::CapsWatcher;
 pub use evaluate::{evaluate, SpendRequest};
-pub use forecast::{forecast_cap, CapForecast};
+pub use forecast::{forecast_cap, forecast_cap_calendar, CapForecast};
 pub use key_caps::key_budget_cap;
 pub use kill_switch::KillSwitchMap;
-pub use types::{Cap, Period, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
+pub use types::{BudgetReset, Cap, Period, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
 
 #[cfg(test)]
 mod actor_tests;

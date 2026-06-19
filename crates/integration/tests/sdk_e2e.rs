@@ -61,6 +61,7 @@ async fn sdk_path__enforce_blocks_with_typed_response() {
         limit_cents: 1,
         action: Action::Block,
         alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
     };
     d.state.policy.replace_state(PolicyState { caps: vec![cap], kill_switch_global: false }).await.unwrap();
 

@@ -582,12 +582,15 @@ async fn policy_forecast(State(s): State<SdkApiState>, headers: HeaderMap) -> Re
                 .caps
                 .iter()
                 .map(|c| {
-                    spendwall_policy::forecast_cap(
+                    // Calendar-aware: for a calendar cap, at_risk uses time-to-reset
+                    // (Some(secs)); rolling caps pass None → identical to forecast_cap.
+                    spendwall_policy::forecast_cap_calendar(
                         &c.id,
                         &c.period,
                         c.limit_cents,
                         c.used_cents,
                         c.remaining_cents,
+                        c.secs_until_reset,
                     )
                 })
                 .collect();
