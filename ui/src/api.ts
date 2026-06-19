@@ -197,6 +197,59 @@ export async function deleteCap(id: string): Promise<void> {
   if (!r.ok) throw new Error(`delete failed: ${r.status}`);
 }
 
+/* ---- Virtual keys --------------------------------------------------- */
+
+/** Non-secret view of a virtual key as returned by GET /api/keys.
+ *  The token is never included here — it is shown only once at creation. */
+export interface KeyRow {
+  id: string;
+  scope: ScopePredicate;
+  budget: { period: string; limit_cents: number; action: string } | null;
+  created_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  status: "active" | "revoked" | "expired";
+}
+
+/** Body for POST /api/keys. Scope, budget and expiry are all optional. */
+export interface KeyCreate {
+  id: string;
+  scope?: ScopePredicate;
+  budget?: { period: string; limit_cents: number; action: string };
+  expires_at?: string;
+}
+
+export async function fetchKeys(): Promise<KeyRow[]> {
+  const r = await fetch("/api/keys");
+  const j = await r.json();
+  return (j.rows ?? []) as KeyRow[];
+}
+
+/** Create a virtual key. Returns the secret token, which is shown ONCE and
+ *  never returned again. Throws with the server detail on 400. */
+export async function createKey(body: KeyCreate): Promise<{ id: string; token: string }> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/keys", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail).catch(() => r.statusText);
+    throw new Error(detail || `create failed: ${r.status}`);
+  }
+  return (await r.json()) as { id: string; token: string };
+}
+
+export async function revokeKey(id: string): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/keys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`revoke failed: ${r.status}`);
+}
+
 export interface KillSwitchState {
   global: boolean;
   agents: { agent_id: string; stopped: boolean }[];

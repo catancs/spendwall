@@ -9,6 +9,7 @@ import {
 import { connectEvents } from "./ws";
 import { Controls } from "./Controls";
 import { Caps } from "./Caps";
+import { Keys } from "./Keys";
 import { Spend } from "./Spend";
 import { Usage } from "./Usage";
 import { Approvals } from "./Approvals";
@@ -87,6 +88,7 @@ export function App() {
 
       <Controls />
       <Caps />
+      <Keys />
       <Spend />
       <Usage />
       <Approvals />
