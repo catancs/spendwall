@@ -28,7 +28,7 @@ use rmcp::{
         PaginatedRequestParam, ServerCapabilities, ServerInfo, Tool,
     },
     service::{RequestContext, RoleServer},
-    transport::stdio,
+    transport::{stdio, SseServer},
     Error as McpError, ServerHandler, ServiceExt,
 };
 use serde::Deserialize;
@@ -107,7 +107,9 @@ struct RequestPreapprovalArgs {
 }
 
 impl SpendwallMcpService {
-    fn tool_descriptors() -> Vec<Tool> {
+    /// The tool descriptors advertised on `tools/list`. `pub(crate)` so tests
+    /// can assert the same set backs every transport (stdio + SSE/HTTP).
+    pub(crate) fn tool_descriptors() -> Vec<Tool> {
         vec![
             Tool {
                 name: "get_remaining_budget".into(),
@@ -283,5 +285,49 @@ pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String, agent_id: S
     let service = SpendwallMcpService::new(client, agent_id);
     let running = service.serve(stdio()).await.with_context(|| "rmcp serve over stdio")?;
     running.waiting().await.with_context(|| "rmcp service join")?;
+    Ok(())
+}
+
+/// Serve the Spendwall MCP service over HTTP on `bind`, using rmcp 0.1.x's
+/// **SSE** server transport (`transport-sse-server`). This is the only HTTP
+/// MCP server transport rmcp 0.1.5 ships; the newer **streamable-HTTP** server
+/// transport (`transport-streamable-http-server`) does not exist until rmcp
+/// 0.2+. Endpoints follow rmcp's defaults: `GET /sse` (event stream) and
+/// `POST /message?sessionId=...` (client→server JSON-RPC).
+///
+/// `uds_path`, `bearer`, and `agent_id` are the same daemon deps `run_stdio`
+/// takes; the handler is constructed identically so both transports share one
+/// `ServerHandler` and one set of tool logic. A fresh `SpendwallMcpService`
+/// clone backs each SSE connection.
+///
+/// Blocks until the server is cancelled (e.g. `Ctrl-C`) or the bind fails.
+/// Auth note: unlike the UDS surface, this binds a TCP port with **no bearer
+/// check** at the MCP layer — rmcp 0.1's SSE server has no auth hook, so the
+/// caller must keep `bind` loopback-only (or front it with an authenticating
+/// proxy). The bearer here only authenticates the MCP→daemon UDS hop, not the
+/// inbound HTTP client. See the report for the wiring contract.
+pub async fn run_http(
+    bind: std::net::SocketAddr,
+    uds_path: std::path::PathBuf,
+    bearer: String,
+    agent_id: String,
+) -> Result<()> {
+    if !uds_path.exists() {
+        return Err(anyhow!("SDK UDS not found at {} — is `spendwall daemon` running?", uds_path.display()));
+    }
+    let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
+    let service = SpendwallMcpService::new(client, agent_id);
+
+    let sse = SseServer::serve(bind).await.with_context(|| format!("bind MCP SSE server on {bind}"))?;
+    // `with_service` spawns the accept loop and returns the server's
+    // cancellation token. Each inbound SSE connection gets its own service
+    // clone backed by the shared `Arc<dyn SnapshotClient>`.
+    let ct = sse.with_service(move || service.clone());
+
+    // Block until the server's cancellation token trips. The daemon supervises
+    // shutdown the same way it does `run_stdio` — by ending this task (its drop
+    // also cancels the token). This mirrors `run_stdio`'s `waiting()` blocking
+    // semantics: the function returns only when the transport is torn down.
+    ct.cancelled().await;
     Ok(())
 }

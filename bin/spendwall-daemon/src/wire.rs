@@ -289,6 +289,28 @@ async fn run_until(
         }
     });
 
+    // Enforce the spend-event retention window (daily). `keep_days <= 0` is a
+    // no-op in the prune fns (retain forever). interval() fires once immediately,
+    // so a restart also prunes on boot. Without this, spend_events grew unbounded.
+    let retention_pool = pool.clone();
+    let keep_days = cfg.retention.spend_events_keep_days as i64;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(86_400));
+        loop {
+            tick.tick().await;
+            match spendwall_audit::prune_spend_events(&retention_pool, keep_days).await {
+                Ok(n) if n > 0 => tracing::info!("pruned {n} spend_events past retention"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("retention prune (spend_events) failed: {e}"),
+            }
+            match spendwall_audit::prune_anomaly_detections(&retention_pool, keep_days).await {
+                Ok(n) if n > 0 => tracing::info!("pruned {n} anomaly_detections past retention"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("retention prune (anomaly) failed: {e}"),
+            }
+        }
+    });
+
     // ---- proxy listener ------------------------------------------------------
     let proxy_addr: SocketAddr =
         format!("{}:{}", cfg.listeners.proxy.bind, cfg.listeners.proxy.port).parse()?;
@@ -322,6 +344,10 @@ async fn run_until(
                 tracing::warn!(error = %e, "alerts: invalid email config, skipping email transport")
             }
         }
+    }
+    if let Some(url) = cfg.alerts.webhook_url.as_ref() {
+        let headers = cfg.alerts.webhook_headers.clone().unwrap_or_default();
+        transports.push(Arc::new(spendwall_alerts::WebhookTransport::new(url.clone(), headers)));
     }
     let alerts = Arc::new(spendwall_alerts::AlertDispatcher::new(
         transports,
@@ -435,6 +461,36 @@ async fn run_until(
         .await;
     });
     tracing::info!("sdk_api UDS listening on {}", sdk_socket_path.display());
+
+    // ---- optional MCP-over-HTTP (SSE) listener -------------------------------
+    // Gated by config (default off). Hosts the same MCP tools as the stdio
+    // server, connecting to our own sdk_api UDS with the daemon bearer.
+    // SECURITY: rmcp 0.1.5's SSE server has no inbound auth, so a non-loopback
+    // bind exposes an UNAUTHENTICATED MCP surface (incl. request_preapproval) —
+    // warn loudly; operators must front it with an authenticating proxy. The
+    // agent_id is a fixed label because the HTTP surface is multi-client (the
+    // read tools ignore agent_id; preapproval attributes to this label).
+    if cfg.listeners.mcp_http.enabled {
+        let mcp_bind: SocketAddr =
+            format!("{}:{}", cfg.listeners.mcp_http.bind, cfg.listeners.mcp_http.port).parse()?;
+        if !mcp_bind.ip().is_loopback() {
+            tracing::warn!(
+                "mcp_http bound to non-loopback {mcp_bind}: the SSE MCP surface is UNAUTHENTICATED \
+                 (rmcp has no inbound auth hook) — front it with an authenticating reverse proxy or \
+                 bind to loopback"
+            );
+        }
+        let mcp_uds = sdk_socket_path.clone();
+        let mcp_bearer = bearer_for_status.clone();
+        tokio::spawn(async move {
+            if let Err(e) =
+                spendwall_mcp::server::run_http(mcp_bind, mcp_uds, mcp_bearer, "mcp-http".to_string()).await
+            {
+                tracing::error!("mcp_http server exited: {e}");
+            }
+        });
+        tracing::info!("mcp_http (SSE) listening on {mcp_bind}");
+    }
 
     // ---- daemon.json status file --------------------------------------------
     // Written so `spendwall status` / `doctor` can discover the live ports +

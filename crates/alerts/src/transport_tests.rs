@@ -1,8 +1,9 @@
 //! Tests for transport implementations (Slack, email render).
 
-use crate::{Alert, AlertKind, Severity, SlackTransport, Transport, TransportError};
+use crate::{Alert, AlertKind, Severity, SlackTransport, Transport, TransportError, WebhookTransport};
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use std::collections::HashMap;
+use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn sample_alert() -> Alert {
@@ -86,4 +87,51 @@ async fn email_transport_rejects_empty_recipients() {
     };
     let err = EmailTransport::new(cfg).unwrap_err();
     assert!(matches!(err, EmailConfigError::NoRecipients));
+}
+
+#[tokio::test]
+async fn webhook_posts_alert_json_with_headers_and_returns_ok_on_2xx() {
+    let server = MockServer::start().await;
+    let alert = sample_alert();
+    Mock::given(method("POST"))
+        .and(path("/hook"))
+        // Asserts the request body is exactly the serialized Alert envelope and
+        // that the configured static header is attached.
+        .and(body_json(serde_json::to_value(&alert).unwrap()))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+
+    let mut headers = HashMap::new();
+    headers.insert("Authorization".to_string(), "Bearer tok".to_string());
+    let t = WebhookTransport::new(format!("{}/hook", server.uri()), headers);
+    t.deliver(&alert).await.unwrap();
+}
+
+#[tokio::test]
+async fn webhook_4xx_is_permanent() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    let t = WebhookTransport::new(format!("{}/x", server.uri()), HashMap::new());
+    let err = t.deliver(&sample_alert()).await.unwrap_err();
+    assert!(matches!(err, TransportError::Permanent(_)), "got {err:?}");
+}
+
+#[tokio::test]
+async fn webhook_5xx_is_retryable() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+    let t = WebhookTransport::new(format!("{}/x", server.uri()), HashMap::new());
+    let err = t.deliver(&sample_alert()).await.unwrap_err();
+    assert!(matches!(err, TransportError::Retryable(_)), "got {err:?}");
+}
+
+#[tokio::test]
+async fn webhook_408_is_retryable() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(408)).mount(&server).await;
+    let t = WebhookTransport::new(format!("{}/x", server.uri()), HashMap::new());
+    let err = t.deliver(&sample_alert()).await.unwrap_err();
+    assert!(matches!(err, TransportError::Retryable(_)), "got {err:?}");
 }

@@ -47,6 +47,14 @@ pub struct AlertsConfig {
     pub slack_webhook: Option<String>,
     #[serde(default)]
     pub email: Option<EmailAlertConfig>,
+    /// Generic HTTP-webhook sink. When set, alerts are POSTed as JSON to this
+    /// URL (PagerDuty/Discord/n8n/etc.). Operator-supplied secret/URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_url: Option<String>,
+    /// Optional static headers (e.g. `Authorization`) attached to every webhook
+    /// request. Empty/omitted = no extra headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_headers: Option<std::collections::HashMap<String, String>>,
 }
 
 /// Spend-anomaly detector tuning. All fields env-overridable. Defaults are

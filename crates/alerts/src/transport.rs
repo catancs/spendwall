@@ -27,6 +27,8 @@ pub trait Transport: Send + Sync {
 
 pub mod email;
 mod slack;
+mod webhook;
 
 pub use email::{EmailConfigError, EmailTransport};
 pub use slack::SlackTransport;
+pub use webhook::WebhookTransport;

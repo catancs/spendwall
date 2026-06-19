@@ -40,12 +40,38 @@ fn set_alerts_updates_slack_webhook() {
     let path = dir.path().join("config.toml");
     write_config_fixture(&path);
 
-    let alerts =
-        AlertsConfig { slack_webhook: Some("https://hooks.slack.com/test/abc123".to_string()), email: None };
+    let alerts = AlertsConfig {
+        slack_webhook: Some("https://hooks.slack.com/test/abc123".to_string()),
+        email: None,
+        ..Default::default()
+    };
     set_alerts(&path, &alerts).unwrap();
 
     let cfg = Config::load_from_path(&path).unwrap();
     assert_eq!(cfg.alerts.slack_webhook.as_deref(), Some("https://hooks.slack.com/test/abc123"));
+}
+
+#[test]
+fn set_alerts_roundtrips_webhook_url_and_headers() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_config_fixture(&path);
+
+    let mut headers = std::collections::HashMap::new();
+    headers.insert("Authorization".to_string(), "Bearer tok".to_string());
+    let alerts = AlertsConfig {
+        webhook_url: Some("https://example.test/hook".into()),
+        webhook_headers: Some(headers),
+        ..Default::default()
+    };
+    set_alerts(&path, &alerts).unwrap();
+
+    let cfg = Config::load_from_path(&path).unwrap();
+    assert_eq!(cfg.alerts.webhook_url.as_deref(), Some("https://example.test/hook"));
+    assert_eq!(
+        cfg.alerts.webhook_headers.as_ref().and_then(|h| h.get("Authorization")).map(String::as_str),
+        Some("Bearer tok")
+    );
 }
 
 #[test]
@@ -54,7 +80,11 @@ fn set_alerts_preserves_header_comment() {
     let path = dir.path().join("config.toml");
     write_config_fixture(&path);
 
-    let alerts = AlertsConfig { slack_webhook: Some("https://hooks.slack.com/x".into()), email: None };
+    let alerts = AlertsConfig {
+        slack_webhook: Some("https://hooks.slack.com/x".into()),
+        email: None,
+        ..Default::default()
+    };
     set_alerts(&path, &alerts).unwrap();
 
     let contents = std::fs::read_to_string(&path).unwrap();
@@ -71,7 +101,11 @@ fn set_alerts_load_from_path_reflects_new_value() {
     let path = dir.path().join("config.toml");
     write_config_fixture(&path);
 
-    let alerts = AlertsConfig { slack_webhook: Some("https://hooks.slack.com/reloaded".into()), email: None };
+    let alerts = AlertsConfig {
+        slack_webhook: Some("https://hooks.slack.com/reloaded".into()),
+        email: None,
+        ..Default::default()
+    };
     set_alerts(&path, &alerts).unwrap();
 
     // Re-load from disk and verify the live value matches.
@@ -85,7 +119,7 @@ fn set_alerts_leaves_no_tmp_files() {
     let path = dir.path().join("config.toml");
     write_config_fixture(&path);
 
-    let alerts = AlertsConfig { slack_webhook: None, email: None };
+    let alerts = AlertsConfig { slack_webhook: None, email: None, ..Default::default() };
     set_alerts(&path, &alerts).unwrap();
 
     assert_no_tmp_files(dir.path());
@@ -107,6 +141,7 @@ fn set_alerts_with_email_roundtrips() {
             smtp_user: Some("user".into()),
             smtp_pass: None,
         }),
+        ..Default::default()
     };
     set_alerts(&path, &alerts).unwrap();
 
@@ -136,7 +171,11 @@ fn set_alerts_invalid_config_is_rejected() {
     atomic_write(&path, broken_toml.as_bytes()).unwrap();
     let original_content = std::fs::read_to_string(&path).unwrap();
 
-    let alerts = AlertsConfig { slack_webhook: Some("https://hooks.slack.com/x".into()), email: None };
+    let alerts = AlertsConfig {
+        slack_webhook: Some("https://hooks.slack.com/x".into()),
+        email: None,
+        ..Default::default()
+    };
     let result = set_alerts(&path, &alerts);
 
     assert!(matches!(result, Err(ConfigWriteError::Invalid(_))), "expected Invalid, got {result:?}");

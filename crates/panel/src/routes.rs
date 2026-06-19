@@ -288,6 +288,7 @@ pub async fn get_alerts(State(s): State<AppState>) -> Json<Value> {
     });
     Json(json!({
         "has_slack_webhook": alerts.slack_webhook.is_some(),
+        "has_webhook_url": alerts.webhook_url.is_some(),
         "email": email,
     }))
 }
@@ -322,6 +323,13 @@ pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> R
     // Slack webhook: omitted (None) keeps the existing one.
     if merged.slack_webhook.is_none() {
         merged.slack_webhook = current.slack_webhook.clone();
+    }
+    // Generic webhook URL + headers: omitted (None) keeps the existing values.
+    if merged.webhook_url.is_none() {
+        merged.webhook_url = current.webhook_url.clone();
+    }
+    if merged.webhook_headers.is_none() {
+        merged.webhook_headers = current.webhook_headers.clone();
     }
     // Email block: honor omitted=keep at block granularity.
     match merged.email.as_mut() {

@@ -300,9 +300,10 @@ export interface EmailView {
   has_smtp_pass: boolean;
 }
 
-/** GET /api/config/alerts shape. Slack webhook presence is a boolean only. */
+/** GET /api/config/alerts shape. Slack/webhook URL presence are booleans only. */
 export interface AlertsView {
   has_slack_webhook: boolean;
+  has_webhook_url: boolean;
   email: EmailView | null;
 }
 
@@ -317,10 +318,11 @@ export interface EmailUpdate {
 }
 
 /** PUT /api/config/alerts body. Omitted keys keep their existing value:
- *  omit `slack_webhook` to keep the current webhook; omit `email` to keep
- *  the current email channel. */
+ *  omit `slack_webhook`/`webhook_url` to keep the current value; omit `email`
+ *  to keep the current email channel. */
 export interface AlertsUpdate {
   slack_webhook?: string;
+  webhook_url?: string;
   email?: EmailUpdate;
 }
 
@@ -332,7 +334,11 @@ export interface TestAlertResult {
 export async function fetchAlerts(): Promise<AlertsView> {
   const r = await fetch("/api/config/alerts");
   const j = await r.json();
-  return { has_slack_webhook: !!j.has_slack_webhook, email: j.email ?? null };
+  return {
+    has_slack_webhook: !!j.has_slack_webhook,
+    has_webhook_url: !!j.has_webhook_url,
+    email: j.email ?? null,
+  };
 }
 
 export async function saveAlerts(update: AlertsUpdate): Promise<void> {

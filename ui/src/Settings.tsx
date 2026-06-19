@@ -16,6 +16,7 @@ import {
  *  blank and are only sent on save if the user typed something. */
 interface AlertsForm {
   slack: string;
+  webhook: string;
   from: string;
   to: string;
   smtp_host: string;
@@ -26,6 +27,7 @@ interface AlertsForm {
 
 const BLANK_ALERTS: AlertsForm = {
   slack: "",
+  webhook: "",
   from: "",
   to: "",
   smtp_host: "",
@@ -52,6 +54,7 @@ function AlertsSection() {
       // Pre-fill non-secret fields; leave write-only secrets blank.
       setForm({
         slack: "",
+        webhook: "",
         from: v.email?.from ?? "",
         to: (v.email?.to ?? []).join(", "),
         smtp_host: v.email?.smtp_host ?? "",
@@ -74,6 +77,9 @@ function AlertsSection() {
     // Only include the slack webhook if the user typed one — otherwise omit
     // it so the backend keeps the existing webhook.
     if (form.slack.trim()) update.slack_webhook = form.slack.trim();
+
+    // Same write-only rule for the generic HTTP webhook URL.
+    if (form.webhook.trim()) update.webhook_url = form.webhook.trim();
 
     // The email block is sent whole only if any email field is filled. The
     // non-secret fields go as-is; the password is included only when typed.
@@ -133,6 +139,17 @@ function AlertsSection() {
             onChange={(e) => set("slack", e.target.value)}
           />
           {view?.has_slack_webhook && <span className="chip">•••• set</span>}
+        </div>
+
+        <div className="chips" style={{ alignItems: "center", marginTop: 12 }}>
+          <input
+            className="chip"
+            style={{ minWidth: 280 }}
+            placeholder={view?.has_webhook_url ? "leave blank to keep" : "Webhook URL (PagerDuty/Discord/n8n)"}
+            value={form.webhook}
+            onChange={(e) => set("webhook", e.target.value)}
+          />
+          {view?.has_webhook_url && <span className="chip">•••• set</span>}
         </div>
 
         <div className="chips" style={{ alignItems: "center", marginTop: 12 }}>
