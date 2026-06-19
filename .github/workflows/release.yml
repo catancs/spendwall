@@ -550,6 +550,9 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           # Single-arch host image loaded into the local daemon. Exercises the
           # real Dockerfile build on every release so it can't rot. Never pushes.
+          # CAVEAT for when the push path is enabled: re-running this on an OLDER
+          # release tag would move `:latest` backward. Gate `:latest` to the
+          # newest tag (or drop it) before flipping GHCR_PUSH on.
           docker buildx build \
             --load \
             -f Dockerfile \
