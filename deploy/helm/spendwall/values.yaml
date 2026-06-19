@@ -1,6 +1,6 @@
 # -- Container image. tag defaults to .Chart.AppVersion when empty.
 image:
-  repository: spendwall
+  repository: ghcr.io/catancs/spendwall
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
