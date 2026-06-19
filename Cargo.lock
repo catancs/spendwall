@@ -2950,12 +2950,17 @@ dependencies = [
  "hmac",
  "parking_lot",
  "rand 0.8.6",
+ "serde",
  "sha2",
  "spendwall-audit",
  "spendwall-config",
+ "spendwall-core",
  "sqlx",
+ "subtle",
  "tempfile",
+ "thiserror",
  "tokio",
+ "toml",
 ]
 
 [[package]]
