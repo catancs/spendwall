@@ -1,6 +1,6 @@
 use crate::counter::SpendWindowCounter;
 use crate::evaluate::{evaluate, SpendRequest};
-use crate::types::{PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
+use crate::types::{Cap, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
 use spendwall_core::{Action, CapId, PolicyDecision};
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
@@ -12,6 +12,13 @@ pub enum PolicyCommand {
     },
     ReplaceState {
         state: PolicyState,
+        reply: oneshot::Sender<()>,
+    },
+    /// Replace only the synthetic per-key budget caps, leaving the file caps
+    /// (from `caps.toml`) untouched. Lets the `AuthWatcher` push budget changes
+    /// live without clobbering whatever the `CapsWatcher` last loaded.
+    ReplaceBudgetCaps {
+        caps: Vec<Cap>,
         reply: oneshot::Sender<()>,
     },
     KillSwitchGlobal {
@@ -54,12 +61,20 @@ impl PolicyEngine {
     pub fn spawn(initial: PolicyState) -> Self {
         let (tx, mut rx) = mpsc::channel::<PolicyCommand>(256);
         tokio::spawn(async move {
-            let mut state = initial;
+            // Caps come from two independent sources kept as separate slices so
+            // each watcher updates only its own: `file_caps` from caps.toml
+            // (CapsWatcher) and `budget_caps`, the synthetic per-key budgets from
+            // auth.toml (AuthWatcher). `merged` is the evaluated/snapshotted view,
+            // rebuilt whenever either slice changes.
+            let mut file_caps = initial.caps;
+            let mut budget_caps: Vec<Cap> = Vec::new();
+            let mut kill = initial.kill_switch_global;
+            let mut merged = merge_caps(&file_caps, &budget_caps);
             let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
                     PolicyCommand::Evaluate { req, reply } => {
-                        let d = if state.kill_switch_global {
+                        let d = if kill {
                             // CapId::parse always succeeds for "kill_switch" (alphanumeric + _),
                             // so unwrap is safe. Direct CapId(String) construction is not
                             // available across crates — the inner field is private.
@@ -69,16 +84,23 @@ impl PolicyEngine {
                                 0,
                             )
                         } else {
-                            evaluate(&req, &state.caps, &mut counters)
+                            evaluate(&req, &merged, &mut counters)
                         };
                         let _ = reply.send(d);
                     }
                     PolicyCommand::ReplaceState { state: s, reply } => {
-                        state = s;
+                        file_caps = s.caps;
+                        kill = s.kill_switch_global;
+                        merged = merge_caps(&file_caps, &budget_caps);
+                        let _ = reply.send(());
+                    }
+                    PolicyCommand::ReplaceBudgetCaps { caps, reply } => {
+                        budget_caps = caps;
+                        merged = merge_caps(&file_caps, &budget_caps);
                         let _ = reply.send(());
                     }
                     PolicyCommand::KillSwitchGlobal { on, reason, reply } => {
-                        state.kill_switch_global = on;
+                        kill = on;
                         tracing::info!("kill_switch_global={on} reason={reason}");
                         let _ = reply.send(());
                     }
@@ -88,8 +110,7 @@ impl PolicyEngine {
                         }
                     }
                     PolicyCommand::Snapshot { reply } => {
-                        let caps: Vec<SerializableCap> = state
-                            .caps
+                        let caps: Vec<SerializableCap> = merged
                             .iter()
                             .map(|cap| {
                                 let used = counters
@@ -107,8 +128,7 @@ impl PolicyEngine {
                                 }
                             })
                             .collect();
-                        let snapshot =
-                            SerializableSnapshot { caps, kill_switch_global: state.kill_switch_global };
+                        let snapshot = SerializableSnapshot { caps, kill_switch_global: kill };
                         let _ = reply.send(snapshot);
                     }
                 }
@@ -132,6 +152,17 @@ impl PolicyEngine {
         rx.await.map_err(|_| PolicyError::MailboxClosed)
     }
 
+    /// Replace the synthetic per-key budget caps without disturbing the file
+    /// caps. Called by the daemon's `AuthWatcher` on an `auth.toml` change.
+    pub async fn replace_budget_caps(&self, caps: Vec<Cap>) -> Result<(), PolicyError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(PolicyCommand::ReplaceBudgetCaps { caps, reply })
+            .await
+            .map_err(|_| PolicyError::MailboxClosed)?;
+        rx.await.map_err(|_| PolicyError::MailboxClosed)
+    }
+
     pub async fn kill_switch_global(&self, on: bool, reason: String) -> Result<(), PolicyError> {
         let (reply, rx) = oneshot::channel();
         self.tx
@@ -149,6 +180,15 @@ impl PolicyEngine {
         self.tx.send(PolicyCommand::Snapshot { reply }).await.map_err(|_| PolicyError::MailboxClosed)?;
         rx.await.map_err(|_| PolicyError::MailboxClosed)
     }
+}
+
+/// The evaluated cap set: file caps (caps.toml) followed by synthetic per-key
+/// budget caps (auth.toml). Order is stable so snapshot output stays predictable.
+fn merge_caps(file: &[Cap], budget: &[Cap]) -> Vec<Cap> {
+    let mut v = Vec::with_capacity(file.len() + budget.len());
+    v.extend_from_slice(file);
+    v.extend_from_slice(budget);
+    v
 }
 
 fn action_to_str(a: Action) -> &'static str {

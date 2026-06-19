@@ -185,7 +185,7 @@ async fn run_until(
     // typo'd cap was enforced when it wasn't.
     let caps_path = dir.join("caps.toml");
     let auth_path = dir.join("auth.toml");
-    let mut caps = CapsFile::load_from_path(&caps_path)
+    let caps = CapsFile::load_from_path(&caps_path)
         .with_context(|| format!("load caps from {}", caps_path.display()))?
         .caps;
     if caps.is_empty() {
@@ -218,14 +218,15 @@ async fn run_until(
     }
     if !budget_caps.is_empty() {
         tracing::info!(count = budget_caps.len(), "per-key budget caps materialized");
-        caps.extend(budget_caps.iter().cloned());
     }
     let policy = PolicyEngine::spawn(PolicyState { caps, kill_switch_global: false });
+    // Seed the actor's separate budget-cap slice. Kept apart from the file caps
+    // so the AuthWatcher (below) can swap per-key budgets live on an auth.toml
+    // change without disturbing caps.toml reloads, and vice-versa.
+    policy.replace_budget_caps(budget_caps).await.context("seed per-key budget caps")?;
     // Hot-reload caps.toml on edit. Best-effort: a watcher start failure is
-    // logged and ignored, the daemon keeps running with the boot-time caps.
-    // `budget_caps` are re-appended on every reload so a caps.toml edit never
-    // drops per-key budget enforcement.
-    let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone(), budget_caps).ok();
+    // logged and ignored; the daemon keeps running with the boot-time caps.
+    let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
 
     let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
     let bootstrap_path = dir.join("bootstrap.token");
