@@ -80,7 +80,10 @@ function AlertsSection() {
     const anyEmail = [form.from, form.to, form.smtp_host, form.smtp_port, form.smtp_user, form.smtp_pass]
       .some((s) => s.trim() !== "");
     if (anyEmail) {
-      const port = parseInt(form.smtp_port, 10);
+      // Strict: all-digits only. Rejects "587abc" (parseInt would accept 587)
+      // and "" (Number("") would be 0); both fall through to the NaN guard below.
+      const portStr = form.smtp_port.trim();
+      const port = /^\d+$/.test(portStr) ? Number(portStr) : NaN;
       if (!form.from.trim() || !form.to.trim() || !form.smtp_host.trim() || Number.isNaN(port)) {
         setNote({ kind: "bad", text: "email needs from, to, smtp host, and a numeric port" });
         return;
@@ -190,18 +193,25 @@ function AlertsSection() {
   );
 }
 
-/** A single editable label row. `key` is the exec-substring, `value` the label. */
+/** A single editable label row. `key` is the exec-substring, `value` the label.
+ *  `id` is a stable React key so removing a mid-list row doesn't re-index the
+ *  remaining rows' keys (which would remount inputs and drop focus/cursor). */
 interface LabelRow {
+  id: number;
   key: string;
   value: string;
 }
+
+let nextLabelId = 0;
 
 function LabelsSection() {
   const [rows, setRows] = useState<LabelRow[]>([]);
   const [note, setNote] = useState<Note>(null);
 
   const load = () =>
-    fetchLabels().then((m) => setRows(Object.entries(m).map(([key, value]) => ({ key, value }))));
+    fetchLabels().then((m) =>
+      setRows(Object.entries(m).map(([key, value]) => ({ id: nextLabelId++, key, value }))),
+    );
 
   useEffect(() => {
     load();
@@ -210,7 +220,7 @@ function LabelsSection() {
   const setRow = (i: number, k: keyof LabelRow, val: string) =>
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, [k]: val } : r)));
 
-  const addRow = () => setRows((rs) => [...rs, { key: "", value: "" }]);
+  const addRow = () => setRows((rs) => [...rs, { id: nextLabelId++, key: "", value: "" }]);
   const removeRow = (i: number) => setRows((rs) => rs.filter((_, idx) => idx !== i));
 
   const save = async () => {
@@ -237,7 +247,7 @@ function LabelsSection() {
       </p>
 
       {rows.map((r, i) => (
-        <div className="chips" key={i} style={{ alignItems: "center", marginBottom: 8 }}>
+        <div className="chips" key={r.id} style={{ alignItems: "center", marginBottom: 8 }}>
           <input
             className="chip"
             style={{ minWidth: 200 }}
