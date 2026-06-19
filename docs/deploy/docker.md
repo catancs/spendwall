@@ -12,6 +12,10 @@ export SESSION_SECRET=$(openssl rand -hex 32)   # stable across restarts
 docker compose up -d --build
 ```
 
+The compose image is `ghcr.io/catancs/spendwall:0.0.9`. Compose still BUILDS
+locally by default (`build: .`), so that registry ref is the identity it would
+pull if you drop `build:` from the service or run `docker compose pull`.
+
 Caddy serves HTTPS on `:443` with a self-signed internal CA (browser warning is
 expected for IP/localhost access). For a public domain, edit `Caddyfile`:
 replace `:443 { tls internal ... }` with `your.domain { reverse_proxy

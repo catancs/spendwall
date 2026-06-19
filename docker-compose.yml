@@ -6,7 +6,7 @@
 services:
   spendwall:
     build: .
-    image: spendwall:dev
+    image: ghcr.io/catancs/spendwall:0.0.9
     restart: unless-stopped
     environment:
       # Bind all interfaces so Caddy (on the bridge) can reach the panel.
