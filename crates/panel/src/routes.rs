@@ -142,6 +142,128 @@ pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Re
     }
 }
 
+// ── virtual keys (M4 VK4c) ───────────────────────────────────────────────────
+
+/// `GET /api/keys` — the virtual keys configured in auth.toml, as `KeyView`
+/// rows. NEVER includes the token (the secret is shown once at creation only).
+/// Anonymous/legacy `[bearer]` keys are excluded — they have no identity to
+/// manage from the panel. Like the other read routes this reads the file
+/// directly (`KeyStore::load_from_path`), so a read after a panel write sees the
+/// new state without waiting on the daemon's `AuthWatcher`.
+pub async fn get_keys(State(s): State<AppState>) -> Json<Value> {
+    let now = Utc::now();
+    let store = spendwall_auth::KeyStore::load_from_path(&s.auth_path).unwrap_or_default();
+    let rows: Vec<Value> = store
+        .records()
+        .filter(|rec| !rec.anonymous)
+        .map(|rec| {
+            // status: a revoked key is "revoked"; else a past expiry is
+            // "expired"; else "active". Mirrors `KeyRecord::is_valid` but
+            // distinguishes *why* a key is invalid for the operator's view.
+            let status = if rec.revoked_at.is_some() {
+                "revoked"
+            } else if rec.expires_at.is_some_and(|exp| exp <= now) {
+                "expired"
+            } else {
+                "active"
+            };
+            let budget = rec
+                .budget
+                .as_ref()
+                .map(|b| json!({ "period": b.period, "limit_cents": b.limit_cents, "action": b.action }));
+            json!({
+                "id": rec.id,
+                "scope": rec.scope,
+                "budget": budget,
+                "created_at": rec.created_at,
+                "expires_at": rec.expires_at,
+                "revoked_at": rec.revoked_at,
+                "status": status,
+            })
+        })
+        .collect();
+    Json(json!({ "rows": rows }))
+}
+
+/// Body for `POST /api/keys`. `scope` defaults to an unconstrained predicate;
+/// `budget`/`expires_at` are optional.
+#[derive(Deserialize)]
+pub struct CreateKeyBody {
+    pub id: String,
+    #[serde(default)]
+    pub scope: spendwall_core::ScopePredicate,
+    #[serde(default)]
+    pub budget: Option<spendwall_auth::KeyBudget>,
+    #[serde(default)]
+    pub expires_at: Option<chrono::DateTime<Utc>>,
+}
+
+/// `POST /api/keys` — mint a new virtual key (or replace an existing one with the
+/// same id). Validates any budget through the policy cap builder so a bad
+/// period/action/limit — or an id that cannot form a cap id — is a 400 here
+/// rather than a daemon startup failure later. The minted token is returned
+/// ONCE in the response and never echoed by any subsequent GET.
+pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+    // Deserialize in-handler (not via a typed extractor) so a malformed body
+    // returns 400 + a usable detail instead of a generic 422 rejection.
+    let body: CreateKeyBody = match serde_json::from_value(body) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_key", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    // Validate the budget by trying to build the synthetic per-key cap. Catches
+    // bad period/action/limit AND a key id that can't form a cap id.
+    if let Some(b) = body.budget.as_ref() {
+        if let Err(e) = spendwall_policy::key_budget_cap(&body.id, &b.period, b.limit_cents, &b.action) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_key", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    }
+
+    let token = spendwall_auth::generate_token();
+    let rec = spendwall_auth::KeyRecord {
+        id: body.id.clone(),
+        token: token.clone(),
+        scope: body.scope,
+        budget: body.budget,
+        created_at: Some(Utc::now()),
+        expires_at: body.expires_at,
+        revoked_at: None,
+        anonymous: false,
+    };
+    match spendwall_auth::upsert_key(&s.auth_path, &rec) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "id": body.id, "token": token }))).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_key", "detail": e.to_string() })))
+            .into_response(),
+    }
+}
+
+/// `DELETE /api/keys/{id}` — soft-revoke a virtual key (stamps `revoked_at`; the
+/// record is kept so audit can still attribute its past spend). A 404 if no
+/// `[[key]]` carries that id (legacy bearers have no id and cannot be revoked).
+pub async fn delete_key(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+    match spendwall_auth::revoke_key(&s.auth_path, &id, Utc::now()) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "revoked": id }))).into_response(),
+        Err(spendwall_auth::KeyWriteError::NotFound(_)) => {
+            (StatusCode::NOT_FOUND, Json(json!({ "error": "not_found" }))).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "write_failed", "detail": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 // ── alerts / labels / test-alert (SP4 T2) ────────────────────────────────────
 
 /// `GET /api/config/alerts` — the current `[alerts]` config, MASKED.

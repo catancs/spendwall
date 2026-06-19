@@ -152,6 +152,103 @@ async fn caps_write_requires_csrf() {
     assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
 }
 
+// ── virtual keys (M4 VK4c) ───────────────────────────────────────────────────
+
+#[tokio::test]
+async fn keys__crud_roundtrip_token_once_status_transitions() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // Empty to start.
+    let resp = server.get("/api/keys").await;
+    resp.assert_status_ok();
+    assert!(resp.json::<serde_json::Value>()["rows"].as_array().unwrap().is_empty());
+
+    // Create a key with a scope + budget; the POST response carries the token.
+    let resp = server
+        .post("/api/keys")
+        .add_header("x-csrf-token", csrf.clone())
+        .json(&serde_json::json!({
+            "id": "ci-bot",
+            "scope": { "provider": "anthropic" },
+            "budget": { "period": "1d", "limit_cents": 5000, "action": "block" }
+        }))
+        .await;
+    resp.assert_status_ok();
+    let created = resp.json::<serde_json::Value>();
+    assert_eq!(created["id"], "ci-bot");
+    let token = created["token"].as_str().expect("POST returns the minted token");
+    assert!(token.starts_with("swk_"), "token should be a swk_ secret, got {token}");
+
+    // GET lists it as active and NEVER exposes the token.
+    let resp = server.get("/api/keys").await;
+    let json = resp.json::<serde_json::Value>();
+    let rows = json["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["id"], "ci-bot");
+    assert_eq!(row["status"], "active");
+    assert_eq!(row["scope"]["provider"], "anthropic");
+    assert_eq!(row["budget"]["limit_cents"], 5000);
+    assert!(row.get("token").is_none(), "GET must never carry a token field");
+    assert_no_secret(&json, &["token"], &[token]);
+
+    // Revoke it.
+    let resp = server.delete("/api/keys/ci-bot").add_header("x-csrf-token", csrf).await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["revoked"], "ci-bot");
+
+    // Status transitions to "revoked" (soft delete keeps the row).
+    let resp = server.get("/api/keys").await;
+    let json = resp.json::<serde_json::Value>();
+    let rows = json["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "revoke is a soft delete; the row remains");
+    assert_eq!(rows[0]["id"], "ci-bot");
+    assert_eq!(rows[0]["status"], "revoked");
+    assert!(rows[0]["revoked_at"].is_string(), "revoked row carries a revoked_at timestamp");
+}
+
+#[tokio::test]
+async fn keys__write_requires_csrf() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.post("/api/keys").json(&serde_json::json!({ "id": "x" })).await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn keys__invalid_budget_returns_400() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+
+    // A bad budget period ⇒ the cap builder rejects it ⇒ 400 invalid_key,
+    // and nothing is written.
+    let resp = server
+        .post("/api/keys")
+        .add_header("x-csrf-token", csrf)
+        .json(&serde_json::json!({
+            "id": "bad",
+            "budget": { "period": "nope", "limit_cents": 100, "action": "block" }
+        }))
+        .await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+    assert_eq!(resp.json::<serde_json::Value>()["error"], "invalid_key");
+
+    // File unchanged: GET still empty.
+    let resp = server.get("/api/keys").await;
+    assert!(resp.json::<serde_json::Value>()["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn keys__delete_unknown_returns_404() {
+    let state = AppState::for_test().await;
+    let (server, csrf) = with_csrf(state).await;
+    let resp = server.delete("/api/keys/ghost").add_header("x-csrf-token", csrf).await;
+    assert_eq!(resp.status_code(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.json::<serde_json::Value>()["error"], "not_found");
+}
+
 #[tokio::test]
 async fn forecast_empty_snapshot_returns_no_rows() {
     let app = build_router(AppState::for_test().await);
