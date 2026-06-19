@@ -7,6 +7,12 @@ use thiserror::Error;
 pub enum PolicyError {
     #[error("invalid period: {0}")]
     InvalidPeriod(String),
+    #[error("invalid cap action: {0} (want alert|block|require_approval)")]
+    InvalidAction(String),
+    #[error("invalid budget limit_cents: {0} (must be > 0)")]
+    InvalidLimit(i64),
+    #[error("key id not usable as a cap id: {0} (allowed: a-z A-Z 0-9 _ -)")]
+    InvalidKeyId(String),
     #[error("policy mailbox closed")]
     MailboxClosed,
 }

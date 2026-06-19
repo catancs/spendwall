@@ -184,7 +184,8 @@ async fn run_until(
     // parse aborts startup — silent recovery would let an operator believe a
     // typo'd cap was enforced when it wasn't.
     let caps_path = dir.join("caps.toml");
-    let caps = CapsFile::load_from_path(&caps_path)
+    let auth_path = dir.join("auth.toml");
+    let mut caps = CapsFile::load_from_path(&caps_path)
         .with_context(|| format!("load caps from {}", caps_path.display()))?
         .caps;
     if caps.is_empty() {
@@ -196,12 +197,36 @@ async fn run_until(
     } else {
         tracing::info!(count = caps.len(), "caps loaded from {}", caps_path.display());
     }
+    // Fold each virtual key's [key.budget] into a synthetic cap on the key_id
+    // axis so per-key budgets ride the same caps engine (optimistic-increment,
+    // most-restrictive-wins, kill-switch) as operator caps. This reads auth.toml
+    // a first time, distinct from the key_handle load further down (which must
+    // come AFTER bearer self-init): a budget that fails to materialize aborts
+    // startup, mirroring caps.toml parse-fail — a typo'd budget that silently
+    // doesn't enforce is the dangerous failure mode.
+    let mut budget_caps = Vec::new();
+    {
+        let startup_key_store = spendwall_auth::KeyStore::load_from_path(&auth_path)
+            .with_context(|| format!("load virtual keys for budget caps from {}", auth_path.display()))?;
+        for rec in startup_key_store.records() {
+            if let Some(b) = &rec.budget {
+                let cap = spendwall_policy::key_budget_cap(&rec.id, &b.period, b.limit_cents, &b.action)
+                    .with_context(|| format!("invalid [key.budget] for virtual key '{}'", rec.id))?;
+                budget_caps.push(cap);
+            }
+        }
+    }
+    if !budget_caps.is_empty() {
+        tracing::info!(count = budget_caps.len(), "per-key budget caps materialized");
+        caps.extend(budget_caps.iter().cloned());
+    }
     let policy = PolicyEngine::spawn(PolicyState { caps, kill_switch_global: false });
     // Hot-reload caps.toml on edit. Best-effort: a watcher start failure is
     // logged and ignored, the daemon keeps running with the boot-time caps.
-    let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
+    // `budget_caps` are re-appended on every reload so a caps.toml edit never
+    // drops per-key budget enforcement.
+    let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone(), budget_caps).ok();
 
-    let auth_path = dir.join("auth.toml");
     let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
     let bootstrap_path = dir.join("bootstrap.token");
     let bound_loopback =

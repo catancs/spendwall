@@ -200,6 +200,12 @@ impl KeyStore {
         self.keys.iter().map(|k| k.token.as_str())
     }
 
+    /// All key records, in load order (legacy bearers first). Used by the daemon
+    /// to materialize per-key `[key.budget]` entries into synthetic caps.
+    pub fn records(&self) -> impl Iterator<Item = &KeyRecord> {
+        self.keys.iter()
+    }
+
     /// Whether the store holds no keys at all.
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()

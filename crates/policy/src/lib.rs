@@ -5,6 +5,7 @@ pub mod caps_write;
 pub mod counter;
 pub mod evaluate;
 pub mod forecast;
+pub mod key_caps;
 pub mod kill_switch;
 pub mod types;
 
@@ -13,6 +14,7 @@ pub use caps_file::{CapsFile, CapsFileError};
 pub use caps_watcher::CapsWatcher;
 pub use evaluate::{evaluate, SpendRequest};
 pub use forecast::{forecast_cap, CapForecast};
+pub use key_caps::key_budget_cap;
 pub use kill_switch::KillSwitchMap;
 pub use types::{Cap, Period, PolicyError, PolicyState, SerializableCap, SerializableSnapshot};
 
