@@ -24,6 +24,7 @@ fn req(cents: i64) -> SpendRequest {
         tags: HashMap::new(),
         estimated_cost_cents: cents,
         app: None,
+        key_id: None,
     }
 }
 

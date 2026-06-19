@@ -156,7 +156,6 @@ fn parse_unknown_event_returns_other() {
 
 mod handler {
     use super::*;
-    use crate::auth::BearerStore;
     use crate::routes::{build_router, SdkApiState};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
@@ -177,7 +176,9 @@ mod handler {
         let s = SdkApiState {
             policy: PolicyEngine::spawn(PolicyState::default()),
             audit_tx: Arc::new(handle.sender()),
-            bearer: BearerStore::from_iter(["swk_test".to_string()]),
+            bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens([
+                "swk_test".to_string()
+            ])),
             pricing: spendwall_config::PricingHandle::default(),
             stripe_secret: secret.into(),
             stripe_tx,

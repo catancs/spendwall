@@ -53,9 +53,40 @@ pub struct KeyRecord {
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub revoked_at: Option<DateTime<Utc>>,
+    /// A legacy `[bearer] tokens` entry — no identity, no scope, no budget.
+    /// Anonymous keys are never stamped as a `key_id` on a request and never
+    /// bind a per-key cap, so the legacy bearer keeps its old "unscoped" meaning.
+    /// Always `false` for a `[[key]]` table (serde default).
+    #[serde(default, skip_deserializing)]
+    pub anonymous: bool,
 }
 
 impl KeyRecord {
+    /// An anonymous (legacy `[bearer]`) key: an id + token, no scope/budget/expiry.
+    pub fn anonymous(id: String, token: String) -> Self {
+        Self {
+            id,
+            token,
+            scope: spendwall_core::ScopePredicate::default(),
+            budget: None,
+            created_at: None,
+            expires_at: None,
+            revoked_at: None,
+            anonymous: true,
+        }
+    }
+
+    /// The `key_id` to stamp onto a request authenticated by this key: the key's
+    /// `id` for a named virtual key, or `None` for an anonymous/legacy bearer
+    /// (which keeps the old unscoped, unattributed behavior).
+    pub fn key_id(&self) -> Option<&str> {
+        if self.anonymous {
+            None
+        } else {
+            Some(self.id.as_str())
+        }
+    }
+
     /// A key is valid at `now` when it has not been revoked and is not past its
     /// expiry. An absent `expires_at` means "never expires".
     pub fn is_valid(&self, now: DateTime<Utc>) -> bool {
@@ -100,15 +131,7 @@ impl KeyStore {
 
         let mut keys: Vec<KeyRecord> = Vec::with_capacity(doc.bearer.tokens.len() + doc.keys.len());
         for (i, token) in doc.bearer.tokens.into_iter().enumerate() {
-            keys.push(KeyRecord {
-                id: format!("legacy-{i}"),
-                token,
-                scope: spendwall_core::ScopePredicate::default(),
-                budget: None,
-                created_at: None,
-                expires_at: None,
-                revoked_at: None,
-            });
+            keys.push(KeyRecord::anonymous(format!("legacy-{i}"), token));
         }
         keys.extend(doc.keys);
 
@@ -122,6 +145,17 @@ impl KeyStore {
         }
 
         Ok(Self { keys })
+    }
+
+    /// Build a store from a list of raw tokens as anonymous/legacy keys. The
+    /// test/compat analogue of the old `BearerStore::from_iter`.
+    pub fn from_tokens<I: IntoIterator<Item = String>>(tokens: I) -> Self {
+        let keys = tokens
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| KeyRecord::anonymous(format!("legacy-{i}"), t))
+            .collect();
+        Self { keys }
     }
 
     /// Load from a path. A missing file yields an empty store (no keys), so a
@@ -170,6 +204,17 @@ impl KeyStore {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
+}
+
+/// Shared, hot-swappable handle to the live [`KeyStore`], mirroring
+/// `spendwall_config`'s `ConfigHandle`/`PricingHandle`. Cloned into the
+/// surfaces that authenticate (the SDK API today; the panel in VK4) so a future
+/// `AuthWatcher`/CRUD path can `store` a new snapshot without restarting.
+pub type KeyHandle = std::sync::Arc<arc_swap::ArcSwap<KeyStore>>;
+
+/// Wrap a [`KeyStore`] in a fresh [`KeyHandle`].
+pub fn new_handle(store: KeyStore) -> KeyHandle {
+    std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(store))
 }
 
 #[cfg(test)]

@@ -353,6 +353,13 @@ async fn run_until(
     let bearers = crate::auth_init::load_or_create_bearers(&auth_path)
         .with_context(|| format!("failed to load/create bearer tokens in {}", auth_path.display()))?;
     let bearer_for_status = bearers.first().cloned().unwrap_or_default();
+    // Build the live virtual-key store from the same auth.toml the self-init
+    // just ensured has a bearer. It carries legacy `[bearer] tokens` (anonymous)
+    // plus any `[[key]]` records with scope/budget/expiry. Held behind a
+    // hot-swappable handle so VK4's CRUD/AuthWatcher can replace it in place.
+    let key_store = spendwall_auth::KeyStore::load_from_path(&auth_path)
+        .with_context(|| format!("failed to load virtual keys from {}", auth_path.display()))?;
+    let key_handle = spendwall_auth::new_handle(key_store);
     // Resolve the configured UDS path. Tilde-expand first; if the result is
     // still relative, anchor it under `dir` (the --config-dir) so a daemon
     // started against a non-default dir doesn't accidentally collide with
@@ -369,7 +376,7 @@ async fn run_until(
     let sdk_state = spendwall_sdk_api::routes::SdkApiState {
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),
-        bearer: spendwall_sdk_api::auth::BearerStore::from_iter(bearers),
+        bearer: key_handle,
         pricing: pricing_handle.clone(),
         stripe_secret,
         stripe_tx,

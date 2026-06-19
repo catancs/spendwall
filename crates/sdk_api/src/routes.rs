@@ -1,4 +1,3 @@
-use crate::auth::{verify_bearer, BearerStore};
 use axum::extract::{Extension, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -7,7 +6,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use spendwall_audit::reconcile_stripe::InvoiceFinalized;
 use spendwall_audit::{AuditEvent, AuditEventTx, Outcome, SpendEvent};
-use spendwall_auth::{CreateError, DeleteOutcome, SessionStore, UserStore};
+use spendwall_auth::{CreateError, DeleteOutcome, KeyHandle, KeyRecord, SessionStore, UserStore};
 use spendwall_config::PricingHandle;
 use spendwall_core::{AgentId, CapId, PeerInfo, RequestId, Source};
 use spendwall_policy::evaluate::SpendRequest;
@@ -19,7 +18,10 @@ use std::sync::Arc;
 pub struct SdkApiState {
     pub policy: PolicyEngine,
     pub audit_tx: Arc<AuditEventTx>,
-    pub bearer: BearerStore,
+    /// Live, hot-swappable set of virtual keys backing the bearer-authed UDS
+    /// surface. Holds both legacy `[bearer] tokens` (anonymous) and `[[key]]`
+    /// records with scope/budget/expiry.
+    pub bearer: KeyHandle,
     /// Hot-reloadable pricing table backing `/v1/pricing/lookup`.
     pub pricing: PricingHandle,
     /// Stripe webhook signing secret (`whsec_...`). Empty string disables
@@ -153,12 +155,23 @@ pub fn build_router(state: SdkApiState) -> Router {
 /// it should proceed. Returning `Option` (rather than `Result`) avoids a
 /// `result_large_err` clippy lint — `Response` is ~128 bytes, larger than the
 /// recommended `Err` payload size.
-fn auth_check(headers: &HeaderMap, bearer: &BearerStore) -> Option<Response> {
+fn unauthorized() -> Response {
+    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+}
+
+/// Resolve the presented `Authorization: Bearer <token>` to its virtual key, or
+/// `None` when no valid key authenticates the request. A clone of the matched
+/// [`KeyRecord`] is returned so callers (e.g. `policy_check`) can read its
+/// scope/id after the `ArcSwap` guard drops.
+fn resolve_key(headers: &HeaderMap, store: &KeyHandle) -> Option<KeyRecord> {
     let h = headers.get("authorization").and_then(|v| v.to_str().ok());
-    if !verify_bearer(bearer, h) {
-        return Some((StatusCode::UNAUTHORIZED, "unauthorized").into_response());
-    }
-    None
+    store.load().resolve_key(h, chrono::Utc::now()).cloned()
+}
+
+/// Authn-only check for routes that don't need the key's identity: returns
+/// `Some(401)` when no valid key authenticates the request, else `None`.
+fn auth_check(headers: &HeaderMap, store: &KeyHandle) -> Option<Response> {
+    resolve_key(headers, store).is_none().then(unauthorized)
 }
 
 async fn policy_check(
@@ -167,9 +180,10 @@ async fn policy_check(
     peer: Option<Extension<Arc<PeerInfo>>>,
     Json(req): Json<PolicyCheckRequest>,
 ) -> Response {
-    if let Some(r) = auth_check(&headers, &s.bearer) {
-        return r;
-    }
+    let key = match resolve_key(&headers, &s.bearer) {
+        Some(k) => k,
+        None => return unauthorized(),
+    };
     let agent_id = match AgentId::parse(&req.agent_id) {
         Ok(a) => a,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid agent_id").into_response(),
@@ -184,9 +198,27 @@ async fn policy_check(
         // when capture failed — fail-closed: a cap with `app = "X"` won't
         // bind to an anonymous request.
         app: peer.as_ref().and_then(|Extension(p)| p.app_label.clone()),
+        // Attribute the spend to the virtual key (anonymous/legacy → None) so
+        // per-key caps (VK3) bind and the audit row records the key.
+        key_id: key.key_id().map(str::to_string),
     };
-    // Captured before `sr` moves into evaluate — needed if a grant draw runs.
+    // Captured before `sr` moves into evaluate — needed if a grant draw runs
+    // and for the key allow-list check below.
     let axes = sr.axes();
+
+    // Enforce the key's allow-list: a scoped key may only spend within its
+    // ScopePredicate (e.g. provider/model). A request outside it is denied with
+    // the `__key_scope_denied__` sentinel cap (mirrors `__policy_unavailable__`),
+    // so the SDK sees a clean Blocked decision and skips the upstream call.
+    if !key.scope.matches(&axes) {
+        return Json(PolicyCheckResponse::Blocked {
+            cap_id: "__key_scope_denied__".into(),
+            projected_cents: req.estimated_cost_cents,
+            limit_cents: 0,
+            approaching_caps: vec![],
+        })
+        .into_response();
+    }
     let estimated = sr.estimated_cost_cents;
     let decision = match s.policy.evaluate(sr).await {
         Ok(d) => d,
@@ -763,6 +795,7 @@ async fn health(State(s): State<SdkApiState>) -> Response {
         tags: HashMap::new(),
         estimated_cost_cents: 0,
         app: None,
+        key_id: None,
     };
     let policy_status =
         match tokio::time::timeout(std::time::Duration::from_millis(200), s.policy.evaluate(probe)).await {

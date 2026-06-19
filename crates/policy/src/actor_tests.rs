@@ -27,6 +27,7 @@ async fn actor_evaluates_via_command() {
         tags: HashMap::new(),
         estimated_cost_cents: 50,
         app: None,
+        key_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_allowed());
@@ -43,6 +44,7 @@ async fn actor_state_replace_swaps_caps() {
         tags: HashMap::new(),
         estimated_cost_cents: 5,
         app: None,
+        key_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());
@@ -59,6 +61,7 @@ async fn actor_kill_switch_blocks_globally() {
         tags: HashMap::new(),
         estimated_cost_cents: 1,
         app: None,
+        key_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());

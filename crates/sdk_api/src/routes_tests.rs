@@ -1,4 +1,3 @@
-use super::auth::BearerStore;
 use super::routes::{build_router, SdkApiState};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -19,7 +18,7 @@ async fn test_state() -> SdkApiState {
     SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(audit_tx),
-        bearer: BearerStore::from_iter(["swk_test".to_string()]),
+        bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens(["swk_test".to_string()])),
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
@@ -78,6 +77,60 @@ async fn policy_check_rejects_missing_bearer() {
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn policy_check_enforces_key_allow_list() {
+    // A key scoped to provider=anthropic must deny an openai request with the
+    // __key_scope_denied__ sentinel, and allow an anthropic one.
+    let scoped = spendwall_auth::KeyStore::from_toml_str(
+        "[[key]]\nid = \"anthropic-only\"\ntoken = \"swk_scoped\"\n[key.scope]\nprovider = \"anthropic\"\n",
+    )
+    .unwrap();
+    let mut s = test_state().await;
+    s.bearer = spendwall_auth::new_handle(scoped);
+    let app = build_router(s);
+
+    // Out of scope (openai) → blocked by the key.
+    let denied = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/policy/check")
+                .header("authorization", "Bearer swk_scoped")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"agent_id":"a1","provider":"openai","model":"gpt-4o","tags":{},"estimated_cost_cents":10}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::OK);
+    let v: serde_json::Value =
+        serde_json::from_slice(&denied.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "blocked");
+    assert_eq!(v["cap_id"], "__key_scope_denied__");
+
+    // In scope (anthropic) → allowed (no caps configured).
+    let allowed = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/policy/check")
+                .header("authorization", "Bearer swk_scoped")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"agent_id":"a1","provider":"anthropic","model":"claude-3-5-sonnet","tags":{},"estimated_cost_cents":10}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let v: serde_json::Value =
+        serde_json::from_slice(&allowed.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
 }
 
 #[tokio::test]

@@ -69,6 +69,9 @@ pub(crate) async fn serve(
         // Proxy traffic doesn't ride a UDS, so no peer-creds: no app label
         // is available for per-app caps to scope on. Recorded as `None`.
         app: None,
+        // Proxy traffic is not virtual-key authenticated (it uses the upstream
+        // provider key, not a swk_ bearer), so no key attribution.
+        key_id: None,
     };
 
     let decision = match s.policy.evaluate(sr).await {

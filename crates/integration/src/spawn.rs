@@ -183,7 +183,7 @@ impl TestDaemon {
         let sdk_state = spendwall_sdk_api::routes::SdkApiState {
             policy: policy.clone(),
             audit_tx: Arc::new(audit_tx),
-            bearer: spendwall_sdk_api::auth::BearerStore::from_iter([bearer.clone()]),
+            bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens([bearer.clone()])),
             pricing: pricing.clone(),
             stripe_secret: String::new(),
             stripe_tx,

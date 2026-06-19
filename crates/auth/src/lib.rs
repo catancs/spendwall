@@ -10,7 +10,7 @@ pub mod sessions;
 pub mod state;
 pub mod users;
 
-pub use keys::{KeyBudget, KeyRecord, KeyStore, KeyStoreError};
+pub use keys::{new_handle, KeyBudget, KeyHandle, KeyRecord, KeyStore, KeyStoreError};
 pub use sessions::{Session, SessionInfo, SessionStore};
 pub use state::{resolve, AuthState};
 pub use users::{CreateError, DeleteOutcome, User, UserStore};

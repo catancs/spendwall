@@ -15,6 +15,11 @@ pub struct SpendRequest {
     /// the request didn't arrive over UDS or peer-cred resolution failed.
     /// Threaded into `ScopeAxes::app` so per-app caps can match.
     pub app: Option<String>,
+    /// The `id` of the virtual key that authenticated the request, if any.
+    /// `None` for an anonymous/legacy bearer or non-key paths (e.g. the proxy).
+    /// Threaded into `ScopeAxes::key_id` so per-key caps (VK3) can match and the
+    /// audit row attributes spend to the key.
+    pub key_id: Option<String>,
 }
 
 impl SpendRequest {
@@ -24,9 +29,7 @@ impl SpendRequest {
             provider: self.provider.clone(),
             model: self.model.clone(),
             app: self.app.clone(),
-            // Populated from the resolved virtual key in VK2b (the sdk_api auth
-            // swap threads the key's id onto the request); `None` until then.
-            key_id: None,
+            key_id: self.key_id.clone(),
             tags: self.tags.clone(),
         }
     }

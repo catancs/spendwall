@@ -1,4 +1,3 @@
-use super::auth::BearerStore;
 use super::routes::{build_router, SdkApiState};
 use super::uds::serve_uds;
 use spendwall_audit::AuditWriter;
@@ -18,7 +17,7 @@ async fn uds_listener_creates_socket_with_0600_mode() {
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
-        bearer: BearerStore::from_iter(["swk_test".to_string()]),
+        bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens(["swk_test".to_string()])),
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
@@ -80,7 +79,7 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
-        bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
+        bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens(["swk_e2e".to_string()])),
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
@@ -152,7 +151,7 @@ async fn user_create_and_list_over_uds_requires_bearer() {
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
-        bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
+        bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens(["swk_e2e".to_string()])),
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
@@ -247,7 +246,7 @@ async fn make_uds_harness() -> (
     let state = SdkApiState {
         policy: PolicyEngine::spawn(PolicyState::default()),
         audit_tx: Arc::new(handle.sender()),
-        bearer: BearerStore::from_iter(["swk_e2e".to_string()]),
+        bearer: spendwall_auth::new_handle(spendwall_auth::KeyStore::from_tokens(["swk_e2e".to_string()])),
         pricing: spendwall_config::PricingHandle::default(),
         stripe_secret: String::new(),
         stripe_tx,
