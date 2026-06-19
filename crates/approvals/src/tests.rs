@@ -135,6 +135,7 @@ fn axes(agent: &str, provider: &str, model: &str) -> ScopeAxes {
         provider: provider.into(),
         model: model.into(),
         app: None,
+        key_id: None,
         tags: Default::default(),
     }
 }
@@ -148,6 +149,7 @@ async fn try_consume_matches_scope_and_decrements() {
         provider: Some("anthropic".into()),
         model_glob: Some("claude-*".into()),
         app: None,
+        key_id: None,
         tags: Default::default(),
     })
     .unwrap();

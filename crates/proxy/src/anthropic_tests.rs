@@ -949,6 +949,7 @@ async fn seed_armed_grant(pool: &sqlx::SqlitePool, id: &str, agent: &str, cents:
             provider: Some("anthropic".into()),
             model_glob: Some("claude-*".into()),
             app: None,
+            key_id: None,
             tags: Default::default(),
         })
         .unwrap(),

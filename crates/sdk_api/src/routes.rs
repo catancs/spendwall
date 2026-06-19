@@ -483,6 +483,7 @@ async fn create_approval(
         provider: req.provider.clone(),
         model_glob: req.model.clone(),
         app: None,
+        key_id: None,
         tags: Default::default(),
     })
     .unwrap_or_else(|_| "{}".into());

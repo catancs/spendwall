@@ -26,6 +26,13 @@ pub struct ScopePredicate {
     /// non-`None` axis for the cap to bind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    /// Match against the virtual key that authenticated the request (the key's
+    /// `id`). `Some("*")` and `None` both mean "any". Like `app`, a predicate
+    /// that names a specific `key_id` fails closed against a request with no
+    /// key (an anonymous/legacy bearer). This axis backs per-key budgets: a
+    /// synthetic cap scoped to `{ key_id }` binds only to that key's spend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub tags: HashMap<String, String>,
 }
@@ -39,6 +46,9 @@ pub struct ScopeAxes {
     /// peer-cred capture failed or the executable matched no curated entry
     /// and no override.
     pub app: Option<String>,
+    /// The `id` of the virtual key that authenticated this request, if any.
+    /// `None` for an anonymous/legacy bearer (a flat `[bearer] tokens` entry).
+    pub key_id: Option<String>,
     pub tags: HashMap<String, String>,
 }
 
@@ -65,6 +75,17 @@ impl ScopePredicate {
                     // No app captured (peer-cred failed or no label match).
                     // A cap that names a specific app cannot bind to an
                     // anonymous request — fail closed on this axis.
+                    None => return false,
+                    Some(actual) if want != actual => return false,
+                    _ => {}
+                }
+            }
+        }
+        if let Some(want) = &self.key_id {
+            if want != "*" {
+                match &scope.key_id {
+                    // No key id (anonymous/legacy bearer). A predicate naming a
+                    // specific key cannot bind — fail closed, mirroring `app`.
                     None => return false,
                     Some(actual) if want != actual => return false,
                     _ => {}

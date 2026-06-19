@@ -126,6 +126,25 @@ fn scope_app_does_not_match_wrong_label() {
 }
 
 #[test]
+fn scope_key_id_matches_exact_and_fails_closed_on_anonymous() {
+    let pred = ScopePredicate { key_id: Some("ci".into()), ..Default::default() };
+    let from_ci = ScopeAxes { key_id: Some("ci".into()), ..Default::default() };
+    let from_other = ScopeAxes { key_id: Some("dev".into()), ..Default::default() };
+    let anon = ScopeAxes { key_id: None, ..Default::default() };
+    assert!(pred.matches(&from_ci));
+    assert!(!pred.matches(&from_other));
+    // A per-key cap must not bind to an anonymous/legacy bearer.
+    assert!(!pred.matches(&anon));
+}
+
+#[test]
+fn scope_key_id_unconstrained_matches_any_key() {
+    let pred = ScopePredicate { key_id: None, ..Default::default() };
+    assert!(pred.matches(&ScopeAxes { key_id: Some("ci".into()), ..Default::default() }));
+    assert!(pred.matches(&ScopeAxes { key_id: None, ..Default::default() }));
+}
+
+#[test]
 fn scope_app_unconstrained_matches_anything() {
     // app = None means "no constraint" — should match both labeled and
     // anonymous scopes, preserving today's behavior for caps that don't

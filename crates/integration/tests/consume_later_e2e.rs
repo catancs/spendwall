@@ -191,6 +191,7 @@ async fn out_of_scope_check_is_not_authorized_by_grant() {
             provider: Some("anthropic".into()),
             model_glob: Some("claude-*".into()),
             app: None,
+            key_id: None,
             tags: Default::default(),
         })
         .unwrap(),

@@ -151,7 +151,8 @@ pub(crate) async fn serve(
                 agent_id: agent_id.to_string(),
                 provider: provider.to_string(),
                 model: preview.model.clone(),
-                app: None, // proxy traffic has no UDS peer creds
+                app: None,    // proxy traffic has no UDS peer creds
+                key_id: None, // proxy traffic is not virtual-key authenticated
                 tags: meta.tags.clone(),
             };
             // Enforcement fast-path: a live grant covering this call
@@ -199,6 +200,7 @@ pub(crate) async fn serve(
                     provider: Some(provider.to_string()),
                     model_glob: Some(preview.model.clone()),
                     app: None,
+                    key_id: None,
                     tags: Default::default(),
                 })
                 .unwrap_or_else(|_| "{}".into());

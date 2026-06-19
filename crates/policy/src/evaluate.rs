@@ -24,6 +24,9 @@ impl SpendRequest {
             provider: self.provider.clone(),
             model: self.model.clone(),
             app: self.app.clone(),
+            // Populated from the resolved virtual key in VK2b (the sdk_api auth
+            // swap threads the key's id onto the request); `None` until then.
+            key_id: None,
             tags: self.tags.clone(),
         }
     }
