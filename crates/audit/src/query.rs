@@ -31,6 +31,81 @@ pub struct SeriesPoint {
     pub cost_cents: i64,
 }
 
+/// One bucket of the per-model spend breakdown: model label + summed actual
+/// cost of successful spends. Rows with a NULL `model` (events that never
+/// resolved a model — e.g. reconciliation/webhook traffic) roll up into a
+/// single `"(unknown)"` bucket so the slice reconciles against `period_total`.
+#[derive(Debug, Serialize)]
+pub struct PerModelRow {
+    pub model: String,
+    pub cost_cents: i64,
+}
+
+/// One bucket of the per-provider spend breakdown: provider label + summed
+/// actual cost of successful spends. `provider` is NOT NULL in the schema, so
+/// there is no catch-all bucket here.
+#[derive(Debug, Serialize)]
+pub struct PerProviderRow {
+    pub provider: String,
+    pub cost_cents: i64,
+}
+
+/// One bucket of the per-key spend breakdown: virtual-key id + summed actual
+/// cost of successful spends.
+///
+/// ATTRIBUTION NOTE: `spend_events` has NO `key_id` column (the virtual-key id
+/// is only a scope axis on `ScopePredicate`/`ScopeAxes`; the audit writer never
+/// persists it as its own column). The only place a key id can surface in the
+/// audit row is the `tags` JSON, so this groups on `json_extract(tags,
+/// '$.key_id')`. Rows where that tag is absent — i.e. all current traffic,
+/// since nothing writes the tag yet — fold into a single `"(unattributed)"`
+/// bucket. Wiring the proxy/SDK to stamp `tags.key_id` (out of this layer's
+/// scope) would light this breakdown up without any query change.
+#[derive(Debug, Serialize)]
+pub struct PerKeyRow {
+    pub key_id: String,
+    pub cost_cents: i64,
+}
+
+/// Success/error analytics over a window: total request count, the count
+/// considered successful (`outcome = 'success'`), the count blocked by a cap
+/// (`decision = 'blocked'`), and a per-`outcome` breakdown of every non-success
+/// outcome (the "top failure reasons"), descending by count.
+///
+/// Content-free: every field is a count or an enum label — no costs, no tags,
+/// no request bodies.
+#[derive(Debug, Serialize)]
+pub struct OutcomeStats {
+    pub total: i64,
+    pub success: i64,
+    pub blocked: i64,
+    pub failures: Vec<OutcomeCount>,
+}
+
+/// One `(outcome, count)` pair for the failure-reason breakdown.
+#[derive(Debug, Serialize)]
+pub struct OutcomeCount {
+    pub outcome: String,
+    pub count: i64,
+}
+
+/// One CSV-export row of `spend_events` — the metadata-only column projection
+/// streamed by the panel's `/api/spend/export.csv` route. Content-free: no
+/// tags, no request bodies, only the per-request envelope.
+#[derive(Debug, sqlx::FromRow)]
+pub struct ExportRow {
+    pub ts: String,
+    pub agent_id: String,
+    pub provider: String,
+    pub model: Option<String>,
+    pub decision: String,
+    pub outcome: String,
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub estimated_cost_cents: i64,
+    pub actual_cost_cents: Option<i64>,
+}
+
 impl AuditQuery {
     pub fn new(pool: AuditPool) -> Self {
         Self { pool }
@@ -104,6 +179,123 @@ impl AuditQuery {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|(bucket, c)| SeriesPoint { bucket, cost_cents: c }).collect())
+    }
+
+    /// Group successful spend by `model`, top `limit` descending. Rows with a
+    /// NULL `model` roll into a single `"(unknown)"` bucket (mirrors `per_app`'s
+    /// `"(anonymous)"` catch-all) so the slice sums to `period_total`.
+    pub async fn per_model(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerModelRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+            "SELECT model, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
+             WHERE ts >= ? AND outcome = 'success'
+             GROUP BY model ORDER BY c DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(label, c)| PerModelRow {
+                model: label.unwrap_or_else(|| "(unknown)".to_string()),
+                cost_cents: c,
+            })
+            .collect())
+    }
+
+    /// Group successful spend by `provider`, top `limit` descending. `provider`
+    /// is NOT NULL, so there is no catch-all bucket.
+    pub async fn per_provider(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<PerProviderRow>, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT provider, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
+             WHERE ts >= ? AND outcome = 'success'
+             GROUP BY provider ORDER BY c DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(provider, c)| PerProviderRow { provider, cost_cents: c }).collect())
+    }
+
+    /// Group successful spend by virtual-key id, top `limit` descending. See
+    /// [`PerKeyRow`]: there is no `key_id` column, so this reads the id from
+    /// `tags.key_id`; rows without that tag fold into `"(unattributed)"`.
+    pub async fn per_key(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerKeyRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+            "SELECT json_extract(tags, '$.key_id') AS k,
+                    COALESCE(SUM(actual_cost_cents),0) AS c
+             FROM spend_events
+             WHERE ts >= ? AND outcome = 'success'
+             GROUP BY k ORDER BY c DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(label, c)| PerKeyRow {
+                key_id: label.unwrap_or_else(|| "(unattributed)".to_string()),
+                cost_cents: c,
+            })
+            .collect())
+    }
+
+    /// Success/error analytics over the window: total request count, success
+    /// count, blocked count, and a descending per-`outcome` breakdown of every
+    /// non-success outcome (the "top failure reasons"). Unlike the spend
+    /// breakdowns this counts EVERY event in the window regardless of outcome
+    /// (so the error rate has the full denominator). Content-free.
+    pub async fn outcome_stats(&self, since: DateTime<Utc>) -> Result<OutcomeStats, sqlx::Error> {
+        let since = since.to_rfc3339();
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ?")
+            .bind(&since)
+            .fetch_one(&self.pool)
+            .await?;
+        let success: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND outcome = 'success'")
+                .bind(&since)
+                .fetch_one(&self.pool)
+                .await?;
+        let blocked: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND decision = 'blocked'")
+                .bind(&since)
+                .fetch_one(&self.pool)
+                .await?;
+        let failures: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT outcome, COUNT(*) AS c FROM spend_events
+             WHERE ts >= ? AND outcome != 'success'
+             GROUP BY outcome ORDER BY c DESC",
+        )
+        .bind(&since)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(OutcomeStats {
+            total,
+            success,
+            blocked,
+            failures: failures.into_iter().map(|(outcome, count)| OutcomeCount { outcome, count }).collect(),
+        })
+    }
+
+    /// Metadata-only rows of `spend_events` in the window, newest first, for the
+    /// CSV export. Caps at `limit` rows. Content-free projection (see
+    /// [`ExportRow`]).
+    pub async fn export_rows(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<ExportRow>, sqlx::Error> {
+        sqlx::query_as::<_, ExportRow>(
+            "SELECT ts, agent_id, provider, model, decision, outcome,
+                    input_tokens, output_tokens, estimated_cost_cents, actual_cost_cents
+             FROM spend_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?",
+        )
+        .bind(since.to_rfc3339())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
     }
 }
 

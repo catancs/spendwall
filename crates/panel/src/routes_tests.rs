@@ -63,6 +63,206 @@ async fn spend_events_returns_empty_array_on_empty_db() {
     }
 }
 
+/// A spend_events row to seed; non-default fields are set per test. Defaults to
+/// a successful, allowed openai/gpt-4 spend with empty tags.
+struct SeedEvent {
+    id: &'static str,
+    agent: &'static str,
+    provider: &'static str,
+    model: &'static str,
+    cost: i64,
+    decision: &'static str,
+    outcome: &'static str,
+    tags: &'static str,
+}
+
+impl Default for SeedEvent {
+    fn default() -> Self {
+        Self {
+            id: "e",
+            agent: "a",
+            provider: "openai",
+            model: "gpt-4",
+            cost: 0,
+            decision: "allowed",
+            outcome: "success",
+            tags: "{}",
+        }
+    }
+}
+
+/// Insert one `spend_events` row directly via the shared audit pool. Mirrors the
+/// column shape the audit writer uses (see `audit::writer::flush`). `tags` is
+/// raw JSON so `by_key` can read `tags.key_id`.
+async fn seed_event(state: &AppState, e: SeedEvent) {
+    sqlx::query(
+        "INSERT INTO spend_events
+            (id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, decision, binding_caps, tags,
+             request_id, outcome)
+         VALUES (?, ?, ?, ?, ?, 'proxy', 100, 40, ?, ?, ?, '[]', ?, ?, ?)",
+    )
+    .bind(e.id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(e.agent)
+    .bind(e.provider)
+    .bind(e.model)
+    .bind(e.cost)
+    .bind(e.cost)
+    .bind(e.decision)
+    .bind(e.tags)
+    .bind(e.id)
+    .bind(e.outcome)
+    .execute(state.audit.pool())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn by_model_empty_then_aggregates() {
+    let state = AppState::for_test().await;
+    // Empty DB: 200 with an empty rows array.
+    let app = build_router(state.clone());
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/by_model?since_minutes=60&limit=10").await;
+    resp.assert_status_ok();
+    assert!(resp.json::<serde_json::Value>()["rows"].as_array().unwrap().is_empty());
+
+    // Seed two gpt-4 + one claude-opus success.
+    seed_event(&state, SeedEvent { id: "e1", cost: 100, ..Default::default() }).await;
+    seed_event(&state, SeedEvent { id: "e2", cost: 200, ..Default::default() }).await;
+    seed_event(
+        &state,
+        SeedEvent { id: "e3", provider: "anthropic", model: "claude-opus", cost: 50, ..Default::default() },
+    )
+    .await;
+
+    let resp = server.get("/api/spend/by_model?since_minutes=60&limit=10").await;
+    resp.assert_status_ok();
+    let rows = resp.json::<serde_json::Value>()["rows"].as_array().unwrap().clone();
+    let by: std::collections::HashMap<String, i64> = rows
+        .iter()
+        .map(|r| (r["model"].as_str().unwrap().to_string(), r["cost_cents"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(by.get("gpt-4"), Some(&300));
+    assert_eq!(by.get("claude-opus"), Some(&50));
+    // Descending: gpt-4 first.
+    assert_eq!(rows[0]["model"], "gpt-4");
+}
+
+#[tokio::test]
+async fn by_provider_aggregates() {
+    let state = AppState::for_test().await;
+    seed_event(
+        &state,
+        SeedEvent { id: "p1", provider: "anthropic", model: "claude-opus", cost: 250, ..Default::default() },
+    )
+    .await;
+    seed_event(
+        &state,
+        SeedEvent { id: "p2", provider: "anthropic", model: "claude-opus", cost: 50, ..Default::default() },
+    )
+    .await;
+    seed_event(&state, SeedEvent { id: "p3", cost: 100, ..Default::default() }).await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/by_provider?since_minutes=60&limit=10").await;
+    resp.assert_status_ok();
+    let rows = resp.json::<serde_json::Value>()["rows"].as_array().unwrap().clone();
+    assert_eq!(rows[0]["provider"], "anthropic");
+    assert_eq!(rows[0]["cost_cents"], 300);
+    assert_eq!(rows[1]["provider"], "openai");
+    assert_eq!(rows[1]["cost_cents"], 100);
+}
+
+#[tokio::test]
+async fn by_key_reads_tags_key_id_with_unattributed_bucket() {
+    let state = AppState::for_test().await;
+    seed_event(
+        &state,
+        SeedEvent { id: "k1", cost: 100, tags: r#"{"key_id":"ci-bot"}"#, ..Default::default() },
+    )
+    .await;
+    seed_event(
+        &state,
+        SeedEvent { id: "k2", cost: 40, tags: r#"{"key_id":"ci-bot"}"#, ..Default::default() },
+    )
+    .await;
+    seed_event(&state, SeedEvent { id: "k3", cost: 9, ..Default::default() }).await; // no key_id
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/by_key?since_minutes=60&limit=10").await;
+    resp.assert_status_ok();
+    let rows = resp.json::<serde_json::Value>()["rows"].as_array().unwrap().clone();
+    let by: std::collections::HashMap<String, i64> = rows
+        .iter()
+        .map(|r| (r["key_id"].as_str().unwrap().to_string(), r["cost_cents"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(by.get("ci-bot"), Some(&140));
+    assert_eq!(by.get("(unattributed)"), Some(&9));
+}
+
+#[tokio::test]
+async fn outcomes_reports_error_rate_counts() {
+    let state = AppState::for_test().await;
+    // Empty DB: zeroed object, 200.
+    let app = build_router(state.clone());
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/outcomes?since_minutes=60").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["total"], 0);
+    assert!(json["failures"].as_array().unwrap().is_empty());
+
+    // 2 successes, 1 blocked, 2 upstream errors.
+    seed_event(&state, SeedEvent { id: "o1", cost: 10, ..Default::default() }).await;
+    seed_event(&state, SeedEvent { id: "o2", cost: 20, ..Default::default() }).await;
+    seed_event(
+        &state,
+        SeedEvent { id: "o3", decision: "blocked", outcome: "cap_blocked", ..Default::default() },
+    )
+    .await;
+    seed_event(&state, SeedEvent { id: "o4", outcome: "upstream_error", ..Default::default() }).await;
+    seed_event(&state, SeedEvent { id: "o5", outcome: "upstream_error", ..Default::default() }).await;
+
+    let resp = server.get("/api/spend/outcomes?since_minutes=60").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["total"], 5);
+    assert_eq!(json["success"], 2);
+    assert_eq!(json["blocked"], 1);
+    let failures = json["failures"].as_array().unwrap();
+    // Descending: upstream_error (2) first.
+    assert_eq!(failures[0]["outcome"], "upstream_error");
+    assert_eq!(failures[0]["count"], 2);
+}
+
+#[tokio::test]
+async fn export_csv_streams_header_and_rows() {
+    let state = AppState::for_test().await;
+    // A model with a comma forces RFC-4180 quoting in the field.
+    seed_event(
+        &state,
+        SeedEvent { id: "c1", agent: "agent-x", model: "gpt-4,turbo", cost: 123, ..Default::default() },
+    )
+    .await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/export.csv?since_minutes=60").await;
+    resp.assert_status_ok();
+    resp.assert_header("content-type", "text/csv; charset=utf-8");
+    let text = resp.text();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "ts,agent_id,provider,model,decision,outcome,input_tokens,output_tokens,estimated_cost_cents,actual_cost_cents"
+    );
+    // One data row, with the comma-bearing model quoted.
+    assert!(lines[1].contains("agent-x"), "row should carry the agent id: {}", lines[1]);
+    assert!(lines[1].contains("\"gpt-4,turbo\""), "comma field must be quoted: {}", lines[1]);
+    assert!(lines[1].contains(",123,"), "estimated cost present: {}", lines[1]);
+}
+
 #[tokio::test]
 async fn kill_switch_get_reports_state() {
     let state = AppState::for_test().await;

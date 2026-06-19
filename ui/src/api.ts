@@ -115,6 +115,64 @@ export function fetchPerApp(sinceMinutes: number): Promise<PerAppRow[]> {
   return fetchRows<PerAppRow>(`/api/spend/per_app?since_minutes=${sinceMinutes}`);
 }
 
+export interface PerModelRow {
+  model: string; // "(unknown)" rolls up rows with no resolved model
+  cost_cents: number;
+}
+
+export interface PerProviderRow {
+  provider: string;
+  cost_cents: number;
+}
+
+/// One row of GET /api/spend/by_key. Attribution comes from `tags.key_id`
+/// (there is no key_id column); rows without that tag fold into
+/// "(unattributed)". See the route doc in crates/panel routes.rs.
+export interface PerKeyRow {
+  key_id: string;
+  cost_cents: number;
+}
+
+export function fetchPerModel(sinceMinutes: number): Promise<PerModelRow[]> {
+  return fetchRows<PerModelRow>(`/api/spend/by_model?since_minutes=${sinceMinutes}`);
+}
+
+export function fetchPerProvider(sinceMinutes: number): Promise<PerProviderRow[]> {
+  return fetchRows<PerProviderRow>(`/api/spend/by_provider?since_minutes=${sinceMinutes}`);
+}
+
+export function fetchPerKey(sinceMinutes: number): Promise<PerKeyRow[]> {
+  return fetchRows<PerKeyRow>(`/api/spend/by_key?since_minutes=${sinceMinutes}`);
+}
+
+/// GET /api/spend/outcomes — success/error-rate analytics over the window.
+/// `failures` is the per-outcome breakdown of every non-success outcome,
+/// descending by count (the "top failure reasons").
+export interface OutcomeStats {
+  total: number;
+  success: number;
+  blocked: number;
+  failures: { outcome: string; count: number }[];
+}
+
+export async function fetchOutcomes(sinceMinutes: number): Promise<OutcomeStats> {
+  const r = await fetch(`/api/spend/outcomes?since_minutes=${sinceMinutes}`);
+  const j = await r.json();
+  return {
+    total: j.total ?? 0,
+    success: j.success ?? 0,
+    blocked: j.blocked ?? 0,
+    failures: j.failures ?? [],
+  };
+}
+
+/// Build the CSV-export URL for a time window. It is a plain GET (session-gated
+/// like the other read routes), so a normal navigation/anchor download works —
+/// no CSRF header needed for a read.
+export function exportCsvUrl(sinceMinutes: number): string {
+  return `/api/spend/export.csv?since_minutes=${sinceMinutes}`;
+}
+
 export function fetchSeries(sinceMinutes: number): Promise<SeriesPoint[]> {
   return fetchRows<SeriesPoint>(`/api/spend/series?since_minutes=${sinceMinutes}`);
 }

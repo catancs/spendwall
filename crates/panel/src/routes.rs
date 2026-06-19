@@ -45,6 +45,100 @@ pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> J
     Json(json!({ "rows": rows }))
 }
 
+/// `GET /api/spend/by_model` — successful spend grouped by model, top N.
+pub async fn by_model(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    let limit = q.limit.unwrap_or(50);
+    let rows = s.audit.per_model(since_from(&q), limit).await.unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
+/// `GET /api/spend/by_provider` — successful spend grouped by provider, top N.
+pub async fn by_provider(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    let limit = q.limit.unwrap_or(50);
+    let rows = s.audit.per_provider(since_from(&q), limit).await.unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
+/// `GET /api/spend/by_key` — successful spend grouped by virtual-key id, top N.
+/// Attribution is read from `tags.key_id` (no dedicated column exists); rows
+/// without that tag fold into `"(unattributed)"`. See `AuditQuery::per_key`.
+pub async fn by_key(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    let limit = q.limit.unwrap_or(50);
+    let rows = s.audit.per_key(since_from(&q), limit).await.unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
+/// `GET /api/spend/outcomes` — success/error-rate analytics over the window:
+/// `{ total, success, blocked, failures: [{ outcome, count }] }`. Fail-soft:
+/// a query error yields a zeroed object (mirrors the other read routes).
+pub async fn outcomes(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    match s.audit.outcome_stats(since_from(&q)).await {
+        Ok(stats) => Json(json!({
+            "total": stats.total,
+            "success": stats.success,
+            "blocked": stats.blocked,
+            "failures": stats.failures,
+        })),
+        Err(_) => Json(json!({ "total": 0, "success": 0, "blocked": 0, "failures": [] })),
+    }
+}
+
+/// One CSV field, RFC-4180-quoted: wrap in double-quotes and double any inner
+/// quote when the value contains a comma, quote, CR or LF; otherwise emit it
+/// raw. Empty (e.g. NULL columns) emit an empty field.
+fn csv_field(v: &str) -> String {
+    if v.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v.to_string()
+    }
+}
+
+/// `GET /api/spend/export.csv?since_minutes=…&limit=…` — stream `spend_events`
+/// in the window as CSV (header + one row per event), newest first.
+///
+/// This is a READ route, so it sits INSIDE the session/CSRF/access middleware
+/// stack exactly like the other `/api/spend/*` GETs (CSRF only gates mutating
+/// methods, so a GET passes through; the session guard still applies). The body
+/// is built in-memory (capped by `limit`) and returned with a `text/csv`
+/// content-type + a `content-disposition: attachment` so browsers download it.
+/// Content-free: only the per-request metadata envelope, no tags/bodies.
+pub async fn export_csv(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Response {
+    let limit = q.limit.unwrap_or(10_000);
+    let rows = s.audit.export_rows(since_from(&q), limit).await.unwrap_or_default();
+
+    let i64s = |o: Option<i64>| o.map(|n| n.to_string()).unwrap_or_default();
+    let mut body = String::from(
+        "ts,agent_id,provider,model,decision,outcome,input_tokens,output_tokens,estimated_cost_cents,actual_cost_cents\n",
+    );
+    for r in rows {
+        let cols = [
+            csv_field(&r.ts),
+            csv_field(&r.agent_id),
+            csv_field(&r.provider),
+            csv_field(r.model.as_deref().unwrap_or("")),
+            csv_field(&r.decision),
+            csv_field(&r.outcome),
+            i64s(r.input_tokens),
+            i64s(r.output_tokens),
+            r.estimated_cost_cents.to_string(),
+            i64s(r.actual_cost_cents),
+        ];
+        body.push_str(&cols.join(","));
+        body.push('\n');
+    }
+
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"spendwall-events.csv\""),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 #[derive(Deserialize)]
 pub struct EventsQuery {
     pub since_minutes: Option<i64>,

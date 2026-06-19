@@ -3133,6 +3133,7 @@ dependencies = [
  "spendwall-config",
  "spendwall-core",
  "spendwall-policy",
+ "sqlx",
  "subtle",
  "tempfile",
  "tokio",

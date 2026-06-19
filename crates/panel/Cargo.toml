@@ -35,3 +35,4 @@ ipnet      = { workspace = true }
 [dev-dependencies]
 axum-test  = { version = "17", features = ["ws"] }
 tempfile   = { workspace = true }
+sqlx       = { workspace = true }

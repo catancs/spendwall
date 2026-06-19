@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  exportCsvUrl,
+  fetchOutcomes,
   fetchPerAgent,
   fetchPerApp,
+  fetchPerKey,
+  fetchPerModel,
+  fetchPerProvider,
   fetchSeries,
+  type OutcomeStats,
   type PerAgentRow,
   type PerAppRow,
+  type PerKeyRow,
+  type PerModelRow,
+  type PerProviderRow,
   type SeriesPoint,
 } from "./api";
 import { connectEvents } from "./ws";
@@ -99,16 +108,112 @@ function Breakdown({
   );
 }
 
+/** A read-only spend breakdown table (no usage drill-down). Used for the
+ *  model / provider / key slices, which have no Usage filter to dispatch to.
+ *  Mirrors `Breakdown`'s look (percent + usd columns) without the click row. */
+function StaticBreakdown({ label, rows }: { label: string; rows: { name: string; cost_cents: number }[] }) {
+  const total = rows.reduce((s, r) => s + r.cost_cents, 0) || 1;
+  return (
+    <div className="card flush">
+      <div className="card-h">
+        <h2>{label}</h2>
+        <span className="meta">last 60 min</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="empty">No spend yet.</p>
+      ) : (
+        <table className="table">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <td>{r.name}</td>
+                <td className="muted num" style={{ width: 64 }}>
+                  {Math.round((r.cost_cents / total) * 100)}%
+                </td>
+                <td className="num" style={{ width: 88 }}>
+                  {usd(r.cost_cents)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** Success/error-rate analytics: error rate %, blocked count, top failure
+ *  reasons. Content-free (counts only). */
+function ErrorRate({ stats }: { stats: OutcomeStats }) {
+  const errors = stats.total - stats.success;
+  const errorPct = stats.total === 0 ? 0 : Math.round((errors / stats.total) * 100);
+  return (
+    <div className="card flush">
+      <div className="card-h">
+        <h2>Error rate</h2>
+        <span className="meta">last 60 min</span>
+      </div>
+      {stats.total === 0 ? (
+        <p className="empty">No requests yet.</p>
+      ) : (
+        <>
+          <div className="grid-2" style={{ marginBottom: 8 }}>
+            <div className="kpi">
+              <div className="kpi-label">Errors · {stats.total} reqs</div>
+              <div className={"kpi-value" + (errorPct > 0 ? " warn" : "")}>{errorPct}%</div>
+              <div className="kpi-sub">
+                {errors} of {stats.total} failed
+              </div>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Blocked</div>
+              <div className={"kpi-value" + (stats.blocked > 0 ? " bad" : "")}>{stats.blocked}</div>
+              <div className="kpi-sub">stopped by a cap</div>
+            </div>
+          </div>
+          {stats.failures.length > 0 && (
+            <table className="table">
+              <tbody>
+                {stats.failures.map((f) => (
+                  <tr key={f.outcome}>
+                    <td>{f.outcome}</td>
+                    <td className="num" style={{ width: 64 }}>
+                      {f.count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Spend() {
   const [series, setSeries] = useState<SeriesPoint[]>([]);
   const [agents, setAgents] = useState<PerAgentRow[]>([]);
   const [apps, setApps] = useState<PerAppRow[]>([]);
+  const [models, setModels] = useState<PerModelRow[]>([]);
+  const [providers, setProviders] = useState<PerProviderRow[]>([]);
+  const [keys, setKeys] = useState<PerKeyRow[]>([]);
+  const [outcomes, setOutcomes] = useState<OutcomeStats>({
+    total: 0,
+    success: 0,
+    blocked: 0,
+    failures: [],
+  });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = () => {
     fetchSeries(1440).then(setSeries);
     fetchPerAgent(60).then(setAgents);
     fetchPerApp(60).then(setApps);
+    fetchPerModel(60).then(setModels);
+    fetchPerProvider(60).then(setProviders);
+    fetchPerKey(60).then(setKeys);
+    fetchOutcomes(60).then(setOutcomes);
   };
 
   useEffect(() => {
@@ -130,7 +235,18 @@ export function Spend() {
       <div className="card">
         <div className="card-h">
           <h2>Spend over time</h2>
-          <span className="meta">hourly · last 24h</span>
+          <span className="meta">
+            hourly · last 24h
+            <a
+              href={exportCsvUrl(1440)}
+              download
+              className="meta"
+              style={{ marginLeft: 12 }}
+              title="Download the last 24h of events as CSV"
+            >
+              Download CSV
+            </a>
+          </span>
         </div>
         <SpendChart points={series} />
       </div>
@@ -145,6 +261,23 @@ export function Spend() {
           kind="app"
           rows={apps.map((a) => ({ name: a.app, cost_cents: a.cost_cents }))}
         />
+      </div>
+      <div className="grid-2">
+        <StaticBreakdown
+          label="By model"
+          rows={models.map((m) => ({ name: m.model, cost_cents: m.cost_cents }))}
+        />
+        <StaticBreakdown
+          label="By provider"
+          rows={providers.map((p) => ({ name: p.provider, cost_cents: p.cost_cents }))}
+        />
+      </div>
+      <div className="grid-2">
+        <StaticBreakdown
+          label="By key"
+          rows={keys.map((k) => ({ name: k.key_id, cost_cents: k.cost_cents }))}
+        />
+        <ErrorRate stats={outcomes} />
       </div>
     </>
   );

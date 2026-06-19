@@ -167,6 +167,161 @@ async fn tag_filter_finds_matching_customer() {
 }
 
 #[tokio::test]
+async fn per_model_breakdown_groups_by_model_descending() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    let mut gpt4 = wt::sample_event("a", 100);
+    gpt4.spend.model = Some("gpt-4".into());
+    h.send(gpt4);
+    let mut gpt4b = wt::sample_event("a", 200);
+    gpt4b.spend.model = Some("gpt-4".into());
+    h.send(gpt4b);
+    let mut opus = wt::sample_event("a", 50);
+    opus.spend.model = Some("claude-opus".into());
+    h.send(opus);
+    let mut unknown = wt::sample_event("a", 7);
+    unknown.spend.model = None; // -> "(unknown)"
+    h.send(unknown);
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.per_model(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let by: std::collections::HashMap<_, _> = rows.iter().map(|r| (r.model.as_str(), r.cost_cents)).collect();
+    assert_eq!(by.get("gpt-4"), Some(&300));
+    assert_eq!(by.get("claude-opus"), Some(&50));
+    assert_eq!(by.get("(unknown)"), Some(&7));
+    // Descending: gpt-4 (300) is first.
+    assert_eq!(rows[0].model, "gpt-4");
+    assert_eq!(rows[0].cost_cents, 300);
+}
+
+#[tokio::test]
+async fn per_provider_breakdown_groups_by_provider() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    let mut openai = wt::sample_event("a", 100);
+    openai.spend.provider = "openai".into();
+    h.send(openai);
+    let mut anthropic = wt::sample_event("a", 250);
+    anthropic.spend.provider = "anthropic".into();
+    h.send(anthropic);
+    let mut anthropic2 = wt::sample_event("a", 50);
+    anthropic2.spend.provider = "anthropic".into();
+    h.send(anthropic2);
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.per_provider(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    assert_eq!(rows[0].provider, "anthropic");
+    assert_eq!(rows[0].cost_cents, 300);
+    assert_eq!(rows[1].provider, "openai");
+    assert_eq!(rows[1].cost_cents, 100);
+    // The per-provider slice sums to period_total (all successful spend).
+    let total: i64 = rows.iter().map(|r| r.cost_cents).sum();
+    assert_eq!(total, 400);
+}
+
+#[tokio::test]
+async fn per_key_breakdown_uses_tags_key_id_with_unattributed_fallback() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    // Two events tagged with a key_id, plus one with no tag (-> "(unattributed)").
+    let mut ci = wt::sample_event("a", 100);
+    ci.spend.tags.insert("key_id".into(), "ci-bot".into());
+    h.send(ci);
+    let mut ci2 = wt::sample_event("a", 40);
+    ci2.spend.tags.insert("key_id".into(), "ci-bot".into());
+    h.send(ci2);
+    h.send(wt::sample_event("a", 9)); // no key_id tag
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.per_key(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let by: std::collections::HashMap<_, _> =
+        rows.iter().map(|r| (r.key_id.as_str(), r.cost_cents)).collect();
+    assert_eq!(by.get("ci-bot"), Some(&140));
+    assert_eq!(by.get("(unattributed)"), Some(&9));
+}
+
+#[tokio::test]
+async fn outcome_stats_counts_success_blocked_and_failures() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    // 3 successes.
+    for c in [10, 20, 30] {
+        h.send(wt::sample_event("a", c));
+    }
+    // 1 cap-blocked (decision=blocked, outcome=cap_blocked).
+    let mut blocked = wt::sample_event("a", 5);
+    blocked.decision_str = "blocked".into();
+    blocked.outcome = spendwall_core::Outcome::CapBlocked;
+    h.send(blocked);
+    // 2 upstream errors (decision=allowed, outcome=upstream_error).
+    for _ in 0..2 {
+        let mut err = wt::sample_event("a", 0);
+        err.outcome = spendwall_core::Outcome::UpstreamError;
+        h.send(err);
+    }
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let stats = q.outcome_stats(Utc::now() - Duration::hours(1)).await.unwrap();
+    assert_eq!(stats.total, 6);
+    assert_eq!(stats.success, 3);
+    assert_eq!(stats.blocked, 1);
+    // Failures: upstream_error (2) ahead of cap_blocked (1), descending.
+    assert_eq!(stats.failures[0].outcome, "upstream_error");
+    assert_eq!(stats.failures[0].count, 2);
+    let by: std::collections::HashMap<_, _> =
+        stats.failures.iter().map(|f| (f.outcome.as_str(), f.count)).collect();
+    assert_eq!(by.get("cap_blocked"), Some(&1));
+    assert!(!by.contains_key("success"), "success must not appear in the failure breakdown");
+}
+
+#[tokio::test]
+async fn export_rows_returns_metadata_projection_newest_first() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+
+    let mut older = wt::sample_event("a1", 10);
+    older.spend.ts = "2026-06-17T10:00:00Z".parse().unwrap();
+    h.send(older);
+    let mut newer = wt::sample_event("a2", 20);
+    newer.spend.ts = "2026-06-17T11:00:00Z".parse().unwrap();
+    h.send(newer);
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let rows = q.export_rows(Utc::now() - Duration::days(3650), 100).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    // Newest first.
+    assert_eq!(rows[0].agent_id, "a2");
+    assert_eq!(rows[0].actual_cost_cents, Some(20));
+    assert_eq!(rows[1].agent_id, "a1");
+    assert_eq!(rows[0].provider, "openai");
+    assert_eq!(rows[0].model.as_deref(), Some("gpt-4"));
+}
+
+#[tokio::test]
 async fn events_filtered_combines_axes() {
     use spendwall_core::PeerInfo;
     let dir = tempdir().unwrap();
