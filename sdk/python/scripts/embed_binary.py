@@ -16,21 +16,27 @@ PKG_BIN = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spendwall", "_bin"
 )
 
+# Windows executables carry a .exe suffix; the matching runtime resolver looks
+# for it (see resolve_bundled_binary in spendwall/lifecycle.py). Native wheel
+# builds run this on the target OS, so the build platform picks the suffix.
+_EXE = ".exe" if sys.platform == "win32" else ""
+
 
 def main(src_dir: str) -> int:
     os.makedirs(PKG_BIN, exist_ok=True)
     copied = []
     for name in ("spendwall-daemon", "spendwall"):
-        src = os.path.join(src_dir, name)
+        fname = name + _EXE
+        src = os.path.join(src_dir, fname)
         if not os.path.isfile(src):
             if name == "spendwall-daemon":
                 print(f"error: required binary {src} not found", file=sys.stderr)
                 return 1
             continue
-        dst = os.path.join(PKG_BIN, name)
+        dst = os.path.join(PKG_BIN, fname)
         shutil.copy2(src, dst)
         os.chmod(dst, os.stat(dst).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-        copied.append(name)
+        copied.append(fname)
     print(f"embedded into {PKG_BIN}: {', '.join(copied)}")
     return 0
 

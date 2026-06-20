@@ -13,9 +13,12 @@ if (!binPath || !os || !arch || !version || !outDir) {
 const pkgName = `daemon-${os}-${arch}`;
 const pkgDir = join(outDir, pkgName);
 mkdirSync(pkgDir, { recursive: true });
-const destBin = join(pkgDir, "spendwall-daemon");
+// Windows executables carry a .exe suffix; the matching SDK resolver looks for
+// it (see resolveBundledBinary in lifecycle.ts).
+const binName = os === "win32" ? "spendwall-daemon.exe" : "spendwall-daemon";
+const destBin = join(pkgDir, binName);
 copyFileSync(binPath, destBin);
-chmodSync(destBin, 0o755);
+chmodSync(destBin, 0o755); // no-op for the Windows .exe; matters for POSIX
 writeFileSync(
   join(pkgDir, "package.json"),
   JSON.stringify(
@@ -26,7 +29,7 @@ writeFileSync(
       license: "Apache-2.0",
       os: [os],
       cpu: [arch],
-      files: ["spendwall-daemon"],
+      files: [binName],
     },
     null,
     2,
