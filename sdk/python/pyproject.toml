@@ -17,8 +17,10 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "Spendwall" }]
 urls = { Homepage = "https://github.com/catancs/spendwall", Repository = "https://github.com/catancs/spendwall", Issues = "https://github.com/catancs/spendwall/issues" }
 dependencies = [
-    "requests-unixsocket>=0.3",
     "requests>=2.28",
+    # Local-IPC transport, selected by platform (see spendwall/_transport.py):
+    "requests-unixsocket>=0.3; sys_platform != 'win32'",  # Unix domain socket
+    "pywin32>=306; sys_platform == 'win32'",              # named-pipe transport
 ]
 
 [project.optional-dependencies]

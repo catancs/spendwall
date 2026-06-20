@@ -5,11 +5,10 @@ from __future__ import annotations
 import threading
 import warnings
 from typing import Any, Optional
-from urllib.parse import quote
 
 import requests
-import requests_unixsocket
 
+from spendwall._transport import make_base, make_session
 from spendwall.discovery import (
     env_auto_spawn,
     resolve_socket_path,
@@ -56,8 +55,8 @@ class SpendwallClient:
         self._ensure_attempted = False
         self._ensure_lock = threading.Lock()
         self._warned_daemon_down = False
-        self._session = requests_unixsocket.Session()
-        self._base = f"http+unix://{quote(self.socket_path, safe='')}"
+        self._session = make_session()
+        self._base = make_base(self.socket_path)
 
     def _headers(self) -> dict[str, str]:
         h = {"content-type": "application/json"}

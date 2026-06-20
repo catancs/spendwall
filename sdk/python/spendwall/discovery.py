@@ -14,10 +14,15 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import warnings
 from typing import Optional
 
 _TOKENS_RE = re.compile(r'^tokens\s*=\s*\[\s*"([^"]+)"')
+
+# Windows local IPC endpoint (shared contract with the Rust daemon): the daemon
+# listens on this named pipe instead of a Unix socket under $SPENDWALL_DIR.
+WIN_PIPE_PATH = r"\\.\pipe\spendwall"
 
 
 def resolve_dir() -> str:
@@ -31,6 +36,9 @@ def resolve_socket_path() -> str:
     env = os.environ.get("SPENDWALL_SOCKET")
     if env:
         return env
+    # Windows: the daemon binds a named pipe, not a UDS under $SPENDWALL_DIR.
+    if sys.platform == "win32":
+        return WIN_PIPE_PATH
     return os.path.join(resolve_dir(), "spendwall.sock")
 
 
