@@ -352,6 +352,21 @@ pub struct Retention {
     pub spend_events_keep_days: u32,
 }
 
+/// Default local-IPC endpoint. On Unix this is a relative socket filename
+/// anchored under the config dir at bind time; on Windows it is the named pipe
+/// the SDK/packaging layer expects (`\\.\pipe\spendwall`). `data_dir` keeps the
+/// cross-platform `~/.spendwall` default — `shellexpand::tilde` resolves `~` via
+/// `dirs::home_dir()`, which on Windows is `%USERPROFILE%` (independent of
+/// `$HOME`), so it lands at `%USERPROFILE%\.spendwall`.
+#[cfg(windows)]
+fn default_sdk_uds_path() -> String {
+    r"\\.\pipe\spendwall".to_string()
+}
+#[cfg(not(windows))]
+fn default_sdk_uds_path() -> String {
+    "spendwall.sock".to_string()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -365,7 +380,7 @@ impl Default for Config {
                     trusted_proxies: Vec::new(),
                 },
                 proxy: ProxyCfg { bind: "127.0.0.1".into(), port: 4748 },
-                sdk_uds: SdkUdsCfg { path: "spendwall.sock".into(), mode: "0600".into() },
+                sdk_uds: SdkUdsCfg { path: default_sdk_uds_path(), mode: "0600".into() },
                 mcp_stdio: McpStdioCfg { enabled: true },
                 mcp_http: McpHttpCfg { enabled: false, bind: "127.0.0.1".into(), port: 4749 },
                 metrics: MetricsCfg::default(),

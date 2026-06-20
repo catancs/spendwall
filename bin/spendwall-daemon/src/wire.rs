@@ -22,6 +22,14 @@ pub async fn run(dir: PathBuf) -> Result<()> {
     run_until(dir, ShutdownToken::new(), true, None).await
 }
 
+/// Run the daemon with a caller-supplied shutdown token and no console signal
+/// handler. Entry point for the Windows service: its SCM control handler
+/// triggers `shutdown` on STOP/SHUTDOWN (see `service::run_service`).
+#[cfg(windows)]
+pub async fn run_with_shutdown(dir: PathBuf, shutdown: ShutdownToken) -> Result<()> {
+    run_until(dir, shutdown, false, None).await
+}
+
 #[cfg(test)]
 pub async fn run_for_test(dir: PathBuf, deadline: Duration) -> Result<()> {
     let token = ShutdownToken::new();
@@ -505,12 +513,23 @@ async fn run_until(
     // (including tilde-expanded ones) keep their explicit semantics, so
     // operators with `~/.spendwall/spendwall.sock` already in config.toml
     // see no behavior change.
-    let expanded = shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned();
-    let candidate = std::path::Path::new(&expanded);
-    let sdk_socket_path = if candidate.is_absolute() { candidate.to_path_buf() } else { dir.join(candidate) };
-    if let Some(parent) = sdk_socket_path.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
+    #[cfg(windows)]
+    let sdk_socket_path = {
+        // Windows: the daemon binds a named pipe — there is no filesystem path
+        // to anchor or create. Resolve the pipe name (verbatim for a
+        // `\\.\pipe\…` name, else per-dir synthetic) the CLI/SDK also compute.
+        std::path::PathBuf::from(spendwall_core::winsec::pipe_name_for(&cfg.listeners.sdk_uds.path, &dir))
+    };
+    #[cfg(unix)]
+    let sdk_socket_path = {
+        let expanded = shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned();
+        let candidate = std::path::Path::new(&expanded);
+        let p = if candidate.is_absolute() { candidate.to_path_buf() } else { dir.join(candidate) };
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        p
+    };
     let sdk_state = spendwall_sdk_api::routes::SdkApiState {
         policy: policy.clone(),
         audit_tx: Arc::new(audit_tx.sender()),

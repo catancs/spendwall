@@ -107,20 +107,11 @@ async fn serve_local(
     label_overrides: Arc<HashMap<String, String>>,
     cancel: CancellationToken,
 ) -> Result<()> {
-    use tokio::net::windows::named_pipe::ServerOptions;
-
     let pipe_name = path.to_string_lossy().into_owned();
     let sd = spendwall_core::winsec::SecurityDescriptor::current_user()
         .map_err(|e| anyhow::anyhow!("build named-pipe security descriptor: {e}"))?;
-    let mut sa = sd.as_security_attributes();
-    let sa_ptr = &mut sa as *mut _ as *mut std::ffi::c_void;
 
-    // SAFETY: `sa_ptr` references `sa`, which references `sd.psd`; both outlive
-    // the loop. `create_with_security_attributes_raw` reads the descriptor and
-    // does not retain the pointer.
-    let mut server = unsafe {
-        ServerOptions::new().first_pipe_instance(true).create_with_security_attributes_raw(&pipe_name, sa_ptr)?
-    };
+    let mut server = make_pipe_server(&pipe_name, &sd, true)?;
     tracing::info!("sdk_api named pipe listening on {pipe_name}");
 
     loop {
@@ -134,9 +125,7 @@ async fn serve_local(
                 let connected = server;
                 // Replace the listening instance before serving this one so a
                 // client connecting now never sees ERROR_PIPE_BUSY.
-                server = unsafe {
-                    ServerOptions::new().create_with_security_attributes_raw(&pipe_name, sa_ptr)?
-                };
+                server = make_pipe_server(&pipe_name, &sd, false)?;
                 let peer = peer_capture::capture(&connected, &label_overrides).map(Arc::new);
                 if let Some(p) = &peer {
                     tracing::debug!(pid = p.pid, app = ?p.app_label, "pipe peer captured");
@@ -145,4 +134,23 @@ async fn serve_local(
             }
         }
     }
+}
+
+/// Create a named-pipe server instance secured to the current user. The raw
+/// `SECURITY_ATTRIBUTES` pointer is built and consumed entirely within this
+/// synchronous fn, so it never crosses an `.await` — keeping `serve_local`'s
+/// future `Send` (it is `tokio::spawn`ed). Only the `Send` `SecurityDescriptor`
+/// is held across awaits in the caller.
+#[cfg(windows)]
+fn make_pipe_server(
+    pipe_name: &str,
+    sd: &spendwall_core::winsec::SecurityDescriptor,
+    first: bool,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let mut sa = sd.as_security_attributes();
+    let sa_ptr = &mut sa as *mut _ as *mut std::ffi::c_void;
+    // SAFETY: `sa`/`sa_ptr` are valid for this call; the descriptor lives in
+    // `*sd` (outlives the call) and the API does not retain the pointer.
+    unsafe { ServerOptions::new().first_pipe_instance(first).create_with_security_attributes_raw(pipe_name, sa_ptr) }
 }

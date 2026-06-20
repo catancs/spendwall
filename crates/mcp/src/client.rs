@@ -136,6 +136,10 @@ pub trait SnapshotClient: Send + Sync {
 /// underlying `hyper-util` legacy client is `Arc`-backed internally).
 #[derive(Clone)]
 pub struct UdsSnapshotClient {
+    // Read on Unix in `url()` (hyperlocal encodes it into the request URI). On
+    // Windows the connector captures the pipe name at construction, so the
+    // field is retained for a uniform struct but not read after `new`.
+    #[cfg_attr(windows, allow(dead_code))]
     uds_path: PathBuf,
     bearer: String,
     client: hyper_util::client::legacy::Client<LocalConnector, Full<bytes::Bytes>>,

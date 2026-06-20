@@ -701,6 +701,12 @@ fn write_gateway_toml(path: &std::path::Path, cfg: &spendwall_gateway::GatewayCo
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
+    #[cfg(windows)]
+    {
+        // No mode bits on Windows; restrict the gateway config (it may carry
+        // provider keys) to the current user via a DACL — the 0600 equivalent.
+        spendwall_core::winsec::restrict_file_to_current_user(path)?;
+    }
     Ok(())
 }
 
