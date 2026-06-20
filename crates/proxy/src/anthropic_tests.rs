@@ -282,6 +282,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         action: Action::Block,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let state = PolicyState { caps: vec![cap], kill_switch_global: false };
     let policy = PolicyEngine::spawn(state);
@@ -464,6 +465,7 @@ async fn approval_required_state_with_ttl(
         action: Action::RequireApproval,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let policy = PolicyEngine::spawn(PolicyState { caps: vec![cap], kill_switch_global: false });
     let state = ProxyState {
@@ -648,6 +650,7 @@ async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
         limit_cents: 1,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let state_val = PolicyState { caps: vec![cap], kill_switch_global: false };
 

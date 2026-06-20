@@ -86,9 +86,12 @@ impl TestDaemon {
             events: PanelEventSender::new(),
             csrf: Arc::new(CsrfStore::new(3600)),
             kill_switch: kill_switch.clone(),
-            caps_path: Arc::new(
-                std::env::temp_dir().join(format!("sw-int-caps-{}.toml", std::process::id())),
-            ),
+            // Per-daemon caps file inside this test's tempdir. (Previously a
+            // process-shared `sw-int-caps-{pid}.toml`, which let caps tests
+            // running in parallel clobber each other's caps.toml — now that caps
+            // are team-scoped and panel tests read/write this file, isolation per
+            // TestDaemon is required for deterministic results.)
+            caps_path: Arc::new(dir.path().join("caps.toml")),
             config_path: Arc::new(dir.path().join("config.toml")),
             labels_path: Arc::new(dir.path().join("labels.toml")),
             auth_path: Arc::new(dir.path().join("auth.toml")),

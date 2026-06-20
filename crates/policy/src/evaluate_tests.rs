@@ -14,6 +14,7 @@ fn cap(id: &str, action: Action, limit: i64, period_secs: u64) -> Cap {
         action,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn cap_for_app(id: &str, app: &str, action: Action, limit: i64) -> Cap {
         action,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 

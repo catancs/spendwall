@@ -156,7 +156,24 @@ async fn rbac_e2e__member_blocked_on_admin_allowed_on_member() {
         let status = send(&client, &base, &m, &token).await;
         assert_eq!(status, 403, "member must be 403 on admin-only {}", m.path);
     }
-    // Member-tier mutations, with the key scoped to the member's team.
+    // Caps are now team-scoped (Tier 2): the DELETE /api/caps/{id} only succeeds
+    // when the target cap is owned by one of the member's teams, so seed a
+    // team-owned cap on disk first (mirrors the team_id on the keys mutation).
+    spendwall_policy::caps_write::upsert_cap(
+        &d.state.caps_path,
+        &spendwall_policy::types::Cap {
+            id: spendwall_core::CapId::parse("rbac_test_cap").unwrap(),
+            scope: Default::default(),
+            period: spendwall_policy::types::Period(std::time::Duration::from_secs(86_400)),
+            limit_cents: 1000,
+            action: spendwall_core::Action::Block,
+            alert_channels: vec![],
+            reset: spendwall_policy::types::BudgetReset::Rolling,
+            team_id: Some(team.id),
+        },
+    )
+    .unwrap();
+    // Member-tier mutations, with the key + cap scoped to the member's team.
     for m in member_mutations_for_team(team.id) {
         let status = send(&client, &base, &m, &token).await;
         assert_ne!(status, 403, "member must NOT be 403 on member-tier {}", m.path);
@@ -164,13 +181,22 @@ async fn rbac_e2e__member_blocked_on_admin_allowed_on_member() {
     d.shutdown().await;
 }
 
-/// Member-tier mutations with the virtual key scoped to `team_id` (Phase 2A).
+/// Member-tier mutations with the virtual key + cap scoped to `team_id`. Keys
+/// gained `team_id` in Phase 2A; caps in Tier 2 — a member can only manage a cap
+/// in one of their own teams, so the create body must carry their team (and the
+/// period must be a valid humantime like `1d`, not `daily`, so it's a clean 200).
 fn member_mutations_for_team(team_id: i64) -> Vec<Mutation> {
     member_mutations()
         .into_iter()
         .map(|mut m| {
             if m.path == "/api/keys" {
                 m.body = serde_json::json!({ "id": "rbac_test_key", "team_id": team_id });
+            }
+            if m.path == "/api/caps" {
+                m.body = serde_json::json!({
+                    "id": "rbac_test_cap", "period": "1d", "limit_cents": 1000,
+                    "action": "block", "team_id": team_id,
+                });
             }
             m
         })

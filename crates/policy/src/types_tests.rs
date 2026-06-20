@@ -14,6 +14,7 @@ fn cap_with_reset(reset: BudgetReset) -> Cap {
         action: Action::Block,
         alert_channels: vec![],
         reset,
+        team_id: None,
     }
 }
 
@@ -36,11 +37,21 @@ fn cap_serializes_round_trip() {
         action: Action::Block,
         alert_channels: vec!["slack-default".into()],
         reset: BudgetReset::Rolling,
+        team_id: Some(7),
     };
     let s = serde_json::to_string(&cap).unwrap();
     let back: Cap = serde_json::from_str(&s).unwrap();
     assert_eq!(cap.id, back.id);
     assert_eq!(cap.limit_cents, back.limit_cents);
+    assert_eq!(back.team_id, Some(7), "team_id round-trips through serde");
+
+    // A cap with no team_id omits the field on the wire (skip_serializing_if) and
+    // deserializes back to None (serde default) — keeps caps.toml back-compatible.
+    let global = Cap { team_id: None, ..cap };
+    let gs = serde_json::to_string(&global).unwrap();
+    assert!(!gs.contains("team_id"), "team_id is omitted when None");
+    let gback: Cap = serde_json::from_str(&gs).unwrap();
+    assert_eq!(gback.team_id, None);
 }
 
 #[test]

@@ -62,6 +62,7 @@ async fn sdk_path__enforce_blocks_with_typed_response() {
         action: Action::Block,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     d.state.policy.replace_state(PolicyState { caps: vec![cap], kill_switch_global: false }).await.unwrap();
 

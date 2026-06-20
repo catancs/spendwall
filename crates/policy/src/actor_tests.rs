@@ -14,6 +14,7 @@ fn cap(id: &str, limit: i64) -> Cap {
         action: Action::Block,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 
@@ -26,6 +27,7 @@ fn key_cap(id: &str, key_id: &str, limit: i64) -> Cap {
         action: Action::Block,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 

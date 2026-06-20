@@ -105,6 +105,20 @@ pub struct Cap {
     /// behavior and the on-disk format stays backward compatible.
     #[serde(default, skip_serializing_if = "BudgetReset::is_rolling")]
     pub reset: BudgetReset,
+    /// Optional team scope (Tier 2). Mirrors `KeyRecord::team_id` exactly: the
+    /// owning team for cap management + panel visibility. A member may manage a
+    /// cap only when this is one of their teams; a non-admin's cap listing and
+    /// forecast are filtered to their teams. `None` = global/unassigned, which
+    /// only an admin may manage or see (fail-closed, same as a NULL-team key or
+    /// `spend_events.team_id IS NULL`). Persisted in `caps.toml` as `team_id`.
+    ///
+    /// ENFORCEMENT NOTE: this field is ownership/visibility metadata ONLY. It is
+    /// NOT consulted by the policy engine when matching caps to spend — a cap
+    /// still limits whatever its `scope` matches regardless of `team_id`. See the
+    /// `// TODO(tier2-followup)` in `evaluate.rs` for what team-aware enforcement
+    /// would entail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<i64>,
 }
 
 /// Start of the current UTC calendar day (00:00:00) at or before `now`.

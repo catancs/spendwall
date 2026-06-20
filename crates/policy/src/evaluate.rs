@@ -41,6 +41,14 @@ pub fn evaluate(
     counters: &mut HashMap<CapId, SpendWindowCounter>,
 ) -> PolicyDecision {
     let scope = req.axes();
+    // TODO(tier2-followup): a cap's `team_id` is ownership/visibility metadata
+    // only — enforcement still matches purely on `scope`, NOT on team. Making
+    // caps team-aware at enforcement time (e.g. "this cap only limits spend
+    // attributed to its team") would require threading the request's resolved
+    // team through `SpendRequest`/axes and filtering here, and a clear semantic
+    // for an unteamed request vs a global (team_id=None) cap. Out of scope for the
+    // ownership+visibility task; left deliberately unbuilt to avoid inventing
+    // enforcement behavior.
     let matching: Vec<&Cap> = caps.iter().filter(|c| c.scope.matches(&scope)).collect();
 
     // One wall-clock read for the whole evaluation so every matching cap resolves

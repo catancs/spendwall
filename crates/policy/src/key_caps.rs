@@ -45,6 +45,9 @@ pub fn key_budget_cap(
         // Per-key budgets reset on the rolling window, matching their existing
         // semantics; calendar resets are a caps.toml-only opt-in for now.
         reset: BudgetReset::Rolling,
+        // Synthetic per-key budget caps carry no team_id: a key's team scope lives
+        // on the KeyRecord, and these caps are never managed via the caps panel.
+        team_id: None,
     })
 }
 

@@ -14,6 +14,7 @@ fn calendar_cap(reset: BudgetReset) -> Cap {
         action: Action::Block,
         alert_channels: vec![],
         reset,
+        team_id: None,
     }
 }
 
