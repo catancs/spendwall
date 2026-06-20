@@ -246,6 +246,36 @@ async fn reconciliation_noop_when_role_unchanged() {
     assert_eq!(users.count().await.unwrap(), 1);
 }
 
+#[tokio::test]
+async fn sso_team_assignment_resolves_known_names_and_skips_unknown() {
+    // Shared pool so the user and the teams live in one DB.
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
+    std::mem::forget(dir);
+    let users = UserStore::new(pool.clone());
+    let teams = spendwall_auth::TeamStore::new(pool);
+
+    let research = teams.create_team("research").await.unwrap();
+    teams.create_team("platform").await.unwrap();
+    let u = provision_oidc_user(&users, "eve@example.com", Role::Member, vec![]).await.unwrap();
+
+    // "research" exists → resolved; "ghost" doesn't → skipped (fail-closed).
+    crate::oidc::assign_teams_from_groups(
+        &teams,
+        u.user.id,
+        &["research".to_string(), "ghost".to_string()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(teams.team_ids_for(u.user.id).await.unwrap(), vec![research.id]);
+
+    // Replace-semantics: re-running with an empty set (IdP authoritative for a
+    // user now in no mapped group) clears the membership.
+    crate::oidc::assign_teams_from_groups(&teams, u.user.id, &[]).await.unwrap();
+    assert!(teams.team_ids_for(u.user.id).await.unwrap().is_empty());
+}
+
 /// A second, independently-generated PKCS#1 RSA key used only by the
 /// bad-signature test. Its public half is deliberately NOT in the verifier's
 /// JWKS, so a token it signs must fail signature verification.

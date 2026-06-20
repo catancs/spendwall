@@ -247,12 +247,33 @@ pub async fn provision_oidc_user(
         },
     };
 
-    // TODO(tier2-integration): TeamStore::set_memberships(user.id, resolved_team_ids)
-    // once Phase 2A merges. Resolve `team_groups` (names) → team ids and write
-    // `team_members`. Until then the computed names are surfaced on the return
-    // value only; no team write happens in this worktree.
-
+    // Team memberships are written by the caller via `assign_teams_from_groups`
+    // (Tier 2 integration), gated on a configured group→team map — kept out of
+    // this fn so provisioning stays role-only and its unit tests need no teams DB.
     Ok(ProvisionedUser { user, team_groups })
+}
+
+/// Tier 2 integration seam (resolves the former `TODO(tier2-integration)`):
+/// resolve the group-derived team NAMES → existing team ids and replace the
+/// user's membership set, keeping the IdP authoritative. Unknown names are
+/// skipped (fail-closed: never auto-create teams from IdP claim strings). The
+/// caller invokes this only when a group→team map is configured — see
+/// [`oidc_callback`]. Replace-semantics means an empty `team_names` clears the
+/// user's teams, which is correct when the map IS configured but the user is in
+/// no mapped group.
+pub async fn assign_teams_from_groups(
+    teams: &spendwall_auth::TeamStore,
+    user_id: i64,
+    team_names: &[String],
+) -> anyhow::Result<()> {
+    let ids: Vec<i64> = if team_names.is_empty() {
+        Vec::new()
+    } else {
+        let by_name: std::collections::HashMap<String, i64> =
+            teams.list_teams().await?.into_iter().map(|t| (t.name, t.id)).collect();
+        team_names.iter().filter_map(|n| by_name.get(n).copied()).collect()
+    };
+    teams.set_memberships(user_id, &ids).await
 }
 
 // ── HTTP routes ──────────────────────────────────────────────────────────
@@ -407,6 +428,19 @@ pub async fn oidc_callback(
             return (StatusCode::INTERNAL_SERVER_ERROR, "sso provisioning failed").into_response();
         }
     };
+
+    // Tier 2 integration: when the admin has configured an SSO group→team map,
+    // the IdP is authoritative for this user's team set (replace-semantics).
+    // When no map is configured, leave memberships to manual admin management so
+    // a login never silently wipes hand-assigned teams.
+    if !cfg.group_team_map.is_empty() {
+        if let Err(e) =
+            assign_teams_from_groups(&st.teams, provisioned.user.id, &provisioned.team_groups).await
+        {
+            tracing::error!("oidc team assignment failed: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "sso team assignment failed").into_response();
+        }
+    }
 
     // Mint a NORMAL cookie session — downstream RBAC/visibility is identical to
     // a password user (Tier 2 §7).
