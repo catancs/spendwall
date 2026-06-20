@@ -6,7 +6,9 @@ See `docs/superpowers/specs/2026-04-30-spendwall-design.md` for the full design.
 
 ## Status
 
-M2 auth implemented. See `docs/superpowers/plans/`.
+M1–M5 shipped, plus Tier 2 (RBAC, multi-tenant teams, OIDC SSO) and Tier 3
+(multi-provider gateway) — including virtual keys, spend forecasting, RPM/TPM
+rate limiting, and OpenTelemetry metrics. See `docs/superpowers/plans/`.
 
 ## Quickstart
 

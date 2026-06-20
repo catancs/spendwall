@@ -112,11 +112,10 @@ pub struct Cap {
     /// only an admin may manage or see (fail-closed, same as a NULL-team key or
     /// `spend_events.team_id IS NULL`). Persisted in `caps.toml` as `team_id`.
     ///
-    /// ENFORCEMENT NOTE: this field is ownership/visibility metadata ONLY. It is
-    /// NOT consulted by the policy engine when matching caps to spend — a cap
-    /// still limits whatever its `scope` matches regardless of `team_id`. See the
-    /// `// TODO(tier2-followup)` in `evaluate.rs` for what team-aware enforcement
-    /// would entail.
+    /// ENFORCEMENT: this field IS consulted on the money path. `evaluate` filters
+    /// caps through `cap_matches_team` (see `evaluate.rs`): a `Some(t)` cap binds
+    /// only to requests resolved to team `t`, while a `None` (global) cap binds to
+    /// any request. The team filter ANDs on top of `scope` — it never relaxes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id: Option<i64>,
 }

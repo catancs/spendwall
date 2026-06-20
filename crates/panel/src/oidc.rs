@@ -198,7 +198,7 @@ pub struct ProvisionedUser {
     pub user: spendwall_auth::User,
     /// Team NAMES the user should be a member of, computed from group claims.
     /// Exposed (not written) so the Tier 2 teams integration can resolve names
-    /// → ids and write memberships. See the TODO in [`provision_oidc_user`].
+    /// → ids and write memberships via `assign_teams_from_groups`.
     pub team_groups: Vec<String>,
 }
 
@@ -208,11 +208,10 @@ pub struct ProvisionedUser {
 /// group-mapped role. Re-login → reconcile the role from the *current* claims
 /// (the IdP is the source of truth) and return the existing row.
 ///
-/// Team memberships are intentionally NOT written here: the `teams` /
-/// `team_members` tables are built by the parallel Phase 2A and do not exist in
-/// this worktree. We compute `team_groups` and hand them back so the
-/// integration step can wire them. DO NOT add a team write here without the
-/// tables — see the `TODO(tier2-integration)` below.
+/// Team memberships are intentionally NOT written here: we compute `team_groups`
+/// and hand them back so the caller writes memberships via
+/// `assign_teams_from_groups`. Keeping provisioning role-only means its unit
+/// tests need no teams DB, and membership stays a single, separately-gated step.
 pub async fn provision_oidc_user(
     users: &spendwall_auth::UserStore,
     email: &str,
@@ -250,8 +249,8 @@ pub async fn provision_oidc_user(
     Ok(ProvisionedUser { user, team_groups })
 }
 
-/// Tier 2 integration seam (resolves the former `TODO(tier2-integration)`):
-/// resolve the group-derived team NAMES → existing team ids and replace the
+/// Tier 2 integration seam: resolve the group-derived team NAMES → existing team
+/// ids and replace the
 /// user's membership set, keeping the IdP authoritative. Unknown names are
 /// skipped (fail-closed: never auto-create teams from IdP claim strings). The
 /// caller invokes this only when a group→team map is configured — see

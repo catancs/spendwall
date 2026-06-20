@@ -58,7 +58,7 @@ impl SpendwallMcpService {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[allow(dead_code)] // fields are read via parse_json_object dispatch
 struct GetRemainingBudgetArgs {
-    /// Optional agent id; reserved for per-agent scoping in M2. Currently
+    /// Optional agent id; reserved for per-agent scoping. Currently
     /// the snapshot is global so this is accepted-but-ignored.
     #[serde(default)]
     agent_id: Option<String>,
