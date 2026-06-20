@@ -11,15 +11,20 @@ import contextlib
 import os
 import shutil
 import subprocess
+import sys
 import time
 import warnings
 from typing import Any, Optional
-from urllib.parse import quote
 
 import requests
-import requests_unixsocket
 
-from spendwall.discovery import env_auto_spawn, resolve_dir, resolve_socket_path
+from spendwall._transport import make_base, make_session
+from spendwall.discovery import (
+    WIN_PIPE_PATH,
+    env_auto_spawn,
+    resolve_dir,
+    resolve_socket_path,
+)
 from spendwall.errors import (
     DaemonNotRunningError,
     DaemonSpawnError,
@@ -88,8 +93,11 @@ def resolve_bundled_binary(name: str, package_dir: Optional[str] = None) -> Opti
     wheel) — callers then fall through to $PATH. ``package_dir`` overrides the
     package root (tests only); production resolves relative to this module."""
     base = package_dir if package_dir is not None else os.path.dirname(__file__)
+    if sys.platform == "win32":
+        name = name + ".exe"
     candidate = os.path.join(base, "_bin", name)
-    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+    # X_OK is meaningless on Windows (no POSIX exec bit); existence is the check.
+    if os.path.isfile(candidate) and (sys.platform == "win32" or os.access(candidate, os.X_OK)):
         return candidate
     return None
 
@@ -103,6 +111,7 @@ def find_daemon_binary() -> str:
     bundled = resolve_bundled_binary("spendwall-daemon")
     if bundled:
         return bundled
+    # On Windows shutil.which resolves the .exe via PATHEXT, so no suffix here.
     found = shutil.which("spendwall-daemon")
     if found:
         return found
@@ -122,9 +131,9 @@ def ensure_daemon(
     sock = socket_path or resolve_socket_path()
     if auto_spawn is None:
         auto_spawn = env_auto_spawn()
-    base = f"http+unix://{quote(sock, safe='')}"
+    base = make_base(sock)
 
-    with contextlib.closing(requests_unixsocket.Session()) as session:
+    with contextlib.closing(make_session()) as session:
         if _probe(session, base, "/v1/health") is not None:
             return {"spawned": False, "daemon_version": _check_about(session, base)}
         if not auto_spawn:
@@ -135,7 +144,13 @@ def ensure_daemon(
         # spawning for a custom socket would start a daemon we then can't
         # reach. Mirrors the TypeScript SDK's guard.
         config_dir = resolve_dir()
-        bound_socket = os.path.join(config_dir, "spendwall.sock")
+        # The daemon binds the named pipe on Windows, a UDS under $SPENDWALL_DIR
+        # elsewhere — match resolve_socket_path()'s default so the guard doesn't
+        # reject an otherwise-spawnable default endpoint.
+        if sys.platform == "win32":
+            bound_socket = WIN_PIPE_PATH
+        else:
+            bound_socket = os.path.join(config_dir, "spendwall.sock")
         if sock != bound_socket:
             raise DaemonSpawnError(
                 f"cannot auto-spawn for a custom socket path ({sock}) — the daemon "
@@ -146,13 +161,22 @@ def ensure_daemon(
         binary = find_daemon_binary()
         os.makedirs(config_dir, exist_ok=True)
         log_path = os.path.join(config_dir, "daemon.log")
+        if sys.platform == "win32":
+            # Detach like POSIX setsid(): no console, isolated from our Ctrl+C/
+            # Ctrl+Break process group. start_new_session is a no-op on Windows.
+            detach_kwargs: dict[str, Any] = {
+                "creationflags": subprocess.DETACHED_PROCESS
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+            }
+        else:
+            detach_kwargs = {"start_new_session": True}
         with open(log_path, "ab") as log:
             proc = subprocess.Popen(
                 [binary, "--config-dir", config_dir],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
-                start_new_session=True,
+                **detach_kwargs,
             )
         _SPAWNED.append(proc)
 

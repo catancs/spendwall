@@ -11,7 +11,7 @@ import { accessSync, closeSync, constants, existsSync, openSync, statSync } from
 import { request as httpRequest } from "node:http";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
-import { resolveDir, resolveSocketPath } from "./discovery.js";
+import { resolveDir, resolveSocketPath, WIN_PIPE_PATH } from "./discovery.js";
 import { DaemonNotRunningError, DaemonSpawnError, SpendwallVersionMismatch } from "./errors.js";
 import { isWithinCompatWindow } from "./version.js";
 
@@ -116,16 +116,24 @@ export function resolveBundledBinary(
   try {
     const req = createRequire(searchRoot ? join(searchRoot, "noop.js") : moduleAnchor);
     const pkgJson = req.resolve(`${pkg}/package.json`);
-    const candidate = join(dirname(pkgJson), name);
+    const candidate = join(dirname(pkgJson), binFileName(name));
     return isExecutableFile(candidate) ? candidate : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Windows executables carry a `.exe` suffix; POSIX binaries are bare. */
+function binFileName(name: string): string {
+  return process.platform === "win32" ? `${name}.exe` : name;
+}
+
 function isExecutableFile(p: string): boolean {
   try {
     if (!statSync(p).isFile()) return false;
+    // X_OK is meaningless on Windows (no POSIX exec bit); presence of the file
+    // is the check there.
+    if (process.platform === "win32") return true;
     accessSync(p, constants.X_OK);
     return true;
   } catch {
@@ -166,12 +174,14 @@ export function findDaemonBinary(): string {
   }
   const bundled = resolveBundledBinary("spendwall-daemon");
   if (bundled) return bundled;
+  const daemonExe = binFileName("spendwall-daemon");
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (dir.length === 0) continue;
-    const candidate = join(dir, "spendwall-daemon");
+    const candidate = join(dir, daemonExe);
     try {
       if (!statSync(candidate).isFile()) continue;
-      accessSync(candidate, constants.X_OK);
+      // X_OK is meaningless on Windows; presence of the .exe is the check.
+      if (process.platform !== "win32") accessSync(candidate, constants.X_OK);
       return candidate;
     } catch {
       continue; // missing, not a regular file, or not executable
@@ -198,7 +208,10 @@ export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<Ensu
   if (!autoSpawn) throw new DaemonNotRunningError();
 
   const dir = resolveDir();
-  const boundSocket = join(dir, "spendwall.sock");
+  // The daemon binds the named pipe on Windows, a UDS under $SPENDWALL_DIR
+  // elsewhere — match resolveSocketPath()'s default so the guard doesn't reject
+  // an otherwise-spawnable default endpoint.
+  const boundSocket = process.platform === "win32" ? WIN_PIPE_PATH : join(dir, "spendwall.sock");
   if (socketPath !== boundSocket) {
     throw new DaemonSpawnError(
       `cannot auto-spawn for a custom socket path (${socketPath}) — the daemon binds ` +
