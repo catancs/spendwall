@@ -264,6 +264,11 @@ async fn run_until(
         rate_limiter,
         session_secret,
         bootstrap,
+        // OIDC handshake store: state→(PKCE verifier, nonce), TTL = csrf_ttl.
+        // Reused for the short-lived OIDC flow window (same ballpark TTL as CSRF).
+        oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(
+            cfg.listeners.panel.csrf_ttl_secs,
+        )),
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();

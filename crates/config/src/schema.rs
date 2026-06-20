@@ -153,6 +153,71 @@ pub struct AuthCfg {
     pub min_password_len: usize,
     pub session_ttl_secs: i64,
     pub login_rate_limit: RateLimitCfg,
+    /// SSO via OIDC (Tier 2 §7). Serde-defaulted so existing `config.toml`
+    /// files without an `[auth.oidc]` block keep loading and end up with SSO
+    /// disabled. Coexists with password login — when `enabled`, the login
+    /// screen offers an "Sign in with SSO" button in addition to passwords.
+    #[serde(default)]
+    pub oidc: OidcCfg,
+}
+
+/// OIDC (OpenID Connect) single-sign-on configuration (Tier 2 §7). All crypto
+/// (discovery, JWKS, PKCE, ID-token validation) is handled by the
+/// `openidconnect` crate; this struct only carries operator-supplied endpoints,
+/// credentials, and the claim→role/team mapping.
+///
+/// SECRETS: `client_secret` follows the existing config posture (config file /
+/// env, 0600). Treat it like any other operator secret.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OidcCfg {
+    /// Master switch. When false the OIDC routes still exist but refuse to
+    /// start a flow (404/disabled), and the SPA shows no SSO button.
+    pub enabled: bool,
+    /// IdP issuer URL, e.g. `https://accounts.google.com` or
+    /// `https://<tenant>.okta.com`. Discovery appends
+    /// `/.well-known/openid-configuration`.
+    pub issuer_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    /// The panel callback URL registered with the IdP, e.g.
+    /// `https://panel.example.com/api/auth/oidc/callback`.
+    pub redirect_url: String,
+    /// Space-separated OAuth scopes. `groups` is non-standard but emitted by
+    /// the named IdPs (Okta/Azure/Auth0) when configured; harmless if absent.
+    pub scopes: String,
+    /// ID-token claim carrying the user's groups (default `groups`). Mapped to
+    /// role + team via the tables below.
+    pub group_claim: String,
+    /// Optional ID-token claim carrying a role directly (rarely used; the group
+    /// mapping is the primary path). Empty = ignore.
+    #[serde(default)]
+    pub role_claim: String,
+    /// group name → role. e.g. `spendwall-admins = "admin"`. A user in any
+    /// group listed here gets the HIGHEST mapped role (admin > member > viewer).
+    #[serde(default)]
+    pub group_role_map: std::collections::HashMap<String, String>,
+    /// group name → team name. e.g. `team-research = "research"`. Resolved into
+    /// the user's desired team set; the actual membership write is deferred to
+    /// the Tier 2 teams integration (table not present in this worktree).
+    #[serde(default)]
+    pub group_team_map: std::collections::HashMap<String, String>,
+}
+
+impl Default for OidcCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            issuer_url: String::new(),
+            client_id: String::new(),
+            client_secret: String::new(),
+            redirect_url: String::new(),
+            scopes: "openid email profile groups".into(),
+            group_claim: "groups".into(),
+            role_claim: String::new(),
+            group_role_map: std::collections::HashMap::new(),
+            group_team_map: std::collections::HashMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -320,6 +385,7 @@ fn default_auth_cfg() -> AuthCfg {
         min_password_len: 12,
         session_ttl_secs: 86400,
         login_rate_limit: RateLimitCfg { attempts: 5, window_secs: 900 },
+        oidc: OidcCfg::default(),
     }
 }
 
@@ -360,6 +426,25 @@ impl Config {
         match self.daemon.log_level.as_str() {
             "trace" | "debug" | "info" | "warn" | "error" => {}
             other => return Err(ConfigError::Invalid(format!("invalid log_level: {other}"))),
+        }
+        // OIDC fields are only validated when SSO is enabled — a disabled
+        // section never starts a flow, so blank endpoints are irrelevant. When
+        // enabled, the three load-bearing fields (issuer/client/redirect) must
+        // be non-empty or the flow can never complete (fail-closed at startup).
+        if self.auth.oidc.enabled {
+            let o = &self.auth.oidc;
+            if o.issuer_url.trim().is_empty() {
+                return Err(ConfigError::Invalid("auth.oidc.issuer_url empty (with enabled = true)".into()));
+            }
+            if o.client_id.trim().is_empty() {
+                return Err(ConfigError::Invalid("auth.oidc.client_id empty (with enabled = true)".into()));
+            }
+            if o.client_secret.trim().is_empty() {
+                return Err(ConfigError::Invalid("auth.oidc.client_secret empty (with enabled = true)".into()));
+            }
+            if o.redirect_url.trim().is_empty() {
+                return Err(ConfigError::Invalid("auth.oidc.redirect_url empty (with enabled = true)".into()));
+            }
         }
         Ok(())
     }

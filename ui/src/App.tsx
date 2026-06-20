@@ -34,6 +34,9 @@ export function App() {
   // Current session role (Tier 2). null = Open mode / not logged in → treated as
   // full admin to preserve the pre-RBAC single-user experience.
   const [role, setRole] = useState<string | null>(null);
+  // Whether OIDC SSO is configured (Tier 2 §7). Surfaces the "Sign in with SSO"
+  // button on the login screen.
+  const [ssoEnabled, setSsoEnabled] = useState<boolean>(false);
   const [k, setK] = useState<Kpis>({ total24h: 0, pending: 0, blocked24h: 0, anomalies: 0 });
 
   const refresh = () => {
@@ -46,9 +49,10 @@ export function App() {
   };
 
   useEffect(() => {
-    fetchAuthCheck().then(({ mode, role }) => {
+    fetchAuthCheck().then(({ mode, role, sso_enabled }) => {
       setMode(mode);
       setRole(role);
+      setSsoEnabled(Boolean(sso_enabled));
     });
     refresh();
     const disconnect = connectEvents(() => refresh());
@@ -56,6 +60,32 @@ export function App() {
   }, []);
 
   if (mode === "loading") return <div className="app">Loading…</div>;
+
+  // Login mode + no session yet (role === null) + SSO configured → offer the
+  // "Sign in with SSO" button. A plain anchor to the login route: the server
+  // 302s to the IdP and the callback mints the cookie session. Defense-in-depth
+  // only — the OIDC routes refuse to start a flow when SSO is disabled.
+  if (mode === "login" && role === null && ssoEnabled) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-mark" />
+            <h1>Spendwall</h1>
+          </div>
+        </header>
+        <section className="kpis">
+          <div className="kpi">
+            <div className="kpi-label">Sign in</div>
+            <a className="btn" href="/api/auth/oidc/login">
+              Sign in with SSO
+            </a>
+            <div className="kpi-sub">or sign in with your username and password</div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   // Defense-in-depth gating (server is the real gate, see authz.rs):
   //   canManage — member or admin (or Open mode): caps, keys, labels, approvals.

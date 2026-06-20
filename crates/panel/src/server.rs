@@ -13,6 +13,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/setup", post(crate::login::setup))
         .route("/api/auth/login", post(crate::login::login))
         .route("/api/auth/logout", post(crate::login::logout))
+        .route("/api/auth/oidc/login", get(crate::oidc::oidc_login))
+        .route("/api/auth/oidc/callback", get(crate::oidc::oidc_callback))
         .route("/api/kill_switch", get(crate::routes::get_kill_switch).post(crate::routes::post_kill_switch))
         .route("/api/spend/period_total", get(crate::routes::period_total))
         .route("/api/spend/per_agent", get(crate::routes::per_agent))

@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod client_context;
 pub mod login;
 pub mod loopback;
+pub mod oidc;
 pub mod routes;
 pub mod server;
 pub mod state;
@@ -31,6 +32,8 @@ mod auth_tests;
 mod login_tests;
 #[cfg(test)]
 mod loopback_tests;
+#[cfg(test)]
+mod oidc_tests;
 #[cfg(test)]
 mod routes_tests;
 #[cfg(test)]

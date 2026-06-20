@@ -36,6 +36,9 @@ pub struct AppState {
     pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
     pub session_secret: Arc<Vec<u8>>,
     pub bootstrap: Arc<crate::bootstrap::BootstrapToken>,
+    /// In-flight OIDC handshakes (state → PKCE verifier + nonce), short-TTL.
+    /// Mirrors `csrf`. Empty/unused when SSO is disabled.
+    pub oidc_flows: Arc<crate::oidc::OidcFlowStore>,
 }
 
 impl AppState {
@@ -76,6 +79,7 @@ impl AppState {
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
             bootstrap: Arc::new(crate::bootstrap::BootstrapToken::new(None, None)),
+            oidc_flows: Arc::new(crate::oidc::OidcFlowStore::new(600)),
         }
     }
 }

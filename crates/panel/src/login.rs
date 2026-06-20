@@ -38,10 +38,15 @@ pub async fn auth_check(State(st): State<AppState>, headers: HeaderMap) -> Json<
     // in); the UI treats an absent role as "Open-mode admin" to preserve the
     // pre-RBAC single-user experience.
     let role = current_session_role(&st, &headers).await.map(|r| r.as_str());
+    // Expose whether SSO is configured so the login screen can render a
+    // "Sign in with SSO" button (Tier 2 §7/§8). Defense-in-depth / UX only —
+    // the OIDC routes themselves refuse to start a flow when disabled.
+    let sso_enabled = st.config.load().auth.oidc.enabled;
     Json(json!({
         "mode": state.as_str(),
         "user": serde_json::Value::Null,
         "role": role,
+        "sso_enabled": sso_enabled,
         "csrf_token": token,
     }))
 }

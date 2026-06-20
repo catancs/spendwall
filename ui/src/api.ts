@@ -1,9 +1,12 @@
 // `role` is the current session user's global RBAC role (Tier 2): "admin" |
 // "member" | "viewer", or null in Open mode / when not logged in. The SPA uses
 // it for defense-in-depth gating only — the server is the real enforcement.
+// `sso_enabled` reflects whether OIDC SSO is configured, so the login screen
+// can offer a "Sign in with SSO" button (Tier 2 §7/§8).
 export async function fetchAuthCheck(): Promise<{
   mode: string;
   role: string | null;
+  sso_enabled?: boolean;
   csrf_token: string;
 }> {
   const r = await fetch("/api/auth/check");

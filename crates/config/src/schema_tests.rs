@@ -241,3 +241,126 @@ fn auth_cfg_defaults() {
     assert_eq!(c.auth.login_rate_limit.window_secs, 900);
     assert_eq!(c.auth.session_ttl_secs, 86400);
 }
+
+#[test]
+fn oidc_defaults_disabled_with_standard_scopes() {
+    let c = Config::default();
+    assert!(!c.auth.oidc.enabled);
+    assert_eq!(c.auth.oidc.scopes, "openid email profile groups");
+    assert_eq!(c.auth.oidc.group_claim, "groups");
+    assert!(c.auth.oidc.group_role_map.is_empty());
+    assert!(c.auth.oidc.group_team_map.is_empty());
+}
+
+#[test]
+fn config_without_oidc_block_still_loads_disabled() {
+    // An existing config.toml whose [auth] block predates SSO must keep loading
+    // and end up with OIDC disabled (serde default), preserving upgrade safety.
+    let toml_str = r#"
+[daemon]
+data_dir = "~/.spendwall"
+log_level = "info"
+
+[listeners.panel]
+port = 4747
+bind = "127.0.0.1"
+auth_mode = "auto"
+csrf_ttl_secs = 3600
+
+[listeners.proxy]
+port = 4748
+bind = "127.0.0.1"
+
+[listeners.sdk_uds]
+path = "~/.spendwall/spendwall.sock"
+mode = "0600"
+
+[listeners.mcp_stdio]
+enabled = true
+
+[listeners.mcp_http]
+enabled = false
+port = 4749
+bind = "127.0.0.1"
+
+[providers.openai]
+upstream_base = "https://api.openai.com"
+estimated_output_tokens_default = 512
+
+[providers.anthropic]
+upstream_base = "https://api.anthropic.com"
+estimated_output_tokens_default = 1024
+
+[providers.stripe]
+api_base = "https://api.stripe.com"
+webhook_path = "/webhooks/stripe"
+
+[fail_open]
+proxy_on_policy_unavailable = true
+proxy_on_audit_unavailable = true
+sdk_on_daemon_unavailable = true
+mcp_on_policy_unavailable = false
+stripe_webhook_on_policy_unavailable = false
+
+[reconciliation]
+interval_secs = 30
+estimate_drift_alert_pct = 15
+
+[retention]
+spend_events_keep_days = 365
+
+[auth]
+min_password_len = 12
+session_ttl_secs = 86400
+
+[auth.login_rate_limit]
+attempts = 5
+window_secs = 900
+"#;
+    let c: Config = toml::from_str(toml_str).unwrap();
+    assert!(!c.auth.oidc.enabled);
+    assert!(c.validate().is_ok());
+}
+
+#[test]
+fn oidc_validate_rejects_missing_fields_when_enabled() {
+    let mut c = Config::default();
+    c.auth.oidc.enabled = true;
+    // All endpoints blank → rejected.
+    assert!(c.validate().is_err());
+    c.auth.oidc.issuer_url = "https://accounts.example.com".into();
+    assert!(c.validate().is_err()); // client_id still blank
+    c.auth.oidc.client_id = "client-123".into();
+    assert!(c.validate().is_err()); // client_secret still blank
+    c.auth.oidc.client_secret = "shh".into();
+    assert!(c.validate().is_err()); // redirect_url still blank
+    c.auth.oidc.redirect_url = "https://panel.example.com/api/auth/oidc/callback".into();
+    assert!(c.validate().is_ok()); // all four present
+}
+
+#[test]
+fn oidc_disabled_with_blank_fields_is_valid() {
+    // Sanity: the blank-field validation is gated on `enabled` — a disabled
+    // section never starts a flow so blanks are fine.
+    let mut c = Config::default();
+    c.auth.oidc.enabled = false;
+    assert!(c.auth.oidc.issuer_url.is_empty());
+    assert!(c.validate().is_ok());
+}
+
+#[test]
+fn oidc_round_trips_through_toml() {
+    let mut c = Config::default();
+    c.auth.oidc.enabled = true;
+    c.auth.oidc.issuer_url = "https://accounts.example.com".into();
+    c.auth.oidc.client_id = "client-123".into();
+    c.auth.oidc.client_secret = "shh".into();
+    c.auth.oidc.redirect_url = "https://panel.example.com/api/auth/oidc/callback".into();
+    c.auth.oidc.group_role_map.insert("spendwall-admins".into(), "admin".into());
+    c.auth.oidc.group_team_map.insert("team-research".into(), "research".into());
+
+    let serialized = toml::to_string(&c).unwrap();
+    let reparsed: Config = toml::from_str(&serialized).unwrap();
+    assert_eq!(reparsed.auth.oidc, c.auth.oidc);
+    assert_eq!(reparsed.auth.oidc.group_role_map.get("spendwall-admins").map(String::as_str), Some("admin"));
+}

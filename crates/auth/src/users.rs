@@ -88,6 +88,10 @@ pub struct User {
     pub id: i64,
     pub username: String,
     pub role: Role,
+    /// True for users provisioned by an external IdP via OIDC (Tier 2 §7).
+    /// External users have no usable password — a password login against one is
+    /// refused. Default `false` for the existing password users.
+    pub external: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -134,22 +138,52 @@ impl UserStore {
             CreateError::Other(e.into())
         })?
         .last_insert_rowid();
-        Ok(User { id, username: username.to_string(), role, created_at: now, updated_at: now })
+        Ok(User { id, username: username.to_string(), role, external: false, created_at: now, updated_at: now })
+    }
+
+    /// Create a passwordless, externally-provisioned user (OIDC JIT, Tier 2 §7).
+    /// `pw_hash` is stored as the empty string (NOT NULL on the column) — it can
+    /// never authenticate a password login since `verify("", "")` is false and
+    /// `verify_login` dummy-verifies regardless. The `external` flag marks the
+    /// row so a password login against it is refused at the HTTP layer.
+    pub async fn create_external(&self, username: &str, role: Role) -> Result<User, CreateError> {
+        let now = Utc::now();
+        let id = sqlx::query(
+            r#"INSERT INTO users (username, pw_hash, role, external, created_at, updated_at)
+               VALUES (?, '', ?, 1, ?, ?)"#,
+        )
+        .bind(username)
+        .bind(role.as_str())
+        .bind(now.to_rfc3339())
+        .bind(now.to_rfc3339())
+        .execute(&self.pool)
+        .await
+        .map_err(|e| {
+            if let sqlx::Error::Database(ref db) = e {
+                if db.is_unique_violation() {
+                    return CreateError::DuplicateUsername;
+                }
+            }
+            CreateError::Other(e.into())
+        })?
+        .last_insert_rowid();
+        Ok(User { id, username: username.to_string(), role, external: true, created_at: now, updated_at: now })
     }
 
     pub async fn find_by_username(&self, username: &str) -> anyhow::Result<Option<User>> {
-        let row: Option<(i64, String, String, String, String)> = sqlx::query_as(
-            r#"SELECT id, username, role, created_at, updated_at
+        let row: Option<(i64, String, String, i64, String, String)> = sqlx::query_as(
+            r#"SELECT id, username, role, external, created_at, updated_at
                FROM users WHERE username = ? COLLATE NOCASE"#,
         )
         .bind(username)
         .fetch_optional(&self.pool)
         .await?;
         match row {
-            Some((id, username, role, c, u)) => Ok(Some(User {
+            Some((id, username, role, external, c, u)) => Ok(Some(User {
                 id,
                 username,
                 role: Role::parse(&role),
+                external: external != 0,
                 created_at: parse_ts(&c)?,
                 updated_at: parse_ts(&u)?,
             })),
@@ -160,18 +194,19 @@ impl UserStore {
     /// Look up a user by primary-key id (used by `require_session` to resolve
     /// the session's `user_id` into a role on each request).
     pub async fn find_by_id(&self, id: i64) -> anyhow::Result<Option<User>> {
-        let row: Option<(i64, String, String, String, String)> = sqlx::query_as(
-            r#"SELECT id, username, role, created_at, updated_at
+        let row: Option<(i64, String, String, i64, String, String)> = sqlx::query_as(
+            r#"SELECT id, username, role, external, created_at, updated_at
                FROM users WHERE id = ?"#,
         )
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
         match row {
-            Some((id, username, role, c, u)) => Ok(Some(User {
+            Some((id, username, role, external, c, u)) => Ok(Some(User {
                 id,
                 username,
                 role: Role::parse(&role),
+                external: external != 0,
                 created_at: parse_ts(&c)?,
                 updated_at: parse_ts(&u)?,
             })),
@@ -180,16 +215,18 @@ impl UserStore {
     }
 
     pub async fn list(&self) -> anyhow::Result<Vec<User>> {
-        let rows: Vec<(i64, String, String, String, String)> =
-            sqlx::query_as("SELECT id, username, role, created_at, updated_at FROM users ORDER BY id ASC")
-                .fetch_all(&self.pool)
-                .await?;
+        let rows: Vec<(i64, String, String, i64, String, String)> = sqlx::query_as(
+            "SELECT id, username, role, external, created_at, updated_at FROM users ORDER BY id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter()
-            .map(|(id, username, role, c, u)| {
+            .map(|(id, username, role, external, c, u)| {
                 Ok(User {
                     id,
                     username,
                     role: Role::parse(&role),
+                    external: external != 0,
                     created_at: parse_ts(&c)?,
                     updated_at: parse_ts(&u)?,
                 })
@@ -263,21 +300,33 @@ impl UserStore {
 
     /// Verify a login. Returns `Some(user)` on success. On unknown user,
     /// runs a dummy bcrypt verify so timing does not reveal account existence.
+    ///
+    /// External (OIDC-provisioned) users have an empty `pw_hash` and cannot log
+    /// in with a password — `password::verify` against an empty/garbage hash is
+    /// false, so they fail-closed naturally; we also dummy-verify in that branch
+    /// so timing does not reveal that the account is external.
     pub async fn verify_login(&self, username: &str, password: &str) -> anyhow::Result<Option<User>> {
-        let row: Option<(i64, String, String, String, String, String)> = sqlx::query_as(
-            r#"SELECT id, username, pw_hash, role, created_at, updated_at
+        let row: Option<(i64, String, String, String, i64, String, String)> = sqlx::query_as(
+            r#"SELECT id, username, pw_hash, role, external, created_at, updated_at
                FROM users WHERE username = ? COLLATE NOCASE"#,
         )
         .bind(username)
         .fetch_optional(&self.pool)
         .await?;
         match row {
-            Some((id, username, pw_hash, role, c, u)) => {
+            Some((id, username, pw_hash, role, external, c, u)) => {
+                // External accounts have no usable password; refuse without
+                // leaking timing (dummy-verify like the unknown-user branch).
+                if external != 0 {
+                    let _ = password::verify(password, password::dummy_hash());
+                    return Ok(None);
+                }
                 if password::verify(password, &pw_hash) {
                     Ok(Some(User {
                         id,
                         username,
                         role: Role::parse(&role),
+                        external: false,
                         created_at: parse_ts(&c)?,
                         updated_at: parse_ts(&u)?,
                     }))
