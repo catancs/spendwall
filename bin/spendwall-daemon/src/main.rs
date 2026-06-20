@@ -22,6 +22,17 @@ fn main() -> Result<()> {
     // SetGlobalDefaultError doesn't bubble up and abort startup.
     let _ = spendwall_daemon::runtime::build_subscriber(&cli.log_level);
 
+    // On Windows, if the SCM launched us this blocks for the service lifetime
+    // and returns Ok(true) once the service stops. If we were NOT launched by
+    // the SCM (a normal console run), it returns Ok(false) and we fall through
+    // to the console path below (Ctrl-C shutdown). No-op on Unix.
+    #[cfg(windows)]
+    {
+        if spendwall_daemon::service::try_run_as_service(&cli.config_dir)? {
+            return Ok(());
+        }
+    }
+
     let dir = PathBuf::from(shellexpand::tilde(&cli.config_dir).into_owned());
     std::fs::create_dir_all(&dir).with_context(|| format!("create config dir {}", dir.display()))?;
 

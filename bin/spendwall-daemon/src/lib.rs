@@ -6,6 +6,8 @@ pub mod metrics_endpoint;
 pub mod otel_endpoint;
 pub mod pid;
 pub mod runtime;
+#[cfg(windows)]
+pub mod service;
 pub mod shutdown;
 pub mod supervised;
 pub mod wire;
