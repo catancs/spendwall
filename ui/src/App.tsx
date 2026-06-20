@@ -30,6 +30,9 @@ interface Kpis {
 
 export function App() {
   const [mode, setMode] = useState<string>("loading");
+  // Current session role (Tier 2). null = Open mode / not logged in → treated as
+  // full admin to preserve the pre-RBAC single-user experience.
+  const [role, setRole] = useState<string | null>(null);
   const [k, setK] = useState<Kpis>({ total24h: 0, pending: 0, blocked24h: 0, anomalies: 0 });
 
   const refresh = () => {
@@ -42,13 +45,23 @@ export function App() {
   };
 
   useEffect(() => {
-    fetchAuthCheck().then(({ mode }) => setMode(mode));
+    fetchAuthCheck().then(({ mode, role }) => {
+      setMode(mode);
+      setRole(role);
+    });
     refresh();
     const disconnect = connectEvents(() => refresh());
     return disconnect;
   }, []);
 
   if (mode === "loading") return <div className="app">Loading…</div>;
+
+  // Defense-in-depth gating (server is the real gate, see authz.rs):
+  //   canManage — member or admin (or Open mode): caps, keys, labels, approvals.
+  //   canAdmin  — admin only (or Open mode): kill-switch, alerts/settings.
+  // A `viewer` (and only a viewer) sees a read-only dashboard.
+  const canManage = role === null || role === "admin" || role === "member";
+  const canAdmin = role === null || role === "admin";
 
   return (
     <div className="app">
@@ -86,15 +99,15 @@ export function App() {
         </div>
       </section>
 
-      <Controls />
-      <Caps />
-      <Keys />
+      {canAdmin && <Controls />}
+      {canManage && <Caps />}
+      {canManage && <Keys />}
       <Spend />
       <Usage />
-      <Approvals />
+      {canManage && <Approvals />}
       <Activity />
       <Anomalies />
-      <Settings />
+      {canAdmin && <Settings />}
     </div>
   );
 }

@@ -221,7 +221,15 @@ pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
 
 /// `POST/PUT /api/caps` — add or replace a cap (matched by id). Validates and
 /// writes caps.toml; the daemon's watcher hot-reloads the policy engine.
-pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_cap(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: managing caps is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize in-handler (not via a typed extractor) so a bad action/period
     // returns 400 + a usable detail instead of a generic 422 extractor rejection.
     let cap: spendwall_policy::types::Cap = match serde_json::from_value(body) {
@@ -242,7 +250,15 @@ pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
 }
 
 /// `DELETE /api/caps/{id}` — remove a cap by id (no-op if absent).
-pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn delete_cap(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Path(id): Path<String>,
+) -> Response {
+    // Tier 2 §4: managing caps is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     match spendwall_policy::caps_write::remove_cap(&s.caps_path, &id) {
         Ok(()) => (StatusCode::OK, Json(json!({ "removed": id }))).into_response(),
         Err(e) => (
@@ -314,7 +330,15 @@ pub struct CreateKeyBody {
 /// period/action/limit — or an id that cannot form a cap id — is a 400 here
 /// rather than a daemon startup failure later. The minted token is returned
 /// ONCE in the response and never echoed by any subsequent GET.
-pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_key(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: managing virtual keys is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize in-handler (not via a typed extractor) so a malformed body
     // returns 400 + a usable detail instead of a generic 422 rejection.
     let body: CreateKeyBody = match serde_json::from_value(body) {
@@ -361,7 +385,15 @@ pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
 /// `DELETE /api/keys/{id}` — soft-revoke a virtual key (stamps `revoked_at`; the
 /// record is kept so audit can still attribute its past spend). A 404 if no
 /// `[[key]]` carries that id (legacy bearers have no id and cannot be revoked).
-pub async fn delete_key(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn delete_key(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Path(id): Path<String>,
+) -> Response {
+    // Tier 2 §4: revoking virtual keys is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     match spendwall_auth::revoke_key(&s.auth_path, &id, Utc::now()) {
         Ok(()) => (StatusCode::OK, Json(json!({ "revoked": id }))).into_response(),
         Err(spendwall_auth::KeyWriteError::NotFound(_)) => {
@@ -412,7 +444,15 @@ pub async fn get_alerts(State(s): State<AppState>) -> Json<Value> {
 /// incoming field is absent/null (omitted = keep), and overwrite only when the
 /// caller explicitly provides one. Non-secret email fields come from the body.
 /// This prevents a save-from-the-panel from blanking a secret it never saw.
-pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_alerts(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: alerts config (channels/secrets) is admin-only.
+    if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize the incoming partial alerts payload in-handler so a bad body
     // returns 400 + a usable detail instead of a generic 422.
     let incoming: spendwall_config::AlertsConfig = match serde_json::from_value(body) {
@@ -478,7 +518,15 @@ pub async fn get_labels(State(s): State<AppState>) -> Json<Value> {
 }
 
 /// `PUT /api/labels` — replace labels.toml with the posted flat string map.
-pub async fn put_labels(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_labels(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: editing labels is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     let map: std::collections::BTreeMap<String, String> = match serde_json::from_value(body) {
         Ok(m) => m,
         Err(e) => {
@@ -502,7 +550,14 @@ pub async fn put_labels(State(s): State<AppState>, Json(body): Json<Value>) -> R
 /// currently-configured channel (Slack preferred, else email). Returns
 /// `{ ok, detail }`. If no channel is configured we return `200 { ok:false }`
 /// (a missing channel is a normal "not set up yet" state, not a server error).
-pub async fn post_test_alert(State(s): State<AppState>) -> Response {
+pub async fn post_test_alert(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+) -> Response {
+    // Tier 2 §4: sending a test alert exercises admin-managed channels → admin-only.
+    if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     let alerts =
         spendwall_config::Config::load_from_path(&s.config_path).map(|c| c.alerts).unwrap_or_default();
 
@@ -580,7 +635,15 @@ pub struct KillSwitchBody {
 /// agent's cancellation token. CSRF is enforced by the `require_csrf`
 /// middleware applied in `server::build_router`, so requests without a valid
 /// `x-csrf-token` header never reach this handler.
-pub async fn post_kill_switch(State(s): State<AppState>, Json(body): Json<KillSwitchBody>) -> Response {
+pub async fn post_kill_switch(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<KillSwitchBody>,
+) -> Response {
+    // Tier 2 §4: kill-switch (global + per-agent) is admin-only.
+    if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     if body.scope == "global" {
         if let Err(e) = s.policy.kill_switch_global(body.on, body.reason.clone()).await {
             tracing::error!("kill_switch_global: {e}");

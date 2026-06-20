@@ -145,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn create_validate_revoke() {
         let (users, sessions) = fixture().await;
-        let u = users.create("dave", "passwordpassword").await.unwrap();
+        let u = users.create("dave", "passwordpassword", crate::Role::Admin).await.unwrap();
         let sess = sessions.create(u.id).await.unwrap();
         assert_eq!(sess.id.len(), 64); // 32 bytes hex
         assert_eq!(sessions.validate(&sess.id).await.unwrap().unwrap().user_id, u.id);
@@ -156,7 +156,7 @@ mod tests {
     #[tokio::test]
     async fn expired_session_is_invalid_and_pruned() {
         let (users, sessions) = fixture().await;
-        let u = users.create("erin", "passwordpassword").await.unwrap();
+        let u = users.create("erin", "passwordpassword", crate::Role::Admin).await.unwrap();
         // ttl 0 ⇒ created already-expired
         let short = SessionStore::new(sessions.pool_for_test(), 0);
         let sess = short.create(u.id).await.unwrap();
@@ -173,7 +173,7 @@ mod tests {
     #[tokio::test]
     async fn list_reports_sessions() {
         let (users, sessions) = fixture().await;
-        let u = users.create("frank", "passwordpassword").await.unwrap();
+        let u = users.create("frank", "passwordpassword", crate::Role::Admin).await.unwrap();
         sessions.create(u.id).await.unwrap();
         let listed = sessions.list().await.unwrap();
         assert_eq!(listed.len(), 1);

@@ -29,10 +29,34 @@ pub async fn current_auth_state(st: &AppState) -> AuthState {
     spendwall_auth::resolve(mode, bound_loopback(st), count)
 }
 
-pub async fn auth_check(State(st): State<AppState>) -> Json<serde_json::Value> {
+pub async fn auth_check(State(st): State<AppState>, headers: HeaderMap) -> Json<serde_json::Value> {
     let state = current_auth_state(&st).await;
     let token = st.csrf.issue();
-    Json(json!({ "mode": state.as_str(), "user": serde_json::Value::Null, "csrf_token": token }))
+    // Expose the current session user's global role so the SPA can role-gate
+    // control-plane actions (Tier 2 §8 — defense in depth only; the server is
+    // the real gate). `null` when there is no session (Open mode / not logged
+    // in); the UI treats an absent role as "Open-mode admin" to preserve the
+    // pre-RBAC single-user experience.
+    let role = current_session_role(&st, &headers).await.map(|r| r.as_str());
+    Json(json!({
+        "mode": state.as_str(),
+        "user": serde_json::Value::Null,
+        "role": role,
+        "csrf_token": token,
+    }))
+}
+
+/// Resolve the role of the user behind the request's session cookie, if any.
+/// Mirrors `require_session`'s resolution but returns `None` (rather than 401)
+/// when unauthenticated — `auth_check` is reachable without a session.
+async fn current_session_role(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> Option<spendwall_auth::Role> {
+    let id = session_id_from_cookies(headers, &st.session_secret)?;
+    let session = st.sessions.validate(&id).await.ok().flatten()?;
+    let user = st.users.find_by_id(session.user_id).await.ok().flatten()?;
+    Some(user.role)
 }
 
 #[derive(Deserialize)]
@@ -77,7 +101,9 @@ pub async fn setup(
         st.rate_limiter.record_failure(ip);
         return (StatusCode::BAD_REQUEST, format!("password must be >= {min} chars")).into_response();
     }
-    let user = match st.users.create(&creds.username, &creds.password).await {
+    // The first user created via the setup wizard is the bootstrap admin (Tier 2
+    // §4: the M2 "everyone is admin" posture maps to an explicit `admin` here).
+    let user = match st.users.create(&creds.username, &creds.password, spendwall_auth::Role::Admin).await {
         Ok(u) => u,
         Err(e) => {
             tracing::error!("setup create: {e}");

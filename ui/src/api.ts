@@ -1,4 +1,11 @@
-export async function fetchAuthCheck(): Promise<{ mode: string; csrf_token: string }> {
+// `role` is the current session user's global RBAC role (Tier 2): "admin" |
+// "member" | "viewer", or null in Open mode / when not logged in. The SPA uses
+// it for defense-in-depth gating only — the server is the real enforcement.
+export async function fetchAuthCheck(): Promise<{
+  mode: string;
+  role: string | null;
+  csrf_token: string;
+}> {
   const r = await fetch("/api/auth/check");
   return r.json();
 }

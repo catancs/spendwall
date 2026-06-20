@@ -64,10 +64,22 @@ fn is_exempt(path: &str) -> bool {
 
 /// The authenticated user behind the validated session cookie, inserted
 /// into request extensions by `require_session` so handlers can attribute
-/// actions (e.g. who granted an approval). Absent in open/no-users mode.
-#[derive(Debug, Clone, Copy)]
+/// actions (e.g. who granted an approval) and authorize them (Tier 2 RBAC).
+/// Absent in open/no-users mode.
+///
+/// **Frozen interface (Tier 2 §9).** Phases 2A (teams) and 2B (SSO) build
+/// against this exact shape:
+/// - `role` — the caller's global RBAC role, resolved from `UserStore` per
+///   request, so a role change takes effect on the next request.
+/// - `team_ids` — the caller's team memberships. Empty in Phase 1; Phase 2A
+///   populates it from `team_members` (the table does not exist yet).
+///
+/// No longer `Copy` (`team_ids` owns a `Vec`); it is still cheap `Clone`.
+#[derive(Debug, Clone)]
 pub struct ResolvedSessionUser {
     pub user_id: i64,
+    pub role: spendwall_auth::Role,
+    pub team_ids: Vec<i64>,
 }
 
 /// In `login` state, require a valid session for all non-exempt `/api/*` routes.
@@ -87,8 +99,22 @@ pub async fn require_session(
     match crate::login::session_id_from_cookies(req.headers(), &st.session_secret) {
         Some(id) => match st.sessions.validate(&id).await {
             Ok(Some(session)) => {
+                // Resolve the session's user_id into its current role so authz
+                // checks read fresh role state on every request (a role change
+                // takes effect on the next call, not just the next login). A
+                // session whose user has since been deleted fails closed → 401.
+                let role = match st.users.find_by_id(session.user_id).await {
+                    Ok(Some(u)) => u.role,
+                    Ok(None) => return Err(StatusCode::UNAUTHORIZED),
+                    Err(_) => return Err(StatusCode::UNAUTHORIZED),
+                };
                 let mut req = req;
-                req.extensions_mut().insert(ResolvedSessionUser { user_id: session.user_id });
+                req.extensions_mut().insert(ResolvedSessionUser {
+                    user_id: session.user_id,
+                    role,
+                    // TODO(tier2-2A): populate from team_members (table not created yet).
+                    team_ids: Vec::new(),
+                });
                 Ok(next.run(req).await)
             }
             _ => Err(StatusCode::UNAUTHORIZED),

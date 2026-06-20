@@ -121,6 +121,11 @@ pub async fn post_resolve(
     // CSRF is enforced by the global `require_csrf` middleware applied in
     // `server::build_router` — non-GET requests without a valid token never
     // reach this handler.
+    //
+    // Tier 2 §4: resolving an approval is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     let action = match body.action.as_str() {
         "granted" | "grant" => ResolveAction::Granted,
         "denied" | "deny" => ResolveAction::Denied,

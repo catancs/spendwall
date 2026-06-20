@@ -658,6 +658,14 @@ struct PasswordBody {
 }
 
 async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): Json<UserBody>) -> Response {
+    // TODO(tier2): role-gate this to admin callers. The UDS surface authenticates
+    // by bearer/virtual key (`auth_check`), not a session cookie, so there is NO
+    // human identity here and no `ResolvedSessionUser`/role to check against — a
+    // `KeyRecord` carries scope/budget but no `users.role` association (verified:
+    // crates/auth/src/keys.rs has no role field). Gating UDS user/session mgmt by
+    // role would require modeling an admin-associated key, which Phase 1 does not
+    // build. For now these stay bearer-gated only (unchanged from M2): possession
+    // of a valid UDS key is the authorization. See spec §9 scope item 6.
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
@@ -665,7 +673,10 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
         return (StatusCode::BAD_REQUEST, format!("password must be >= {} chars", s.min_password_len))
             .into_response();
     }
-    match s.users.create(&b.username, &b.password).await {
+    // Default new users to `admin` to preserve the pre-RBAC "every user is a full
+    // admin" posture for this bearer-gated path (Tier 2 §4 / §5.1). A future role
+    // arg on the request body can override this once UDS gains a role concept.
+    match s.users.create(&b.username, &b.password, spendwall_auth::Role::Admin).await {
         Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username})))
             .into_response(),
         Err(CreateError::DuplicateUsername) => {

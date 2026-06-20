@@ -2,6 +2,7 @@ pub mod anomalies;
 pub mod approvals;
 pub mod assets;
 pub mod auth;
+pub mod authz;
 pub mod bootstrap;
 pub mod client_context;
 pub mod login;

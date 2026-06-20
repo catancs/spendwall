@@ -15,4 +15,4 @@ pub use keys::{generate_token, new_handle, KeyBudget, KeyHandle, KeyRecord, KeyS
 pub use keys_write::{revoke_key, upsert_key, KeyWriteError};
 pub use sessions::{Session, SessionInfo, SessionStore};
 pub use state::{resolve, AuthState};
-pub use users::{CreateError, DeleteOutcome, User, UserStore};
+pub use users::{CreateError, DeleteOutcome, Role, User, UserStore};
