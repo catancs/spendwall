@@ -15,6 +15,10 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/** Windows local IPC endpoint (shared contract with the Rust daemon): the
+ * daemon listens on this named pipe instead of a Unix socket. */
+export const WIN_PIPE_PATH = "\\\\.\\pipe\\spendwall";
+
 export function resolveDir(): string {
   const env = process.env.SPENDWALL_DIR;
   if (env && env.length > 0) return env;
@@ -24,6 +28,8 @@ export function resolveDir(): string {
 export function resolveSocketPath(): string {
   const env = process.env.SPENDWALL_SOCKET;
   if (env && env.length > 0) return env;
+  // Windows: the daemon binds a named pipe, not a UDS under $SPENDWALL_DIR.
+  if (process.platform === "win32") return WIN_PIPE_PATH;
   return join(resolveDir(), "spendwall.sock");
 }
 
