@@ -97,6 +97,7 @@ impl TestDaemon {
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
             bootstrap: Arc::new(BootstrapToken::new(opts.bootstrap_token.clone(), None)),
+            oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(600)),
         };
 
         // Panel.

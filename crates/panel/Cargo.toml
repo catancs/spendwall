@@ -31,8 +31,14 @@ subtle     = { workspace = true }
 tracing    = { workspace = true }
 hyper      = { workspace = true }
 ipnet      = { workspace = true }
+openidconnect = { workspace = true }
+reqwest    = { workspace = true }
+url        = "2"
+anyhow     = { workspace = true }
 
 [dev-dependencies]
 axum-test  = { version = "17", features = ["ws"] }
 tempfile   = { workspace = true }
 sqlx       = { workspace = true }
+chrono     = { workspace = true }
+tokio      = { workspace = true }
