@@ -34,6 +34,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/forecast", get(crate::routes::forecast))
         .route("/api/caps", get(crate::routes::get_caps).post(crate::routes::put_cap))
         .route("/api/caps/{id}", delete(crate::routes::delete_cap))
+        .route("/api/gateway", get(crate::routes::get_gateway).put(crate::routes::put_gateway))
         .route("/api/keys", get(crate::routes::get_keys).post(crate::routes::put_key))
         .route("/api/keys/{id}", delete(crate::routes::delete_key))
         .route("/api/config/alerts", get(crate::routes::get_alerts).put(crate::routes::put_alerts))

@@ -10,10 +10,361 @@ use spendwall_core::{Action, CapId, ScopePredicate};
 use spendwall_panel::PanelEventSender;
 use spendwall_policy::types::{Cap, Period};
 use spendwall_policy::{kill_switch::KillSwitchMap, types::PolicyState, PolicyEngine};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+// --- M6 gateway integration tests ------------------------------------------
+use spendwall_gateway::{
+    CacheCfg, GatewayConfig, GatewayState, Match, Member, Pool, RequestDesc, Rule,
+};
+
+/// Build a `ProxyState` with a caller-supplied gateway config and optional
+/// blocking cap, backed by a real SQLite pool. Returns the state, the pool,
+/// and the shared `GatewayState` (so a test can seed the cache directly).
+async fn state_with_gateway(
+    gateway_cfg: GatewayConfig,
+    caps: Vec<Cap>,
+) -> (ProxyState, sqlx::SqlitePool, Arc<GatewayState>) {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
+    spendwall_audit::run_migrations_helper(&pool).await.unwrap();
+    let (_h, handle) = AuditWriter::spawn(pool.clone(), 256);
+    let tx = handle.sender();
+    std::mem::forget(dir);
+    let pricing = PricingTable {
+        models: vec![ModelPrice {
+            provider: "anthropic".into(),
+            name: "claude-3-5-sonnet-*".into(),
+            input_cents_per_1m: 300,
+            output_cents_per_1m: 1500,
+        }],
+    };
+    let gateway = Arc::new(GatewayState::from_config(gateway_cfg));
+    let state = ProxyState {
+        policy: PolicyEngine::spawn(PolicyState { caps, kill_switch_global: false }),
+        audit_tx: Arc::new(tx),
+        kill_switch: KillSwitchMap::new(),
+        pricing: PricingHandle::new(pricing),
+        // Dead single-upstream defaults: a gateway-routed request must NEVER
+        // touch these. If a test wrongly falls through to Route::Default it
+        // hits 127.0.0.1:1 and fails loudly.
+        upstream_openai: "http://127.0.0.1:1".into(),
+        upstream_anthropic: "http://127.0.0.1:1".into(),
+        events: PanelEventSender::new(),
+        pool: pool.clone(),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        approval_ttl: std::time::Duration::from_secs(300),
+        tokenizer: spendwall_config::TokenizerHandle::default(),
+        anthropic_count_cfg: crate::anthropic_count::CountConfig {
+            client: reqwest::Client::new(),
+            usage_base: "http://127.0.0.1:1".into(),
+            timeout: std::time::Duration::from_millis(10),
+            api_key: "sk-fake".into(),
+        },
+        alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
+            Vec::new(),
+            pool.clone(),
+            spendwall_alerts::DispatcherConfig::default(),
+        )),
+        anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
+            spendwall_anomaly::AnomalyCfg::from_parts(
+                false,
+                0.3,
+                3.0,
+                20,
+                std::time::Duration::from_secs(3600),
+            ),
+        )),
+        fail_open_on_policy_unavailable: true,
+        gateway: gateway.clone(),
+    };
+    (state, pool, gateway)
+}
+
+/// A pool of one member at `base_url`. `cache` toggles the response cache.
+fn one_member_pool(name: &str, base_url: &str, cache: bool) -> Pool {
+    Pool {
+        name: name.into(),
+        wire: "anthropic".into(),
+        cache,
+        members: vec![Member { base_url: base_url.into(), weight: 1, headers: HashMap::new() }],
+        health: Default::default(),
+    }
+}
+
+fn rule_claude(pool: &str) -> Rule {
+    Rule {
+        matcher: Match { model: Some("claude-*".into()), agent: None, tag: HashMap::new() },
+        pool: pool.into(),
+    }
+}
+
+const ANTHROPIC_BODY: &str =
+    r#"{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}"#;
+
+fn anthropic_request(agent: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .header("spendwall-agent", agent)
+        .body(Body::from(ANTHROPIC_BODY))
+        .unwrap()
+}
+
+/// A blocking cap that trips on any non-zero estimate (limit_cents = 1).
+fn blocking_cap() -> Cap {
+    Cap {
+        id: CapId::parse("tiny-cap").unwrap(),
+        scope: ScopePredicate::default(),
+        period: Period(std::time::Duration::from_secs(3600)),
+        limit_cents: 1,
+        action: Action::Block,
+        alert_channels: vec![],
+        reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
+    }
+}
+
+#[tokio::test]
+async fn gateway_cache_hit_serves_without_upstream_and_bypasses_policy() {
+    // A cache-enabled pool whose member points at a dead address (so a real
+    // forward would fail) + a BLOCKING cap (so policy would 402). We seed the
+    // cache directly, then issue the matching request: a CacheHit must return
+    // the cached body (200), never touch the upstream, and skip policy.
+    let cfg = GatewayConfig {
+        pools: vec![one_member_pool("p", "http://127.0.0.1:1", true)],
+        rules: vec![rule_claude("p")],
+        cache: CacheCfg::default(),
+    };
+    let (state, _pool, gateway) = state_with_gateway(cfg, vec![blocking_cap()]).await;
+
+    // Seed the cache under the exact key this request will produce.
+    let tags = HashMap::new();
+    let desc = RequestDesc {
+        wire: "anthropic",
+        model: "claude-3-5-sonnet-20241022",
+        agent: Some("agent-cache"),
+        tags: &tags,
+        path: "/v1/messages",
+        streaming: false,
+    };
+    let cached = spendwall_gateway::CachedResponse {
+        status: 200,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: br#"{"id":"cached_msg","from":"cache"}"#.to_vec(),
+    };
+    gateway.maybe_store(&desc, ANTHROPIC_BODY.as_bytes(), &cached).await;
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-cache")).await.unwrap();
+    // 200 (cache), NOT 402 (blocking cap) and NOT 502 (dead upstream).
+    assert_eq!(resp.status(), StatusCode::OK, "cache hit must bypass the blocking cap and the upstream");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], "cached_msg");
+    assert_eq!(v["from"], "cache");
+}
+
+#[tokio::test]
+async fn gateway_engaged_kill_switch_blocks_even_a_cache_hit() {
+    // Same seeded-cache setup, but the agent's kill switch is engaged BEFORE
+    // the request. The kill-switch guard precedes the cache, so even a present
+    // cache entry must NOT be served — expect 499.
+    let cfg = GatewayConfig {
+        pools: vec![one_member_pool("p", "http://127.0.0.1:1", true)],
+        rules: vec![rule_claude("p")],
+        cache: CacheCfg::default(),
+    };
+    let (state, _pool, gateway) = state_with_gateway(cfg, vec![]).await;
+
+    let tags = HashMap::new();
+    let desc = RequestDesc {
+        wire: "anthropic",
+        model: "claude-3-5-sonnet-20241022",
+        agent: Some("agent-killed-cache"),
+        tags: &tags,
+        path: "/v1/messages",
+        streaming: false,
+    };
+    let cached = spendwall_gateway::CachedResponse {
+        status: 200,
+        headers: vec![],
+        body: b"should-never-be-served".to_vec(),
+    };
+    gateway.maybe_store(&desc, ANTHROPIC_BODY.as_bytes(), &cached).await;
+
+    // Engage the kill switch for this agent up front.
+    let agent_id = spendwall_core::AgentId::parse("agent-killed-cache").unwrap();
+    let _t = state.kill_switch.token_for(&agent_id);
+    state.kill_switch.cancel(&agent_id, "test-pre-engaged".into());
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-killed-cache")).await.unwrap();
+    assert_eq!(resp.status(), 499, "engaged kill switch must block even a cache hit");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_ne!(&bytes[..], b"should-never-be-served", "cache body must not leak");
+}
+
+#[tokio::test]
+async fn gateway_failover_advances_past_5xx_to_a_healthy_member() {
+    // Pool with two members: the first returns 503 (retryable) and the second
+    // returns 200. The failover loop must advance and serve the second.
+    let bad = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("upstream overloaded"))
+        .mount(&bad)
+        .await;
+    let good = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"msg_from_second",
+            "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&good)
+        .await;
+
+    // weight: first member higher so SWRR picks it first, then fails over.
+    let pool = Pool {
+        name: "p".into(),
+        wire: "anthropic".into(),
+        cache: false,
+        members: vec![
+            Member { base_url: bad.uri(), weight: 5, headers: HashMap::new() },
+            Member { base_url: good.uri(), weight: 1, headers: HashMap::new() },
+        ],
+        health: Default::default(),
+    };
+    let cfg = GatewayConfig { pools: vec![pool], rules: vec![rule_claude("p")], cache: CacheCfg::default() };
+    let (state, _pool, _gw) = state_with_gateway(cfg, vec![]).await;
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-failover")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "should fail over from 503 to the healthy member");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], "msg_from_second");
+}
+
+#[tokio::test]
+async fn gateway_non_retryable_4xx_returns_immediately_without_failover() {
+    // First member returns 400 (non-retryable). The loop must NOT advance to
+    // the second member — the 400 is the caller's error, returned as-is. The
+    // second member is a "tripwire" that returns 200; if we wrongly fail over
+    // the body would be the second member's, so we assert it is NOT.
+    let first = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "error": {"type": "invalid_request", "message": "bad"}
+        })))
+        .mount(&first)
+        .await;
+    let tripwire = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"tripwire_should_not_be_hit",
+            "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&tripwire)
+        .await;
+
+    let pool = Pool {
+        name: "p".into(),
+        wire: "anthropic".into(),
+        cache: false,
+        members: vec![
+            Member { base_url: first.uri(), weight: 5, headers: HashMap::new() },
+            Member { base_url: tripwire.uri(), weight: 1, headers: HashMap::new() },
+        ],
+        health: Default::default(),
+    };
+    let cfg = GatewayConfig { pools: vec![pool], rules: vec![rule_claude("p")], cache: CacheCfg::default() };
+    let (state, _pool, _gw) = state_with_gateway(cfg, vec![]).await;
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-4xx")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "non-retryable 4xx must be returned as-is");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["error"]["type"], "invalid_request");
+    assert_ne!(v["id"], "tripwire_should_not_be_hit", "must NOT have failed over on a 4xx");
+}
+
+#[tokio::test]
+async fn gateway_all_targets_exhausted_returns_503() {
+    // Both members return 503 (retryable). The loop exhausts them and the
+    // proxy returns 503 with the content-free all_upstreams_unavailable body.
+    let a = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&a)
+        .await;
+    let b = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&b)
+        .await;
+    let pool = Pool {
+        name: "p".into(),
+        wire: "anthropic".into(),
+        cache: false,
+        members: vec![
+            Member { base_url: a.uri(), weight: 1, headers: HashMap::new() },
+            Member { base_url: b.uri(), weight: 1, headers: HashMap::new() },
+        ],
+        health: Default::default(),
+    };
+    let cfg = GatewayConfig { pools: vec![pool], rules: vec![rule_claude("p")], cache: CacheCfg::default() };
+    let (state, pool, _gw) = state_with_gateway(cfg, vec![]).await;
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-exhausted")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["error"]["type"], "all_upstreams_unavailable");
+    // And an unreachable audit row is emitted.
+    let row = wait_for_outcome(&pool, "upstream_unreachable", std::time::Duration::from_millis(500))
+        .await
+        .expect("503 exhaustion should emit an upstream_unreachable audit row");
+    assert_eq!(row.0, "upstream_unreachable");
+}
+
+#[tokio::test]
+async fn gateway_inert_default_config_uses_legacy_single_upstream_path() {
+    // With an empty (default) gateway config no rule matches → Route::Default
+    // → the legacy single-upstream forward to `upstream_anthropic`. Behavior
+    // must be identical to today: 200 with the upstream body.
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id":"legacy_default",
+            "usage":{"input_tokens":1,"output_tokens":1}
+        })))
+        .mount(&upstream)
+        .await;
+    // Inert gateway; route to the real upstream via upstream_anthropic.
+    let (mut state, _pool, _gw) =
+        state_with_gateway(GatewayConfig::default(), vec![]).await;
+    state.upstream_anthropic = upstream.uri();
+
+    let app = build_router(state);
+    let resp = app.oneshot(anthropic_request("agent-default")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], "legacy_default");
+}
 
 /// Build a `ProxyState` backed by a real SQLite pool, returning both.
 /// The tempdir is leaked intentionally (same pattern as existing helpers).
@@ -64,6 +415,9 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
@@ -201,6 +555,9 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
@@ -321,6 +678,9 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(proxy_state);
@@ -398,6 +758,9 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(state);
@@ -504,6 +867,9 @@ async fn approval_required_state_with_ttl(
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)

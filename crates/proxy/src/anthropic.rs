@@ -46,6 +46,134 @@ pub(crate) async fn serve(
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid Spendwall-Agent").into_response(),
     };
 
+    // --- Gateway routing (spec §5) -----------------------------------------
+    //
+    // Order is: kill-switch → cache → policy → failover. The kill-switch is
+    // checked BEFORE the cache so an operator's engaged emergency stop halts
+    // ALL egress for this agent, including what would otherwise be a free
+    // cache hit (conservative: "engaged kill switch ⇒ never serve from
+    // cache").
+    //
+    // Kill-switch ordering — OPTION A (explicit pre-cache guard). The
+    // `KillSwitchMap` exposes a per-agent `CancellationToken` that is
+    // independently inspectable via `is_cancelled()` (it does NOT live behind
+    // `policy.evaluate`), so we add an explicit guard here. This guarantees
+    // the spec's invariant without relying on policy ordering. The existing
+    // `tokio::select!` on `token.cancelled()` around the upstream send is kept
+    // verbatim below to also catch a kill that fires mid-flight.
+    let kill_token = s.kill_switch.token_for(&agent_id);
+    if kill_token.is_cancelled() {
+        // Engaged before we even routed — block everything (incl. cache).
+        let elapsed_ms = elapsed_ms_i64(started_total);
+        let ev = AuditEvent {
+            spend: SpendEvent {
+                request_id: RequestId::new(),
+                ts: chrono::Utc::now(),
+                agent_id: agent_id.clone(),
+                provider: provider.to_string(),
+                model: Some(preview.model.clone()),
+                source: Source::Proxy,
+                input_tokens: None,
+                output_tokens: None,
+                estimated_cost_cents: 0,
+                actual_cost_cents: None,
+                ttft_ms: None,
+                tags: meta.tags.clone(),
+                team_id: None,
+            },
+            decision_str: "kill_switched".into(),
+            binding_caps: Vec::new(),
+            upstream_status: None,
+            duration_ms: Some(elapsed_ms),
+            outcome: Outcome::ClientCancelled,
+            peer: None,
+        };
+        let _ = s.audit_tx.try_send(ev);
+        return (StatusCode::from_u16(499).unwrap(), "kill switch fired").into_response();
+    }
+
+    // Route the request. `Route::Default` is the inert default (no rule
+    // matched) and MUST behave byte-identically to the legacy single-upstream
+    // path. `CacheHit` and the empty-`Forward` 503 are handled inline here
+    // because they short-circuit before policy/cost. Non-empty `Forward`
+    // targets are carried to the forward site below.
+    let route = {
+        let desc = spendwall_gateway::RequestDesc {
+            wire: provider,
+            model: &preview.model,
+            agent: meta.agent_id.as_deref(),
+            tags: &meta.tags,
+            path: upstream_path,
+            streaming: preview.stream,
+        };
+        s.gateway.route(&desc, &body).await
+    };
+
+    // Forward targets resolved by the gateway. `None` ⇒ `Route::Default`
+    // (legacy single-upstream path). `Some(targets)` ⇒ failover loop over
+    // these ordered members. `Route::CacheHit` / empty-`Forward` return early.
+    let gateway_targets: Option<Vec<spendwall_gateway::Target>> = match route {
+        spendwall_gateway::Route::CacheHit(cached) => {
+            // Zero-spend cache hit: serve directly, WITHOUT policy.evaluate
+            // (a cache hit incurs no provider spend, so charging a cap would
+            // be wrong) and WITHOUT touching the upstream. Emit a content-free
+            // audit row mirroring the buffered emission shape but with
+            // estimated/actual cost 0 and a low-cardinality `cache_hit=true`
+            // tag. No body is logged (the audit surface is content-free; the
+            // cached bytes never reach SpendEvent).
+            let mut tags = meta.tags.clone();
+            tags.insert("cache_hit".to_string(), "true".to_string());
+            let elapsed_ms = elapsed_ms_i64(started_total);
+            let ev = AuditEvent {
+                spend: SpendEvent {
+                    request_id: RequestId::new(),
+                    ts: chrono::Utc::now(),
+                    agent_id: agent_id.clone(),
+                    provider: provider.to_string(),
+                    model: Some(preview.model.clone()),
+                    source: Source::Proxy,
+                    input_tokens: None,
+                    output_tokens: None,
+                    estimated_cost_cents: 0,
+                    actual_cost_cents: Some(0),
+                    ttft_ms: None,
+                    tags,
+                    team_id: None,
+                },
+                decision_str: "cache_hit".into(),
+                binding_caps: Vec::new(),
+                upstream_status: Some(cached.status as i32),
+                duration_ms: Some(elapsed_ms),
+                outcome: Outcome::Success,
+                peer: None,
+            };
+            let _ = s.audit_tx.try_send(ev);
+            s.events.send(PanelEvent::SpendObserved {
+                agent_id: agent_id.to_string(),
+                cost_cents: 0,
+            });
+            return cached_response_to_axum(cached);
+        }
+        spendwall_gateway::Route::Forward(targets) if targets.is_empty() => {
+            // A rule matched but every member is circuit-open / exhausted →
+            // 503 + the existing "upstream unreachable" audit (no policy call;
+            // there is no upstream to bill against).
+            crate::audit_emit::emit_unreachable_audit(
+                &s.audit_tx,
+                &agent_id,
+                provider,
+                Some(preview.model.clone()),
+                0,
+                meta.tags.clone(),
+                started_total.elapsed(),
+            )
+            .await;
+            return crate::responses::service_unavailable_503().into_response();
+        }
+        spendwall_gateway::Route::Forward(targets) => Some(targets),
+        spendwall_gateway::Route::Default => None,
+    };
+
     // Pre-flight cost estimate — provider-aware tokenizer call.
     let pricing = s.pricing.snapshot();
     let estimated_input = if provider == "anthropic" {
@@ -403,16 +531,6 @@ pub(crate) async fn serve(
     // Strip Spendwall headers before forwarding.
     strip_spendwall_headers(&mut headers);
 
-    let url = format!(
-        "{}{upstream_path}",
-        if provider == "anthropic" { &s.upstream_anthropic } else { &s.upstream_openai }
-    );
-    let started = std::time::Instant::now();
-
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build() {
-        Ok(c) => c,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")).into_response(),
-    };
     // OpenAI streaming requests need `stream_options.include_usage: true` so
     // the upstream emits a terminal usage chunk that our side-channel parser
     // can read for post-stream audit accounting. The injection is transparent
@@ -429,19 +547,109 @@ pub(crate) async fn serve(
     } else {
         body.to_vec()
     };
-    let mut req = client.post(&url).body(upstream_body);
-    for (k, v) in headers.iter() {
-        if let Ok(vs) = v.to_str() {
-            req = req.header(k.as_str(), vs);
-        }
-    }
 
+    let started = std::time::Instant::now();
     let token = s.kill_switch.token_for(&agent_id);
-    let upstream_fut = req.send();
 
-    let upstream_resp = tokio::select! {
+    // The forward future yields the upstream response, racing the kill-switch
+    // token so an in-flight kill aborts the connection (same `tokio::select!`
+    // shape as before; failover happens entirely inside `forward_fut`, before
+    // any byte streams). Two shapes:
+    //   * `Route::Default` (gateway_targets == None): legacy single-upstream
+    //     forward, byte-identical to today — per-request 60s-timeout client,
+    //     today's BAD_GATEWAY + unreachable-audit error handling, no failover.
+    //   * `Route::Forward(targets)`: failover loop over the ordered members
+    //     using the SHARED gateway client + per-member header overrides,
+    //     recording each attempt's Ok/Fail into the circuit breaker.
+    let forward_fut = async {
+        match &gateway_targets {
+            None => {
+                // --- Legacy single-upstream path (Route::Default) ----------
+                let client =
+                    match reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).build() {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return ForwardResult::Fatal(
+                                (StatusCode::INTERNAL_SERVER_ERROR, format!("client: {e}")).into_response(),
+                            )
+                        }
+                    };
+                let url = format!(
+                    "{}{upstream_path}",
+                    if provider == "anthropic" { &s.upstream_anthropic } else { &s.upstream_openai }
+                );
+                let mut req = client.post(&url).body(upstream_body.clone());
+                for (k, v) in headers.iter() {
+                    if let Ok(vs) = v.to_str() {
+                        req = req.header(k.as_str(), vs);
+                    }
+                }
+                match req.send().await {
+                    Ok(r) => ForwardResult::Resp(r),
+                    Err(e) => ForwardResult::Unreachable(Some(e.to_string())),
+                }
+            }
+            Some(targets) => {
+                // --- Failover loop (Route::Forward) ------------------------
+                for target in targets {
+                    let url = format!("{}{upstream_path}", target.base_url);
+                    let mut req = s.gateway.client().post(&url).body(upstream_body.clone());
+                    // Forward the (already Spendwall-stripped) client headers,
+                    // then apply per-member overrides last so they win.
+                    for (k, v) in headers.iter() {
+                        if let Ok(vs) = v.to_str() {
+                            req = req.header(k.as_str(), vs);
+                        }
+                    }
+                    for (k, v) in &target.headers {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                    match req.send().await {
+                        Ok(r) => {
+                            let st = r.status();
+                            if st.as_u16() == 429 || st.is_server_error() {
+                                // Retryable HTTP failure → mark the member down
+                                // and advance to the next target.
+                                s.gateway.record(
+                                    &target.pool,
+                                    target.member_idx,
+                                    spendwall_gateway::Outcome::Fail,
+                                );
+                                continue;
+                            }
+                            // Success (2xx) OR non-retryable (other 4xx): the
+                            // upstream answered, so the member is healthy — do
+                            // NOT fail over a 4xx, it's the caller's error.
+                            s.gateway.record(
+                                &target.pool,
+                                target.member_idx,
+                                spendwall_gateway::Outcome::Ok,
+                            );
+                            return ForwardResult::Resp(r);
+                        }
+                        Err(_) => {
+                            // Connection-level error (connect/timeout) →
+                            // retryable; mark member down and try the next.
+                            s.gateway.record(
+                                &target.pool,
+                                target.member_idx,
+                                spendwall_gateway::Outcome::Fail,
+                            );
+                            continue;
+                        }
+                    }
+                }
+                // All targets exhausted (every member errored or returned a
+                // retryable 5xx/429). Spec §6 wants a 503 here regardless of the
+                // last status, so collapse to Unreachable.
+                ForwardResult::Unreachable(None)
+            }
+        }
+    };
+
+    let forward_result = tokio::select! {
         _ = token.cancelled() => {
-            // Drop the in-flight reqwest future to abort the connection.
+            // Drop the in-flight reqwest future(s) to abort the connection.
             let elapsed_ms = elapsed_ms_i64(started);
             let ev = AuditEvent {
                 spend: SpendEvent {
@@ -473,29 +681,38 @@ pub(crate) async fn serve(
             let _ = s.audit_tx.try_send(ev);
             return (StatusCode::from_u16(499).unwrap(), "kill switch fired").into_response();
         }
-        res = upstream_fut => {
-            match res {
-                Ok(r) => r,
-                Err(e) => {
-                    crate::audit_emit::emit_unreachable_audit(
-                        &s.audit_tx,
-                        &agent_id,
-                        provider,
-                        Some(preview.model.clone()),
-                        estimated_cents,
-                        meta.tags.clone(),
-                        started_total.elapsed(),
-                    )
-                    .await;
-                    return (
-                        StatusCode::BAD_GATEWAY,
-                        axum::Json(serde_json::json!({
-                            "error": {"type": "upstream_unreachable", "detail": e.to_string()}
-                        })),
-                    )
-                        .into_response();
-                }
-            }
+        r = forward_fut => r,
+    };
+
+    let upstream_resp = match forward_result {
+        ForwardResult::Resp(r) => r,
+        ForwardResult::Fatal(resp) => return resp,
+        ForwardResult::Unreachable(detail) => {
+            crate::audit_emit::emit_unreachable_audit(
+                &s.audit_tx,
+                &agent_id,
+                provider,
+                Some(preview.model.clone()),
+                estimated_cents,
+                meta.tags.clone(),
+                started_total.elapsed(),
+            )
+            .await;
+            // Route::Default keeps today's 502 BAD_GATEWAY (incl. the `detail`
+            // field, byte-identical); the failover path (gateway_targets ==
+            // Some) returns 503 once all members are exhausted, per spec §5
+            // step 6.
+            return if gateway_targets.is_some() {
+                crate::responses::service_unavailable_503().into_response()
+            } else {
+                (
+                    StatusCode::BAD_GATEWAY,
+                    axum::Json(serde_json::json!({
+                        "error": {"type": "upstream_unreachable", "detail": detail.unwrap_or_default()}
+                    })),
+                )
+                    .into_response()
+            };
         }
     };
 
@@ -635,7 +852,44 @@ pub(crate) async fn serve(
         return response;
     }
 
+    // Capture upstream headers before the body is consumed — needed for the
+    // gateway cache store (status + filtered headers + body). Cheap clone; the
+    // buffered response path itself does not propagate these (status only).
+    let upstream_headers_for_cache = upstream_resp.headers().clone();
     let resp_bytes = upstream_resp.bytes().await.unwrap_or_default();
+
+    // Opt-in response cache (spec §5 step 5 / §7): only on the failover
+    // (gateway-routed) path, for a non-streaming 2xx. `maybe_store` re-checks
+    // the pool's `cache=true` flag + non-streaming + 2xx internally, so this
+    // is a no-op unless the matched pool opted in. Header set is filtered to
+    // drop hop-by-hop + `set-cookie` per §7. The store is bytes-in-memory
+    // only; nothing here touches audit / SpendEvent / metrics.
+    if gateway_targets.is_some() && !preview.stream && status.is_success() {
+        let filtered_headers: Vec<(String, String)> = upstream_headers_for_cache
+            .iter()
+            .filter_map(|(k, v)| {
+                let name = k.as_str().to_ascii_lowercase();
+                if is_hop_by_hop(&name) || name == "set-cookie" {
+                    return None;
+                }
+                v.to_str().ok().map(|vs| (name, vs.to_string()))
+            })
+            .collect();
+        let cached = spendwall_gateway::CachedResponse {
+            status: status.as_u16(),
+            headers: filtered_headers,
+            body: resp_bytes.to_vec(),
+        };
+        let desc = spendwall_gateway::RequestDesc {
+            wire: provider,
+            model: &preview.model,
+            agent: meta.agent_id.as_deref(),
+            tags: &meta.tags,
+            path: upstream_path,
+            streaming: preview.stream,
+        };
+        s.gateway.maybe_store(&desc, &body, &cached).await;
+    }
 
     // Post-flight: parse usage if present, compute actual cost, audit.
     let (input_tok, output_tok) = parse_usage(provider, &resp_bytes);
@@ -694,6 +948,57 @@ pub(crate) async fn serve(
     *resp.status_mut() = status;
     if let Some(v) = anomaly_header {
         resp.headers_mut().insert("x-spendwall-anomaly", axum::http::HeaderValue::from_static(v));
+    }
+    resp
+}
+
+/// Outcome of the forward future raced against the kill-switch in `serve`.
+/// Keeps the failover loop's branching out of the `tokio::select!` body so the
+/// kill-switch cancellation arm stays a single, verbatim block.
+enum ForwardResult {
+    /// An upstream answered (any status — the buffered/streaming branch maps
+    /// 2xx/non-2xx as before).
+    Resp(reqwest::Response),
+    /// All attempts failed at the connection level (or the loop exhausted all
+    /// retryable members). Optional detail is the legacy single-upstream error
+    /// string, included only on the `Route::Default` 502 to stay byte-identical.
+    Unreachable(Option<String>),
+    /// A pre-send fatal (e.g. client builder failure) → return the response
+    /// verbatim. Only the legacy path can produce this.
+    Fatal(Response),
+}
+
+/// `true` for HTTP/1.1 hop-by-hop headers that must not be cached or relayed.
+/// Used to filter the header set stored in the gateway response cache (§7).
+fn is_hop_by_hop(name: &str) -> bool {
+    matches!(
+        name,
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+    )
+}
+
+/// Build an axum `Response` from a gateway `CachedResponse` (status + filtered
+/// headers + body). Header values that no longer parse are skipped; a bad
+/// status falls back to 200. The cached bytes are returned verbatim.
+fn cached_response_to_axum(cached: spendwall_gateway::CachedResponse) -> Response {
+    let mut resp = Response::new(Body::from(cached.body));
+    *resp.status_mut() =
+        StatusCode::from_u16(cached.status).unwrap_or(StatusCode::OK);
+    let headers = resp.headers_mut();
+    for (k, v) in &cached.headers {
+        if let (Ok(name), Ok(val)) = (
+            axum::http::HeaderName::from_bytes(k.as_bytes()),
+            axum::http::HeaderValue::from_str(v),
+        ) {
+            headers.insert(name, val);
+        }
     }
     resp
 }

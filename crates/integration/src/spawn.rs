@@ -101,6 +101,10 @@ impl TestDaemon {
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
             bootstrap: Arc::new(BootstrapToken::new(opts.bootstrap_token.clone(), None)),
+            gateway: Arc::new(spendwall_gateway::GatewayState::from_config(
+                spendwall_gateway::GatewayConfig::default(),
+            )),
+            gateway_toml_path: dir.path().join("gateway.toml"),
             oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(600)),
         };
 
@@ -175,6 +179,11 @@ impl TestDaemon {
                 ),
             )),
             fail_open_on_policy_unavailable: true,
+            // Inert gateway (no pools) → every request takes the legacy
+            // single-upstream path, so existing integration tests are unaffected.
+            gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+                spendwall_gateway::GatewayConfig::default(),
+            )),
             // Tier 2: same agent→team resolver the audit writer uses at ingest.
             // A tiny TTL keeps the proxy check fresh against assignments the test
             // writes mid-run (vs the 5s production default) without flaking.

@@ -493,6 +493,128 @@ export async function saveLabels(map: LabelMap): Promise<void> {
   }
 }
 
+/* ---- Gateway: pools / routing / response cache ---------------------- */
+
+/** A single upstream backing a pool. `weight` drives weighted load-balancing;
+ *  `headers` are extra request headers (e.g. an upstream-specific auth key). */
+export interface Member {
+  base_url: string;
+  weight: number;
+  headers?: Record<string, string>;
+}
+
+/** Per-pool circuit-breaker health probing. When `active`, the gateway probes
+ *  `probe_path` every `interval_secs`; after `fail_threshold` failures a member
+ *  opens (is taken out of rotation) for `open_secs` before a half-open retry. */
+export interface HealthCfg {
+  active: boolean;
+  probe_path: string;
+  interval_secs: number;
+  fail_threshold: number;
+  open_secs: number;
+}
+
+/** A named upstream pool. `wire` is the request/response dialect spoken to its
+ *  members; `cache` toggles the shared response cache for traffic on this pool. */
+export interface Pool {
+  name: string;
+  wire: "anthropic" | "openai";
+  cache: boolean;
+  /** Wire key is singular `member` (serde rename ↔ TOML `[[pool.member]]`). */
+  member: Member[];
+  health: HealthCfg;
+}
+
+/** A routing match predicate. An empty match (no fields) matches everything. */
+export interface Match {
+  model?: string;
+  agent?: string;
+  tag?: Record<string, string>;
+}
+
+/** An ordered routing rule: first matching rule wins, dispatching to `pool`. */
+export interface Rule {
+  match: Match;
+  pool: string;
+}
+
+/** Response-cache sizing. `max_entries` is an LRU bound; `ttl_secs` the per-entry life. */
+export interface CacheCfg {
+  max_entries: number;
+  ttl_secs: number;
+}
+
+/** The full gateway config — the body of PUT /api/gateway (a full replace).
+ *  NOTE: wire keys are SINGULAR (`pool`/`rule`, and `member` inside a pool).
+ *  The Rust `GatewayConfig` serializes its Vec fields with serde `rename` so the
+ *  JSON matches the operator-edited gateway.toml array-of-tables (`[[pool]]`,
+ *  `[[rule]]`, `[[pool.member]]`). Do NOT "fix" these to plural — GET would
+ *  return undefined and PUT would silently drop them. (Runtime `PoolStatus`
+ *  below is a separate DTO and intentionally uses plural `members`.) */
+export interface GatewayConfig {
+  pool: Pool[];
+  rule: Rule[];
+  cache: CacheCfg;
+}
+
+/** Live circuit-breaker state for one member, keyed off `base_url`. */
+export interface MemberStatus {
+  base_url: string;
+  weight: number;
+  state: "closed" | "open" | "half_open";
+}
+
+/** Live per-pool status snapshot (members + their breaker states). */
+export interface PoolStatus {
+  name: string;
+  wire: string;
+  members: MemberStatus[];
+}
+
+/** Response-cache runtime counters; null when caching is disabled. */
+export interface CacheStats {
+  entries: number;
+  hits: number;
+  misses: number;
+  hit_rate: number;
+}
+
+/** GET /api/gateway — the config plus live pool/cache telemetry. */
+export interface GatewayView {
+  config: GatewayConfig;
+  pools_status: PoolStatus[];
+  cache_stats: CacheStats | null;
+}
+
+export async function fetchGateway(): Promise<GatewayView> {
+  const r = await fetch("/api/gateway");
+  const j = await r.json();
+  return {
+    config: j.config ?? { pool: [], rule: [], cache: { max_entries: 0, ttl_secs: 0 } },
+    pools_status: j.pools_status ?? [],
+    cache_stats: j.cache_stats ?? null,
+  };
+}
+
+/** Replace the whole gateway config. Throws with the server message on 400. */
+export async function saveGateway(config: GatewayConfig): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/gateway", {
+    method: "PUT",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify(config),
+  });
+  if (!r.ok) {
+    // The gateway route surfaces validation failures as { error: string };
+    // fall back to { detail } (the convention other routes use) then statusText.
+    const msg = await r
+      .json()
+      .then((j) => j.error ?? j.detail)
+      .catch(() => r.statusText);
+    throw new Error(msg || `save failed: ${r.status}`);
+  }
+}
+
 // ── Teams (Tier 2 Phase 2A, admin only) ───────────────────────────────────────
 
 export interface TeamRow {

@@ -15,6 +15,7 @@ spendwall-panel   = { path = "../panel" }
 spendwall-alerts  = { path = "../alerts" }
 spendwall-anomaly = { path = "../anomaly" }
 spendwall-approvals = { path = "../approvals" }
+spendwall-gateway = { path = "../gateway" }
 
 axum            = { workspace = true }
 tokio           = { workspace = true }

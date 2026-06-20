@@ -48,6 +48,9 @@ async fn test_state() -> ProxyState {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+            spendwall_gateway::GatewayConfig::default(),
+        )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }

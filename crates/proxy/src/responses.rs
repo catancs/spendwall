@@ -41,3 +41,21 @@ pub fn blocked_402(
     };
     (StatusCode::PAYMENT_REQUIRED, Json(body))
 }
+
+/// 503 returned when a gateway rule matched but every failover target was
+/// unavailable (circuit-open or exhausted after retries). Mirrors the
+/// content-free, structured-error shape of `blocked_402`. The body is
+/// deliberately generic ("all upstreams unavailable") — it carries no member
+/// base URLs or header-override secrets, consistent with §11's "header-override
+/// secrets never logged" and the content-free audit contract.
+pub fn service_unavailable_503() -> impl IntoResponse {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({
+            "error": {
+                "type": "all_upstreams_unavailable",
+                "message": "All gateway upstreams for this request are unavailable"
+            }
+        })),
+    )
+}

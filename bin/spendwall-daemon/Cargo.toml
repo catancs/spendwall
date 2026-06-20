@@ -28,6 +28,7 @@ spendwall-sdk-api = { path = "../../crates/sdk_api" }
 spendwall-alerts  = { path = "../../crates/alerts" }
 spendwall-anomaly = { path = "../../crates/anomaly" }
 spendwall-mcp     = { path = "../../crates/mcp" }
+spendwall-gateway = { path = "../../crates/gateway" }
 
 tokio        = { workspace = true }
 tokio-util   = { workspace = true }
