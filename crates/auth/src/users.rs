@@ -138,7 +138,14 @@ impl UserStore {
             CreateError::Other(e.into())
         })?
         .last_insert_rowid();
-        Ok(User { id, username: username.to_string(), role, external: false, created_at: now, updated_at: now })
+        Ok(User {
+            id,
+            username: username.to_string(),
+            role,
+            external: false,
+            created_at: now,
+            updated_at: now,
+        })
     }
 
     /// Create a passwordless, externally-provisioned user (OIDC JIT, Tier 2 §7).
@@ -167,7 +174,14 @@ impl UserStore {
             CreateError::Other(e.into())
         })?
         .last_insert_rowid();
-        Ok(User { id, username: username.to_string(), role, external: true, created_at: now, updated_at: now })
+        Ok(User {
+            id,
+            username: username.to_string(),
+            role,
+            external: true,
+            created_at: now,
+            updated_at: now,
+        })
     }
 
     pub async fn find_by_username(&self, username: &str) -> anyhow::Result<Option<User>> {

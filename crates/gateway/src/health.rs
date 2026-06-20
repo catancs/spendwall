@@ -81,10 +81,7 @@ impl CircuitBreaker {
         match self.state {
             CircuitState::Closed | CircuitState::HalfOpen => true,
             CircuitState::Open => {
-                let elapsed = self
-                    .opened_at
-                    .map(|t| now.saturating_duration_since(t))
-                    .unwrap_or_default();
+                let elapsed = self.opened_at.map(|t| now.saturating_duration_since(t)).unwrap_or_default();
                 if elapsed >= Duration::from_secs(self.open_secs) {
                     self.state = CircuitState::HalfOpen;
                     true

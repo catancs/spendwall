@@ -54,10 +54,7 @@ pub async fn auth_check(State(st): State<AppState>, headers: HeaderMap) -> Json<
 /// Resolve the role of the user behind the request's session cookie, if any.
 /// Mirrors `require_session`'s resolution but returns `None` (rather than 401)
 /// when unauthenticated — `auth_check` is reachable without a session.
-async fn current_session_role(
-    st: &AppState,
-    headers: &HeaderMap,
-) -> Option<spendwall_auth::Role> {
+async fn current_session_role(st: &AppState, headers: &HeaderMap) -> Option<spendwall_auth::Role> {
     let id = session_id_from_cookies(headers, &st.session_secret)?;
     let session = st.sessions.validate(&id).await.ok().flatten()?;
     let user = st.users.find_by_id(session.user_id).await.ok().flatten()?;

@@ -48,8 +48,7 @@ impl TeamScope {
                 " AND 0 = 1".to_string()
             }
             TeamScope::Teams(ids) => {
-                let list =
-                    ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+                let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
                 // NULL-team rows are excluded for non-admins (IN never matches NULL).
                 format!(" AND team_id IN ({list})")
             }
@@ -192,11 +191,7 @@ impl AuditQuery {
         &self.pool
     }
 
-    pub async fn period_total(
-        &self,
-        since: DateTime<Utc>,
-        scope: &TeamScope,
-    ) -> Result<i64, sqlx::Error> {
+    pub async fn period_total(&self, since: DateTime<Utc>, scope: &TeamScope) -> Result<i64, sqlx::Error> {
         let v: Option<i64> = sqlx::query_scalar(&format!(
             "SELECT COALESCE(SUM(actual_cost_cents),0) FROM spend_events
              WHERE ts >= ? AND outcome = 'success'{}",
@@ -368,11 +363,10 @@ impl AuditQuery {
     ) -> Result<OutcomeStats, sqlx::Error> {
         let since = since.to_rfc3339();
         let sc = scope.and_clause();
-        let total: i64 =
-            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM spend_events WHERE ts >= ?{sc}"))
-                .bind(&since)
-                .fetch_one(&self.pool)
-                .await?;
+        let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM spend_events WHERE ts >= ?{sc}"))
+            .bind(&since)
+            .fetch_one(&self.pool)
+            .await?;
         let success: i64 = sqlx::query_scalar(&format!(
             "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND outcome = 'success'{sc}"
         ))
@@ -586,8 +580,7 @@ impl AuditQuery {
     ) -> Result<Vec<EventRow>, sqlx::Error> {
         // Team scope appended first (no bind params) so the later optional
         // agent/app/tag binds keep their positional order.
-        let mut sql =
-            format!("SELECT {EVENT_COLS} FROM spend_events WHERE ts >= ?{}", scope.and_clause());
+        let mut sql = format!("SELECT {EVENT_COLS} FROM spend_events WHERE ts >= ?{}", scope.and_clause());
         if agent.is_some() {
             sql.push_str(" AND agent_id = ?");
         }

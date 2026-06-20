@@ -21,10 +21,8 @@ pub mod router;
 pub mod watcher;
 
 pub use cache::CachedResponse;
+pub use config::{CacheCfg, GatewayConfig, GatewayConfigError, HealthCfg, Match, Member, Pool, Rule};
 pub use watcher::GatewayWatcher;
-pub use config::{
-    CacheCfg, GatewayConfig, GatewayConfigError, HealthCfg, Match, Member, Pool, Rule,
-};
 
 use arc_swap::ArcSwap;
 use cache::{CacheKey, ResponseCache};
@@ -122,13 +120,9 @@ struct PoolRuntime {
 impl PoolRuntime {
     fn new(pool: &Pool) -> Self {
         let n = pool.members.len();
-        let breakers = (0..n)
-            .map(|_| CircuitBreaker::new(pool.health.fail_threshold, pool.health.open_secs))
-            .collect();
-        Self {
-            swrr: Swrr::new(n),
-            breakers,
-        }
+        let breakers =
+            (0..n).map(|_| CircuitBreaker::new(pool.health.fail_threshold, pool.health.open_secs)).collect();
+        Self { swrr: Swrr::new(n), breakers }
     }
 }
 
@@ -152,11 +146,7 @@ impl GatewayState {
 
     /// Build directly from a (pre-validated or test) config.
     pub fn from_config(cfg: GatewayConfig) -> Self {
-        let runtimes = cfg
-            .pools
-            .iter()
-            .map(|p| (p.name.clone(), PoolRuntime::new(p)))
-            .collect();
+        let runtimes = cfg.pools.iter().map(|p| (p.name.clone(), PoolRuntime::new(p))).collect();
         // The cache is only ever consulted by pools with cache=true; we always
         // build it (cheap, bounded) so per-pool toggles need no reconstruction.
         let cache = Some(ResponseCache::new(&cfg.cache));
@@ -167,12 +157,7 @@ impl GatewayState {
             .timeout(Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self {
-            config: ArcSwap::from_pointee(cfg),
-            runtimes: Mutex::new(runtimes),
-            cache,
-            client,
-        }
+        Self { config: ArcSwap::from_pointee(cfg), runtimes: Mutex::new(runtimes), cache, client }
     }
 
     /// The shared, connection-pooling client the proxy forwards through.
@@ -186,8 +171,7 @@ impl GatewayState {
     /// if all members are circuit-open).
     pub async fn route(&self, desc: &RequestDesc<'_>, body: &[u8]) -> Route {
         let cfg = self.config.load();
-        let pool_name = match router::resolve_pool(&cfg, desc.wire, desc.model, desc.agent, desc.tags)
-        {
+        let pool_name = match router::resolve_pool(&cfg, desc.wire, desc.model, desc.agent, desc.tags) {
             Some(name) => name.to_string(),
             None => return Route::Default,
         };
@@ -280,17 +264,11 @@ impl GatewayState {
             return;
         }
         let cfg = self.config.load();
-        let pool_name =
-            match router::resolve_pool(&cfg, desc.wire, desc.model, desc.agent, desc.tags) {
-                Some(name) => name,
-                None => return,
-            };
-        let cacheable = cfg
-            .pools
-            .iter()
-            .find(|p| p.name == pool_name)
-            .map(|p| p.cache)
-            .unwrap_or(false);
+        let pool_name = match router::resolve_pool(&cfg, desc.wire, desc.model, desc.agent, desc.tags) {
+            Some(name) => name,
+            None => return,
+        };
+        let cacheable = cfg.pools.iter().find(|p| p.name == pool_name).map(|p| p.cache).unwrap_or(false);
         if !cacheable {
             return;
         }
@@ -322,18 +300,10 @@ impl GatewayState {
                             .and_then(|rt| rt.breakers.get_mut(i))
                             .map(|cb| cb.state().as_str().to_string())
                             .unwrap_or_else(|| "closed".to_string());
-                        MemberStatus {
-                            base_url: m.base_url.clone(),
-                            weight: m.weight,
-                            state,
-                        }
+                        MemberStatus { base_url: m.base_url.clone(), weight: m.weight, state }
                     })
                     .collect();
-                PoolStatus {
-                    name: p.name.clone(),
-                    wire: p.wire.clone(),
-                    members,
-                }
+                PoolStatus { name: p.name.clone(), wire: p.wire.clone(), members }
             })
             .collect()
     }
@@ -354,17 +324,8 @@ impl GatewayState {
         let hits = c.hits();
         let misses = c.misses();
         let total = hits + misses;
-        let hit_rate = if total == 0 {
-            0.0
-        } else {
-            hits as f64 / total as f64
-        };
-        Some(CacheStats {
-            entries: c.entry_count(),
-            hits,
-            misses,
-            hit_rate,
-        })
+        let hit_rate = if total == 0 { 0.0 } else { hits as f64 / total as f64 };
+        Some(CacheStats { entries: c.entry_count(), hits, misses, hit_rate })
     }
 
     /// Validate + hot-swap the config, reconciling per-pool runtime state: drop
@@ -380,8 +341,7 @@ impl GatewayState {
         // would otherwise index a truncated breaker out of bounds.
         let mut guard = self.runtimes.lock();
         // Drop runtimes for pools that disappeared.
-        let keep: std::collections::HashSet<&str> =
-            new.pools.iter().map(|p| p.name.as_str()).collect();
+        let keep: std::collections::HashSet<&str> = new.pools.iter().map(|p| p.name.as_str()).collect();
         guard.retain(|name, _| keep.contains(name.as_str()));
         // Add new pools; resize SWRR for pools whose member count changed.
         for p in &new.pools {
@@ -396,10 +356,8 @@ impl GatewayState {
                         rt.breakers.truncate(n);
                     } else {
                         while rt.breakers.len() < n {
-                            rt.breakers.push(CircuitBreaker::new(
-                                p.health.fail_threshold,
-                                p.health.open_secs,
-                            ));
+                            rt.breakers
+                                .push(CircuitBreaker::new(p.health.fail_threshold, p.health.open_secs));
                         }
                     }
                 }
@@ -437,17 +395,8 @@ impl GatewayState {
                 loop {
                     tick.tick().await;
                     for (idx, base_url) in members.iter().enumerate() {
-                        let url = format!(
-                            "{}{}",
-                            base_url.trim_end_matches('/'),
-                            &probe_path
-                        );
-                        let outcome = match this
-                            .client
-                            .get(&url)
-                            .timeout(Duration::from_secs(5))
-                            .send()
-                            .await
+                        let url = format!("{}{}", base_url.trim_end_matches('/'), &probe_path);
+                        let outcome = match this.client.get(&url).timeout(Duration::from_secs(5)).send().await
                         {
                             Ok(resp) if resp.status().is_success() => Outcome::Ok,
                             _ => Outcome::Fail,
@@ -466,11 +415,7 @@ mod tests {
     use crate::config::{CacheCfg, HealthCfg, Member, Pool, Rule};
 
     fn member(url: &str, weight: u32) -> Member {
-        Member {
-            base_url: url.into(),
-            weight,
-            headers: HashMap::new(),
-        }
+        Member { base_url: url.into(), weight, headers: HashMap::new() }
     }
 
     fn pool_with(name: &str, cache: bool, members: Vec<Member>, fail_threshold: u32) -> Pool {
@@ -479,20 +424,13 @@ mod tests {
             wire: "anthropic".into(),
             cache,
             members,
-            health: HealthCfg {
-                fail_threshold,
-                ..HealthCfg::default()
-            },
+            health: HealthCfg { fail_threshold, ..HealthCfg::default() },
         }
     }
 
     fn rule_to(pool: &str, model: Option<&str>) -> Rule {
         Rule {
-            matcher: Match {
-                model: model.map(|s| s.to_string()),
-                agent: None,
-                tag: HashMap::new(),
-            },
+            matcher: Match { model: model.map(|s| s.to_string()), agent: None, tag: HashMap::new() },
             pool: pool.into(),
         }
     }
@@ -504,14 +442,7 @@ mod tests {
         streaming: bool,
         tags: &'a HashMap<String, String>,
     ) -> RequestDesc<'a> {
-        RequestDesc {
-            wire,
-            model,
-            agent: None,
-            tags,
-            path,
-            streaming,
-        }
+        RequestDesc { wire, model, agent: None, tags, path, streaming }
     }
 
     #[tokio::test]
@@ -538,12 +469,7 @@ mod tests {
     #[tokio::test]
     async fn matched_request_forwards_with_targets() {
         let cfg = GatewayConfig {
-            pools: vec![pool_with(
-                "p",
-                false,
-                vec![member("https://a", 3), member("https://b", 1)],
-                3,
-            )],
+            pools: vec![pool_with("p", false, vec![member("https://a", 3), member("https://b", 1)], 3)],
             rules: vec![rule_to("p", Some("claude-*"))],
             cache: CacheCfg::default(),
         };
@@ -613,11 +539,7 @@ mod tests {
         // First route: miss -> Forward.
         assert!(matches!(gw.route(&d, body).await, Route::Forward(_)));
 
-        let resp = CachedResponse {
-            status: 200,
-            headers: vec![],
-            body: b"cached".to_vec(),
-        };
+        let resp = CachedResponse { status: 200, headers: vec![], body: b"cached".to_vec() };
         gw.maybe_store(&d, body, &resp).await;
 
         // Second route: hit.
@@ -638,11 +560,7 @@ mod tests {
         let tags = HashMap::new();
         let d = desc("anthropic", "claude", "/v1/messages", true, &tags);
         let body = b"{}";
-        let resp = CachedResponse {
-            status: 200,
-            headers: vec![],
-            body: b"x".to_vec(),
-        };
+        let resp = CachedResponse { status: 200, headers: vec![], body: b"x".to_vec() };
         // Streaming store is a no-op.
         gw.maybe_store(&d, body, &resp).await;
         // Streaming route never checks cache -> Forward, not CacheHit.
@@ -660,11 +578,7 @@ mod tests {
         let tags = HashMap::new();
         let d = desc("anthropic", "claude", "/v1/messages", false, &tags);
         let body = b"{}";
-        let resp = CachedResponse {
-            status: 200,
-            headers: vec![],
-            body: b"x".to_vec(),
-        };
+        let resp = CachedResponse { status: 200, headers: vec![], body: b"x".to_vec() };
         gw.maybe_store(&d, body, &resp).await;
         // Pool has cache=false -> never a CacheHit.
         assert!(matches!(gw.route(&d, body).await, Route::Forward(_)));
@@ -681,11 +595,7 @@ mod tests {
         let tags = HashMap::new();
         let d = desc("anthropic", "claude", "/v1/messages", false, &tags);
         let body = b"{}";
-        let resp = CachedResponse {
-            status: 500,
-            headers: vec![],
-            body: b"err".to_vec(),
-        };
+        let resp = CachedResponse { status: 500, headers: vec![], body: b"err".to_vec() };
         gw.maybe_store(&d, body, &resp).await;
         assert!(matches!(gw.route(&d, body).await, Route::Forward(_)));
     }
@@ -693,12 +603,7 @@ mod tests {
     #[tokio::test]
     async fn pools_status_reflects_breaker_state() {
         let cfg = GatewayConfig {
-            pools: vec![pool_with(
-                "p",
-                false,
-                vec![member("https://a", 2), member("https://b", 1)],
-                1,
-            )],
+            pools: vec![pool_with("p", false, vec![member("https://a", 2), member("https://b", 1)], 1)],
             rules: vec![],
             cache: CacheCfg::default(),
         };

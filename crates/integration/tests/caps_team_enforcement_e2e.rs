@@ -186,11 +186,7 @@ async fn caps_team_enforcement_e2e__two_team_caps_do_not_cross_block() {
     assert_eq!(proxy_blocked_cap(&d, "agent-A").await, "only_A", "team-A agent blocked by only_A");
     assert_eq!(proxy_blocked_cap(&d, "agent-B").await, "only_B", "team-B agent blocked by only_B");
     // An unassigned agent trips neither team cap → reaches upstream → 502.
-    assert_eq!(
-        proxy_status(&d, "agent-none").await,
-        502,
-        "unteamed agent must trip neither team cap"
-    );
+    assert_eq!(proxy_status(&d, "agent-none").await, 502, "unteamed agent must trip neither team cap");
 
     d.shutdown().await;
 }

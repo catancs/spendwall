@@ -26,8 +26,8 @@
 use crate::auth::ResolvedSessionUser;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use spendwall_auth::Role;
 use spendwall_audit::TeamScope;
+use spendwall_auth::Role;
 
 /// The principal extracted by handlers: `Some` in Login mode, `None` in Open
 /// mode (no users / loopback). Handlers declare the argument as
@@ -72,9 +72,9 @@ pub fn require_member_or_admin(user: Principal) -> Result<(), Response> {
 ///   non-admin (the `IN` filter excludes NULL).
 pub fn spend_scope(user: Principal) -> TeamScope {
     match user {
-        None => TeamScope::Admin,                          // Open mode: local single admin.
+        None => TeamScope::Admin, // Open mode: local single admin.
         Some(u) if u.role == Role::Admin => TeamScope::Admin,
-        Some(u) => TeamScope::Teams(u.team_ids.clone()),   // member/viewer: own teams only.
+        Some(u) => TeamScope::Teams(u.team_ids.clone()), // member/viewer: own teams only.
     }
 }
 

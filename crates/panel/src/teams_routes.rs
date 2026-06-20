@@ -101,7 +101,9 @@ pub async fn add_member(
         return resp;
     }
     match s.teams.team_exists(id).await {
-        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "no_such_team" }))).into_response(),
+        Ok(false) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "no_such_team" }))).into_response()
+        }
         Err(e) => return internal("team_exists", e),
         Ok(true) => {}
     }
@@ -159,7 +161,9 @@ pub async fn assign_agent(
         return resp;
     }
     match s.teams.team_exists(body.team_id).await {
-        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "no_such_team" }))).into_response(),
+        Ok(false) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": "no_such_team" }))).into_response()
+        }
         Err(e) => return internal("team_exists", e),
         Ok(true) => {}
     }

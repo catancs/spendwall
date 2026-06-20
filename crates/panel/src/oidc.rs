@@ -24,10 +24,10 @@ use openidconnect::core::{
     CoreRevocableToken, CoreRevocationErrorResponse, CoreTokenIntrospectionResponse, CoreTokenType,
 };
 use openidconnect::{
-    AdditionalClaims, AuthorizationCode, Client, ClientId, ClientSecret, CsrfToken,
-    EmptyExtraTokenFields, EndpointMaybeSet, EndpointNotSet, EndpointSet, IdToken, IdTokenClaims,
-    IdTokenFields, IdTokenVerifier, IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier,
-    RedirectUrl, Scope, StandardErrorResponse, StandardTokenResponse,
+    AdditionalClaims, AuthorizationCode, Client, ClientId, ClientSecret, CsrfToken, EmptyExtraTokenFields,
+    EndpointMaybeSet, EndpointNotSet, EndpointSet, IdToken, IdTokenClaims, IdTokenFields, IdTokenVerifier,
+    IssuerUrl, Nonce, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, StandardErrorResponse,
+    StandardTokenResponse,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -185,10 +185,7 @@ fn max_role(a: Role, b: Role) -> Role {
 /// group→team map. Returns the *team names* (not ids) the user should belong
 /// to. The actual membership write is deferred — see [`provision_oidc_user`].
 pub fn map_groups_to_team_names(groups: &[String], cfg: &OidcCfg) -> Vec<String> {
-    let mut teams: Vec<String> = groups
-        .iter()
-        .filter_map(|g| cfg.group_team_map.get(g).cloned())
-        .collect();
+    let mut teams: Vec<String> = groups.iter().filter_map(|g| cfg.group_team_map.get(g).cloned()).collect();
     teams.sort();
     teams.dedup();
     teams
@@ -384,8 +381,7 @@ pub async fn oidc_callback(
         }
     };
 
-    let token_response: GroupsTokenResponse = match client.exchange_code(AuthorizationCode::new(code))
-    {
+    let token_response: GroupsTokenResponse = match client.exchange_code(AuthorizationCode::new(code)) {
         Ok(req) => match req.set_pkce_verifier(pkce_verifier).request_async(&http).await {
             Ok(t) => t,
             Err(e) => {
@@ -460,11 +456,7 @@ pub fn validate_id_token<'a>(
     id_token.claims(verifier, nonce)
 }
 
-async fn mint_session_and_redirect(
-    st: &crate::state::AppState,
-    user_id: i64,
-    https: bool,
-) -> Response {
+async fn mint_session_and_redirect(st: &crate::state::AppState, user_id: i64, https: bool) -> Response {
     let ttl = st.config.load().auth.session_ttl_secs;
     let sess = match st.sessions.create(user_id).await {
         Ok(s) => s,

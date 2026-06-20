@@ -123,11 +123,7 @@ pub async fn require_session(
                 // `spend_scope` empty-team case), never another team's data.
                 let team_ids = st.teams.team_ids_for(session.user_id).await.unwrap_or_default();
                 let mut req = req;
-                req.extensions_mut().insert(ResolvedSessionUser {
-                    user_id: session.user_id,
-                    role,
-                    team_ids,
-                });
+                req.extensions_mut().insert(ResolvedSessionUser { user_id: session.user_id, role, team_ids });
                 Ok(next.run(req).await)
             }
             _ => Err(StatusCode::UNAUTHORIZED),

@@ -139,10 +139,7 @@ fn default_ttl_secs() -> u64 {
 
 impl Default for CacheCfg {
     fn default() -> Self {
-        Self {
-            max_entries: default_max_entries(),
-            ttl_secs: default_ttl_secs(),
-        }
+        Self { max_entries: default_max_entries(), ttl_secs: default_ttl_secs() }
     }
 }
 
@@ -184,10 +181,7 @@ impl GatewayConfig {
         let mut seen = std::collections::HashSet::new();
         for pool in &self.pools {
             if !seen.insert(pool.name.as_str()) {
-                return Err(GatewayConfigError::Validation(format!(
-                    "duplicate pool name: {}",
-                    pool.name
-                )));
+                return Err(GatewayConfigError::Validation(format!("duplicate pool name: {}", pool.name)));
             }
             if !VALID_WIRES.contains(&pool.wire.as_str()) {
                 return Err(GatewayConfigError::Validation(format!(
@@ -196,10 +190,7 @@ impl GatewayConfig {
                 )));
             }
             if pool.members.is_empty() {
-                return Err(GatewayConfigError::Validation(format!(
-                    "pool '{}' has no members",
-                    pool.name
-                )));
+                return Err(GatewayConfigError::Validation(format!("pool '{}' has no members", pool.name)));
             }
             for (i, m) in pool.members.iter().enumerate() {
                 if m.weight < 1 {
@@ -227,11 +218,7 @@ mod tests {
     use super::*;
 
     fn member(url: &str, weight: u32) -> Member {
-        Member {
-            base_url: url.to_string(),
-            weight,
-            headers: HashMap::new(),
-        }
+        Member { base_url: url.to_string(), weight, headers: HashMap::new() }
     }
 
     fn pool(name: &str, wire: &str) -> Pool {
@@ -324,10 +311,7 @@ mod tests {
     fn rejects_dangling_rule_pool() {
         let cfg = GatewayConfig {
             pools: vec![pool("real", "anthropic")],
-            rules: vec![Rule {
-                matcher: Match::default(),
-                pool: "ghost".to_string(),
-            }],
+            rules: vec![Rule { matcher: Match::default(), pool: "ghost".to_string() }],
             cache: CacheCfg::default(),
         };
         let err = cfg.validate().unwrap_err();
@@ -336,11 +320,8 @@ mod tests {
 
     #[test]
     fn rejects_bad_wire() {
-        let cfg = GatewayConfig {
-            pools: vec![pool("p", "gemini")],
-            rules: vec![],
-            cache: CacheCfg::default(),
-        };
+        let cfg =
+            GatewayConfig { pools: vec![pool("p", "gemini")], rules: vec![], cache: CacheCfg::default() };
         let err = cfg.validate().unwrap_err();
         assert!(err.to_string().contains("invalid wire"));
     }
@@ -349,11 +330,7 @@ mod tests {
     fn rejects_pool_with_no_members() {
         let mut p = pool("p", "anthropic");
         p.members.clear();
-        let cfg = GatewayConfig {
-            pools: vec![p],
-            rules: vec![],
-            cache: CacheCfg::default(),
-        };
+        let cfg = GatewayConfig { pools: vec![p], rules: vec![], cache: CacheCfg::default() };
         let err = cfg.validate().unwrap_err();
         assert!(err.to_string().contains("no members"));
     }
@@ -362,11 +339,7 @@ mod tests {
     fn rejects_zero_weight_member() {
         let mut p = pool("p", "anthropic");
         p.members[0].weight = 0;
-        let cfg = GatewayConfig {
-            pools: vec![p],
-            rules: vec![],
-            cache: CacheCfg::default(),
-        };
+        let cfg = GatewayConfig { pools: vec![p], rules: vec![], cache: CacheCfg::default() };
         let err = cfg.validate().unwrap_err();
         assert!(err.to_string().contains("must be >= 1"));
     }

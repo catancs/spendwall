@@ -17,9 +17,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 // --- M6 gateway integration tests ------------------------------------------
-use spendwall_gateway::{
-    CacheCfg, GatewayConfig, GatewayState, Match, Member, Pool, RequestDesc, Rule,
-};
+use spendwall_gateway::{CacheCfg, GatewayConfig, GatewayState, Match, Member, Pool, RequestDesc, Rule};
 
 /// Build a `ProxyState` with a caller-supplied gateway config and optional
 /// blocking cap, backed by a real SQLite pool. Returns the state, the pool,
@@ -80,6 +78,7 @@ async fn state_with_gateway(
         )),
         fail_open_on_policy_unavailable: true,
         gateway: gateway.clone(),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     (state, pool, gateway)
 }
@@ -354,8 +353,7 @@ async fn gateway_inert_default_config_uses_legacy_single_upstream_path() {
         .mount(&upstream)
         .await;
     // Inert gateway; route to the real upstream via upstream_anthropic.
-    let (mut state, _pool, _gw) =
-        state_with_gateway(GatewayConfig::default(), vec![]).await;
+    let (mut state, _pool, _gw) = state_with_gateway(GatewayConfig::default(), vec![]).await;
     state.upstream_anthropic = upstream.uri();
 
     let app = build_router(state);

@@ -94,11 +94,7 @@ pub fn resolve_pool<'c>(
 ) -> Option<&'c str> {
     for rule in &cfg.rules {
         // Resolve the rule's wire via its pool (validated to exist at load).
-        let pool_wire = cfg
-            .pools
-            .iter()
-            .find(|p| p.name == rule.pool)
-            .map(|p| p.wire.as_str())?;
+        let pool_wire = cfg.pools.iter().find(|p| p.name == rule.pool).map(|p| p.wire.as_str())?;
         if matcher_matches(&rule.matcher, pool_wire, req_wire, model, agent, tags) {
             return Some(&rule.pool);
         }
@@ -117,9 +113,7 @@ pub struct Swrr {
 
 impl Swrr {
     pub fn new(member_count: usize) -> Self {
-        Self {
-            current: vec![0; member_count],
-        }
+        Self { current: vec![0; member_count] }
     }
 
     /// Keep the state in sync with a (possibly resized) member list on reload.
@@ -221,11 +215,7 @@ mod tests {
     // ---- rule resolution ----
 
     fn cfg_with_rules(pools: Vec<Pool>, rules: Vec<Rule>) -> GatewayConfig {
-        GatewayConfig {
-            pools,
-            rules,
-            cache: CacheCfg::default(),
-        }
+        GatewayConfig { pools, rules, cache: CacheCfg::default() }
     }
 
     fn simple_pool(name: &str, wire: &str) -> Pool {
@@ -233,11 +223,7 @@ mod tests {
             name: name.into(),
             wire: wire.into(),
             cache: false,
-            members: vec![Member {
-                base_url: "https://x".into(),
-                weight: 1,
-                headers: HashMap::new(),
-            }],
+            members: vec![Member { base_url: "https://x".into(), weight: 1, headers: HashMap::new() }],
             health: HealthCfg::default(),
         }
     }
@@ -245,39 +231,22 @@ mod tests {
     #[test]
     fn first_match_wins() {
         let cfg = cfg_with_rules(
-            vec![
-                simple_pool("p1", "anthropic"),
-                simple_pool("p2", "anthropic"),
-            ],
+            vec![simple_pool("p1", "anthropic"), simple_pool("p2", "anthropic")],
             vec![
                 Rule {
-                    matcher: Match {
-                        model: Some("claude-*".into()),
-                        agent: None,
-                        tag: HashMap::new(),
-                    },
+                    matcher: Match { model: Some("claude-*".into()), agent: None, tag: HashMap::new() },
                     pool: "p1".into(),
                 },
                 Rule {
-                    matcher: Match {
-                        model: Some("*".into()),
-                        agent: None,
-                        tag: HashMap::new(),
-                    },
+                    matcher: Match { model: Some("*".into()), agent: None, tag: HashMap::new() },
                     pool: "p2".into(),
                 },
             ],
         );
         let tags = HashMap::new();
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "claude-opus-4", None, &tags),
-            Some("p1")
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "claude-opus-4", None, &tags), Some("p1"));
         // Falls through to the catch-all.
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "something-else", None, &tags),
-            Some("p2")
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "something-else", None, &tags), Some("p2"));
     }
 
     #[test]
@@ -285,21 +254,14 @@ mod tests {
         let cfg = cfg_with_rules(
             vec![simple_pool("p1", "anthropic")],
             vec![Rule {
-                matcher: Match {
-                    model: Some("*".into()),
-                    agent: None,
-                    tag: HashMap::new(),
-                },
+                matcher: Match { model: Some("*".into()), agent: None, tag: HashMap::new() },
                 pool: "p1".into(),
             }],
         );
         let tags = HashMap::new();
         // openai request, anthropic-wire pool -> no match.
         assert_eq!(resolve_pool(&cfg, "openai", "gpt-4", None, &tags), None);
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "anything", None, &tags),
-            Some("p1")
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "anything", None, &tags), Some("p1"));
     }
 
     #[test]
@@ -309,11 +271,7 @@ mod tests {
         let cfg = cfg_with_rules(
             vec![simple_pool("p1", "anthropic")],
             vec![Rule {
-                matcher: Match {
-                    model: None,
-                    agent: Some("batch-*".into()),
-                    tag,
-                },
+                matcher: Match { model: None, agent: Some("batch-*".into()), tag },
                 pool: "p1".into(),
             }],
         );
@@ -323,24 +281,15 @@ mod tests {
         tags.insert("region".to_string(), "eu".to_string());
 
         // All tag keys present + agent glob matches.
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "m", Some("batch-1"), &tags),
-            Some("p1")
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "m", Some("batch-1"), &tags), Some("p1"));
         // Agent missing -> no match.
         assert_eq!(resolve_pool(&cfg, "anthropic", "m", None, &tags), None);
         // Agent present but glob fails.
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "m", Some("interactive"), &tags),
-            None
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "m", Some("interactive"), &tags), None);
         // Required tag absent -> no match.
         let mut tags2 = HashMap::new();
         tags2.insert("region".to_string(), "eu".to_string());
-        assert_eq!(
-            resolve_pool(&cfg, "anthropic", "m", Some("batch-1"), &tags2),
-            None
-        );
+        assert_eq!(resolve_pool(&cfg, "anthropic", "m", Some("batch-1"), &tags2), None);
     }
 
     #[test]
@@ -348,11 +297,7 @@ mod tests {
         let cfg = cfg_with_rules(
             vec![simple_pool("p1", "anthropic")],
             vec![Rule {
-                matcher: Match {
-                    model: Some("claude-*".into()),
-                    agent: None,
-                    tag: HashMap::new(),
-                },
+                matcher: Match { model: Some("claude-*".into()), agent: None, tag: HashMap::new() },
                 pool: "p1".into(),
             }],
         );

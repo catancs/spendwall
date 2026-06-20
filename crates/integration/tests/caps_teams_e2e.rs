@@ -117,11 +117,7 @@ async fn caps_teams_e2e__forecast_excludes_other_teams_and_global() {
     // the policy engine here; the team-visibility FILTER reads caps.toml, so we
     // mirror them on disk with team ids below.
     let opts = spendwall_integration::DaemonOpts {
-        caps: vec![
-            cap("fc_capA", 100, None),
-            cap("fc_capB", 200, None),
-            cap("fc_capG", 400, None),
-        ],
+        caps: vec![cap("fc_capA", 100, None), cap("fc_capB", 200, None), cap("fc_capG", 400, None)],
         ..Default::default()
     };
     let d = TestDaemon::start_with(opts).await.unwrap();
@@ -225,7 +221,11 @@ async fn caps_teams_e2e__member_cannot_mutate_other_teams_or_global_caps() {
             "id": "mut_sneakyB", "period": "1d", "limit_cents": 100,
             "action": "block", "team_id": team_b.id,
         }))
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(create_b, 403, "member must NOT create a cap in another team");
 
     // Create with NO team_id (global/unassigned, admin-only) → 403.
@@ -235,7 +235,11 @@ async fn caps_teams_e2e__member_cannot_mutate_other_teams_or_global_caps() {
         .json(&serde_json::json!({
             "id": "mut_sneakyG", "period": "1d", "limit_cents": 100, "action": "block",
         }))
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(create_global, 403, "member must NOT create a global/unassigned cap");
 
     // Replace an EXISTING team-B cap (even if the body claims team A) → 403,
@@ -247,7 +251,11 @@ async fn caps_teams_e2e__member_cannot_mutate_other_teams_or_global_caps() {
             "id": "mut_capB", "period": "1d", "limit_cents": 1,
             "action": "block", "team_id": team_a.id,
         }))
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(replace_b, 403, "member must NOT hijack another team's existing cap");
 
     // Replace an EXISTING global cap (claiming it for team A) → 403: a member
@@ -259,21 +267,33 @@ async fn caps_teams_e2e__member_cannot_mutate_other_teams_or_global_caps() {
             "id": "mut_capG", "period": "1d", "limit_cents": 1,
             "action": "block", "team_id": team_a.id,
         }))
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(seize_global, 403, "member must NOT seize a global cap by reusing its id");
 
     // Delete a team-B cap → 403.
     let delete_b = member
         .delete(format!("{base}/api/caps/mut_capB"))
         .header("x-csrf-token", &token)
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(delete_b, 403, "member must NOT delete another team's cap");
 
     // Delete the global cap → 403.
     let delete_g = member
         .delete(format!("{base}/api/caps/mut_capG"))
         .header("x-csrf-token", &token)
-        .send().await.unwrap().status().as_u16();
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
     assert_eq!(delete_g, 403, "member must NOT delete a global cap");
     d.shutdown().await;
 }

@@ -67,10 +67,8 @@ async fn writer_attributes_team_from_agent_assignments() {
         .execute(&pool)
         .await
         .unwrap();
-    let team_id: i64 = sqlx::query_scalar("SELECT id FROM teams WHERE name='t1'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let team_id: i64 =
+        sqlx::query_scalar("SELECT id FROM teams WHERE name='t1'").fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO agent_assignments (agent_id, team_id) VALUES ('assigned-agent', ?)")
         .bind(team_id)
         .execute(&pool)
@@ -79,7 +77,7 @@ async fn writer_attributes_team_from_agent_assignments() {
 
     // Proxy-path event (team_id None) for the assigned agent → writer fills it.
     let proxy_ev = sample_event("assigned-agent", 10); // team_id: None (helper default)
-    // Key-scoped event already carries a team → writer must NOT override it.
+                                                       // Key-scoped event already carries a team → writer must NOT override it.
     let mut key_ev = sample_event("assigned-agent", 20);
     key_ev.spend.team_id = Some(999);
     // Unassigned agent stays NULL.

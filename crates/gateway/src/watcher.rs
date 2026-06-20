@@ -31,8 +31,7 @@ impl GatewayWatcher {
     /// caller (which logs + ignores), and a bad file at runtime is rejected
     /// while the last-good config keeps serving.
     pub fn start(path: PathBuf, gateway: Arc<GatewayState>) -> Result<Self, std::io::Error> {
-        let (tx, rx) =
-            channel::<Result<Vec<DebouncedEvent>, Vec<notify_debouncer_full::notify::Error>>>();
+        let (tx, rx) = channel::<Result<Vec<DebouncedEvent>, Vec<notify_debouncer_full::notify::Error>>>();
         let mut debouncer = new_debouncer(Duration::from_millis(300), None, tx)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         let parent = path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
@@ -41,32 +40,29 @@ impl GatewayWatcher {
             .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         let watch_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let thread = std::thread::Builder::new()
-            .name("spendwall-gateway-watch".into())
-            .spawn(move || {
-                let _keepalive = debouncer;
-                while let Ok(result) = rx.recv() {
-                    match result {
-                        Ok(events) => {
-                            let touched =
-                                events.iter().any(|e| e.paths.iter().any(|p| p == &watch_path));
-                            if !touched {
-                                continue;
-                            }
-                            match GatewayConfig::load_from_path(&watch_path) {
-                                Ok(cfg) => match gateway.reload(cfg) {
-                                    Ok(()) => info!("gateway config reloaded from {watch_path:?}"),
-                                    Err(e) => {
-                                        warn!("gateway reload rejected, keeping last-good: {e}")
-                                    }
-                                },
-                                Err(e) => warn!("gateway reload rejected, keeping last-good: {e}"),
-                            }
+        let thread = std::thread::Builder::new().name("spendwall-gateway-watch".into()).spawn(move || {
+            let _keepalive = debouncer;
+            while let Ok(result) = rx.recv() {
+                match result {
+                    Ok(events) => {
+                        let touched = events.iter().any(|e| e.paths.iter().any(|p| p == &watch_path));
+                        if !touched {
+                            continue;
                         }
-                        Err(errs) => error!("gateway watcher errors: {errs:?}"),
+                        match GatewayConfig::load_from_path(&watch_path) {
+                            Ok(cfg) => match gateway.reload(cfg) {
+                                Ok(()) => info!("gateway config reloaded from {watch_path:?}"),
+                                Err(e) => {
+                                    warn!("gateway reload rejected, keeping last-good: {e}")
+                                }
+                            },
+                            Err(e) => warn!("gateway reload rejected, keeping last-good: {e}"),
+                        }
                     }
+                    Err(errs) => error!("gateway watcher errors: {errs:?}"),
                 }
-            })?;
+            }
+        })?;
         Ok(Self { _thread: thread })
     }
 }

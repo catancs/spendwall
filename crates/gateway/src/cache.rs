@@ -48,11 +48,7 @@ impl ResponseCache {
             .max_capacity(cfg.max_entries)
             .time_to_live(Duration::from_secs(cfg.ttl_secs))
             .build();
-        Self {
-            cache,
-            hits: AtomicU64::new(0),
-            misses: AtomicU64::new(0),
-        }
+        Self { cache, hits: AtomicU64::new(0), misses: AtomicU64::new(0) }
     }
 
     /// Look up a cached response, recording a hit or miss. A miss returns
@@ -141,10 +137,7 @@ mod tests {
 
     #[tokio::test]
     async fn ttl_expiry() {
-        let cfg = CacheCfg {
-            max_entries: 100,
-            ttl_secs: 1,
-        };
+        let cfg = CacheCfg { max_entries: 100, ttl_secs: 1 };
         let c = ResponseCache::new(&cfg);
         let k = key("ttl");
         c.store(k.clone(), resp()).await;

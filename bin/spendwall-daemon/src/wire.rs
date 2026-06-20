@@ -253,9 +253,8 @@ async fn run_until(
     // hot-reload the file like caps.toml. Inert by default — with no pools/rules
     // every request takes the legacy single-upstream path unchanged.
     let gateway_toml_path = dir.join("gateway.toml");
-    let gateway = Arc::new(
-        spendwall_gateway::GatewayState::load(&gateway_toml_path).context("load gateway.toml")?,
-    );
+    let gateway =
+        Arc::new(spendwall_gateway::GatewayState::load(&gateway_toml_path).context("load gateway.toml")?);
     gateway.spawn_health_probes();
     let _gateway_watcher =
         spendwall_gateway::GatewayWatcher::start(gateway_toml_path.clone(), gateway.clone()).ok();
@@ -335,9 +334,7 @@ async fn run_until(
         gateway_toml_path: gateway_toml_path.clone(),
         // OIDC handshake store: state→(PKCE verifier, nonce), TTL = csrf_ttl.
         // Reused for the short-lived OIDC flow window (same ballpark TTL as CSRF).
-        oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(
-            cfg.listeners.panel.csrf_ttl_secs,
-        )),
+        oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(cfg.listeners.panel.csrf_ttl_secs)),
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();

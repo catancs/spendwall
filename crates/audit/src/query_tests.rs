@@ -57,7 +57,10 @@ async fn recent_non_allowed_returns_blocked_only() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100, &crate::TeamScope::admin()).await.unwrap();
+    let rows = q
+        .recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100, &crate::TeamScope::admin())
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].decision, "blocked");
 }
@@ -311,7 +314,8 @@ async fn export_rows_returns_metadata_projection_newest_first() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.export_rows(Utc::now() - Duration::days(3650), 100, &crate::TeamScope::admin()).await.unwrap();
+    let rows =
+        q.export_rows(Utc::now() - Duration::days(3650), 100, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(rows.len(), 2);
     // Newest first.
     assert_eq!(rows[0].agent_id, "a2");
@@ -342,14 +346,40 @@ async fn events_filtered_combines_axes() {
     let q = AuditQuery::new(pool);
     let since = Utc::now() - Duration::hours(1);
     // No filters: every event in the window.
-    assert_eq!(q.events_filtered(since, None, None, None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 3);
+    assert_eq!(
+        q.events_filtered(since, None, None, None, None, 100, &crate::TeamScope::admin())
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
     // Agent axis.
-    assert_eq!(q.events_filtered(since, Some("support-bot"), None, None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 2);
+    assert_eq!(
+        q.events_filtered(since, Some("support-bot"), None, None, None, 100, &crate::TeamScope::admin())
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     // App axis (peer_app).
-    assert_eq!(q.events_filtered(since, None, Some("cursor"), None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 1);
+    assert_eq!(
+        q.events_filtered(since, None, Some("cursor"), None, None, 100, &crate::TeamScope::admin())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     // Agent AND tag combine to a single row.
     let rows = q
-        .events_filtered(since, Some("support-bot"), None, Some("customer_id"), Some("acme"), 100, &crate::TeamScope::admin())
+        .events_filtered(
+            since,
+            Some("support-bot"),
+            None,
+            Some("customer_id"),
+            Some("acme"),
+            100,
+            &crate::TeamScope::admin(),
+        )
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);

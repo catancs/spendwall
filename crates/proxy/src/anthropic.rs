@@ -148,10 +148,7 @@ pub(crate) async fn serve(
                 peer: None,
             };
             let _ = s.audit_tx.try_send(ev);
-            s.events.send(PanelEvent::SpendObserved {
-                agent_id: agent_id.to_string(),
-                cost_cents: 0,
-            });
+            s.events.send(PanelEvent::SpendObserved { agent_id: agent_id.to_string(), cost_cents: 0 });
             return cached_response_to_axum(cached);
         }
         spendwall_gateway::Route::Forward(targets) if targets.is_empty() => {
@@ -655,11 +652,7 @@ pub(crate) async fn serve(
                             // Success (2xx) OR non-retryable (other 4xx): the
                             // upstream answered, so the member is healthy — do
                             // NOT fail over a 4xx, it's the caller's error.
-                            s.gateway.record(
-                                &target.pool,
-                                target.member_idx,
-                                spendwall_gateway::Outcome::Ok,
-                            );
+                            s.gateway.record(&target.pool, target.member_idx, spendwall_gateway::Outcome::Ok);
                             return ForwardResult::Resp(r);
                         }
                         Err(_) => {
@@ -1024,14 +1017,12 @@ fn is_hop_by_hop(name: &str) -> bool {
 /// status falls back to 200. The cached bytes are returned verbatim.
 fn cached_response_to_axum(cached: spendwall_gateway::CachedResponse) -> Response {
     let mut resp = Response::new(Body::from(cached.body));
-    *resp.status_mut() =
-        StatusCode::from_u16(cached.status).unwrap_or(StatusCode::OK);
+    *resp.status_mut() = StatusCode::from_u16(cached.status).unwrap_or(StatusCode::OK);
     let headers = resp.headers_mut();
     for (k, v) in &cached.headers {
-        if let (Ok(name), Ok(val)) = (
-            axum::http::HeaderName::from_bytes(k.as_bytes()),
-            axum::http::HeaderValue::from_str(v),
-        ) {
+        if let (Ok(name), Ok(val)) =
+            (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v))
+        {
             headers.insert(name, val);
         }
     }

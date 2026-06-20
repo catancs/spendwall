@@ -465,10 +465,14 @@ impl Config {
                 return Err(ConfigError::Invalid("auth.oidc.client_id empty (with enabled = true)".into()));
             }
             if o.client_secret.trim().is_empty() {
-                return Err(ConfigError::Invalid("auth.oidc.client_secret empty (with enabled = true)".into()));
+                return Err(ConfigError::Invalid(
+                    "auth.oidc.client_secret empty (with enabled = true)".into(),
+                ));
             }
             if o.redirect_url.trim().is_empty() {
-                return Err(ConfigError::Invalid("auth.oidc.redirect_url empty (with enabled = true)".into()));
+                return Err(ConfigError::Invalid(
+                    "auth.oidc.redirect_url empty (with enabled = true)".into(),
+                ));
             }
         }
         Ok(())

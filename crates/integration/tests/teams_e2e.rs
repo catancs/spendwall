@@ -65,9 +65,22 @@ async fn seed_three_teams(d: &TestDaemon) -> i64 {
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
     // Team A row (the only one a team-A non-admin may see).
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id)).await;
+    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id))
+        .await;
     // Team B row (must be invisible to team A).
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "allowed", "success", Some(team_b.id)).await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "allowed",
+        "success",
+        Some(team_b.id),
+    )
+    .await;
     // Unassigned row (admin-only).
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "allowed", "success", None).await;
     team_a.id
@@ -131,7 +144,8 @@ async fn teams_e2e__per_agent_excludes_other_teams() {
     let base = d.base_url();
     let member = client(&d, "a_member_pa", Role::Member, Some(a)).await;
     let v = get_json(&member, format!("{base}/api/spend/per_agent?since_minutes=60")).await;
-    let agents: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
+    let agents: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
     assert_eq!(agents, vec!["agentA"], "member must see only their team's agent");
     d.shutdown().await;
 }
@@ -143,13 +157,38 @@ async fn teams_e2e__recent_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "blocked", "cap_blocked", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "blocked", "cap_blocked", Some(team_b.id)).await;
+    seed(
+        &d.pool,
+        "agentA",
+        "openai",
+        "gpt-4o",
+        "AppA",
+        "keyA",
+        100,
+        "blocked",
+        "cap_blocked",
+        Some(team_a.id),
+    )
+    .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "blocked",
+        "cap_blocked",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "blocked", "cap_blocked", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_rc", Role::Member, Some(team_a.id)).await;
     let v = get_json(&member, format!("{base}/api/spend/recent?since_minutes=60")).await;
-    let agents: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
+    let agents: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
     assert_eq!(agents, vec!["agentA"], "member must see only their team's blocked events");
     d.shutdown().await;
 }
@@ -177,8 +216,21 @@ async fn teams_e2e__series_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "allowed", "success", Some(team_b.id)).await;
+    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id))
+        .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "allowed",
+        "success",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "allowed", "success", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_se", Role::Member, Some(team_a.id)).await;
@@ -194,13 +246,27 @@ async fn teams_e2e__by_model_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "allowed", "success", Some(team_b.id)).await;
+    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id))
+        .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "allowed",
+        "success",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "allowed", "success", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_bm", Role::Member, Some(team_a.id)).await;
     let v = get_json(&member, format!("{base}/api/spend/by_model?since_minutes=60")).await;
-    let models: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["model"].as_str().unwrap()).collect();
+    let models: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["model"].as_str().unwrap()).collect();
     assert_eq!(models, vec!["gpt-4o"], "member must see only their team's model");
     d.shutdown().await;
 }
@@ -211,13 +277,27 @@ async fn teams_e2e__by_provider_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "allowed", "success", Some(team_b.id)).await;
+    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id))
+        .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "allowed",
+        "success",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "allowed", "success", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_bp", Role::Member, Some(team_a.id)).await;
     let v = get_json(&member, format!("{base}/api/spend/by_provider?since_minutes=60")).await;
-    let provs: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["provider"].as_str().unwrap()).collect();
+    let provs: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["provider"].as_str().unwrap()).collect();
     assert_eq!(provs, vec!["openai"], "member must see only their team's provider");
     d.shutdown().await;
 }
@@ -228,13 +308,27 @@ async fn teams_e2e__by_key_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "allowed", "success", Some(team_b.id)).await;
+    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "allowed", "success", Some(team_a.id))
+        .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "allowed",
+        "success",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "allowed", "success", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_bk", Role::Member, Some(team_a.id)).await;
     let v = get_json(&member, format!("{base}/api/spend/by_key?since_minutes=60")).await;
-    let keys: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["key_id"].as_str().unwrap()).collect();
+    let keys: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["key_id"].as_str().unwrap()).collect();
     assert_eq!(keys, vec!["keyA"], "member must see only their team's key");
     d.shutdown().await;
 }
@@ -246,8 +340,32 @@ async fn teams_e2e__outcomes_excludes_other_teams() {
     let d = TestDaemon::start().await.unwrap();
     let team_a = d.state.teams.create_team("team-a").await.unwrap();
     let team_b = d.state.teams.create_team("team-b").await.unwrap();
-    seed(&d.pool, "agentA", "openai", "gpt-4o", "AppA", "keyA", 100, "blocked", "cap_blocked", Some(team_a.id)).await;
-    seed(&d.pool, "agentB", "anthropic", "claude", "AppB", "keyB", 200, "blocked", "cap_blocked", Some(team_b.id)).await;
+    seed(
+        &d.pool,
+        "agentA",
+        "openai",
+        "gpt-4o",
+        "AppA",
+        "keyA",
+        100,
+        "blocked",
+        "cap_blocked",
+        Some(team_a.id),
+    )
+    .await;
+    seed(
+        &d.pool,
+        "agentB",
+        "anthropic",
+        "claude",
+        "AppB",
+        "keyB",
+        200,
+        "blocked",
+        "cap_blocked",
+        Some(team_b.id),
+    )
+    .await;
     seed(&d.pool, "agentN", "google", "gemini", "AppN", "keyN", 400, "blocked", "cap_blocked", None).await;
     let base = d.base_url();
     let member = client(&d, "a_member_oc", Role::Member, Some(team_a.id)).await;
@@ -284,7 +402,8 @@ async fn teams_e2e__events_excludes_other_teams() {
     let base = d.base_url();
     let member = client(&d, "a_member_ev", Role::Member, Some(a)).await;
     let v = get_json(&member, format!("{base}/api/spend/events?since_minutes=60")).await;
-    let agents: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
+    let agents: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
     assert_eq!(agents, vec!["agentA"], "member's event drill-down must show only team A");
     d.shutdown().await;
 }
@@ -303,8 +422,10 @@ async fn teams_e2e__export_csv_excludes_other_teams() {
     // Admin's CSV contains all three.
     let admin = client(&d, "admin_cs", Role::Admin, None).await;
     let abody = get_text(&admin, format!("{base}/api/spend/export.csv?since_minutes=60")).await;
-    assert!(abody.contains("agentA") && abody.contains("agentB") && abody.contains("agentN"),
-        "admin's CSV must contain every team incl. unassigned");
+    assert!(
+        abody.contains("agentA") && abody.contains("agentB") && abody.contains("agentN"),
+        "admin's CSV must contain every team incl. unassigned"
+    );
     d.shutdown().await;
 }
 
@@ -317,12 +438,14 @@ async fn teams_e2e__null_team_visible_only_to_admin() {
     let base = d.base_url();
     let viewer = client(&d, "a_viewer_null", Role::Viewer, Some(a)).await;
     let v = get_json(&viewer, format!("{base}/api/spend/per_agent?since_minutes=60")).await;
-    let agents: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
+    let agents: Vec<&str> =
+        v["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
     assert!(!agents.contains(&"agentN"), "non-admin must NEVER see the unassigned (NULL-team) row");
 
     let admin = client(&d, "admin_null", Role::Admin, None).await;
     let va = get_json(&admin, format!("{base}/api/spend/per_agent?since_minutes=60")).await;
-    let aagents: Vec<&str> = va["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
+    let aagents: Vec<&str> =
+        va["rows"].as_array().unwrap().iter().map(|r| r["agent_id"].as_str().unwrap()).collect();
     assert!(aagents.contains(&"agentN"), "admin MUST see the unassigned row");
     d.shutdown().await;
 }
@@ -364,8 +487,12 @@ async fn teams_e2e__ws_stream_excludes_other_teams() {
     // Give the upgrade a beat, then broadcast a team-B event followed by a
     // team-A event. The member must receive ONLY the team-A event.
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    d.state.events.send(spendwall_panel::PanelEvent::SpendObserved { agent_id: "wsB".into(), cost_cents: 999 });
-    d.state.events.send(spendwall_panel::PanelEvent::SpendObserved { agent_id: "wsA".into(), cost_cents: 111 });
+    d.state
+        .events
+        .send(spendwall_panel::PanelEvent::SpendObserved { agent_id: "wsB".into(), cost_cents: 999 });
+    d.state
+        .events
+        .send(spendwall_panel::PanelEvent::SpendObserved { agent_id: "wsA".into(), cost_cents: 111 });
 
     // Read the first delivered SpendObserved; it must be wsA (wsB was filtered).
     let mut seen_a = false;
@@ -382,9 +509,9 @@ async fn teams_e2e__ws_stream_excludes_other_teams() {
                     }
                 }
             }
-            Ok(Some(Ok(_))) => {}      // heartbeat / other frame
+            Ok(Some(Ok(_))) => {} // heartbeat / other frame
             Ok(Some(Err(_))) | Ok(None) => break,
-            Err(_) => {}               // read timeout — keep polling until deadline
+            Err(_) => {} // read timeout — keep polling until deadline
         }
     }
     assert!(seen_a, "member must receive their own team's WS event");

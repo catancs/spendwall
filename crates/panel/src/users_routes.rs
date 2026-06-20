@@ -63,9 +63,7 @@ pub async fn set_role(
         "admin" => Role::Admin,
         "member" => Role::Member,
         "viewer" => Role::Viewer,
-        _ => {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_role" }))).into_response()
-        }
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_role" }))).into_response(),
     };
 
     // Last-admin guard: if this call would move the only remaining admin off the
@@ -90,8 +88,9 @@ pub async fn set_role(
     }
 
     match s.users.set_role(&username, new_role).await {
-        Ok(true) => (StatusCode::OK, Json(json!({ "username": username, "role": new_role.as_str() })))
-            .into_response(),
+        Ok(true) => {
+            (StatusCode::OK, Json(json!({ "username": username, "role": new_role.as_str() }))).into_response()
+        }
         // set_role returns false only when no row matched — the user vanished
         // between the list above and here (rare race); treat as 404.
         Ok(false) => (StatusCode::NOT_FOUND, Json(json!({ "error": "no_such_user" }))).into_response(),

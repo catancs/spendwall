@@ -64,23 +64,21 @@ impl TeamStore {
     /// Create a team. Duplicate (case-insensitive) name is a typed client error.
     pub async fn create_team(&self, name: &str) -> Result<Team, TeamCreateError> {
         let now = Utc::now();
-        let id = sqlx::query(
-            "INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)",
-        )
-        .bind(name)
-        .bind(now.to_rfc3339())
-        .bind(now.to_rfc3339())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| {
-            if let sqlx::Error::Database(ref db) = e {
-                if db.is_unique_violation() {
-                    return TeamCreateError::DuplicateName;
+        let id = sqlx::query("INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)")
+            .bind(name)
+            .bind(now.to_rfc3339())
+            .bind(now.to_rfc3339())
+            .execute(&self.pool)
+            .await
+            .map_err(|e| {
+                if let sqlx::Error::Database(ref db) = e {
+                    if db.is_unique_violation() {
+                        return TeamCreateError::DuplicateName;
+                    }
                 }
-            }
-            TeamCreateError::Other(e.into())
-        })?
-        .last_insert_rowid();
+                TeamCreateError::Other(e.into())
+            })?
+            .last_insert_rowid();
         Ok(Team { id, name: name.to_string(), created_at: now, updated_at: now })
     }
 
@@ -170,10 +168,7 @@ impl TeamStore {
     /// caller is responsible for having created the teams its claims map to).
     pub async fn set_memberships(&self, user_id: i64, team_ids: &[i64]) -> anyhow::Result<()> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM team_members WHERE user_id = ?")
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query("DELETE FROM team_members WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
         for &team_id in team_ids {
             // INSERT … SELECT guards the team FK: a team id that does not exist
             // inserts zero rows rather than erroring the whole transaction.
@@ -224,9 +219,7 @@ impl TeamStore {
     /// without a per-event query (§5.3).
     pub async fn agent_assignments(&self) -> anyhow::Result<std::collections::HashMap<String, i64>> {
         let rows: Vec<(String, i64)> =
-            sqlx::query_as("SELECT agent_id, team_id FROM agent_assignments")
-                .fetch_all(&self.pool)
-                .await?;
+            sqlx::query_as("SELECT agent_id, team_id FROM agent_assignments").fetch_all(&self.pool).await?;
         Ok(rows.into_iter().collect())
     }
 }

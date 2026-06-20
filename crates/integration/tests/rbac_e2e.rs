@@ -24,10 +24,7 @@ async fn client_for_role(d: &TestDaemon, username: &str, role: Role) -> reqwest:
     let sess = d.state.sessions.create(user.id).await.unwrap();
     let signed = spendwall_auth::cookie::sign(&sess.id, &d.state.session_secret);
     let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(
-        reqwest::header::COOKIE,
-        format!("spendwall_session={signed}").parse().unwrap(),
-    );
+    headers.insert(reqwest::header::COOKIE, format!("spendwall_session={signed}").parse().unwrap());
     reqwest::Client::builder().default_headers(headers).build().unwrap()
 }
 
@@ -61,11 +58,7 @@ fn admin_only_mutations() -> Vec<Mutation> {
             path: "/api/kill_switch",
             body: serde_json::json!({ "scope": "global", "on": true, "reason": "test" }),
         },
-        Mutation {
-            method: M::Put,
-            path: "/api/config/alerts",
-            body: serde_json::json!({}),
-        },
+        Mutation { method: M::Put, path: "/api/config/alerts", body: serde_json::json!({}) },
         Mutation { method: M::Post, path: "/api/alerts/test", body: serde_json::json!({}) },
     ]
 }
@@ -82,26 +75,10 @@ fn member_mutations() -> Vec<Mutation> {
                 "action": "block"
             }),
         },
-        Mutation {
-            method: M::Delete,
-            path: "/api/caps/rbac_test_cap",
-            body: serde_json::json!({}),
-        },
-        Mutation {
-            method: M::Post,
-            path: "/api/keys",
-            body: serde_json::json!({ "id": "rbac_test_key" }),
-        },
-        Mutation {
-            method: M::Delete,
-            path: "/api/keys/rbac_test_key",
-            body: serde_json::json!({}),
-        },
-        Mutation {
-            method: M::Put,
-            path: "/api/labels",
-            body: serde_json::json!({ "openai": "OpenAI" }),
-        },
+        Mutation { method: M::Delete, path: "/api/caps/rbac_test_cap", body: serde_json::json!({}) },
+        Mutation { method: M::Post, path: "/api/keys", body: serde_json::json!({ "id": "rbac_test_key" }) },
+        Mutation { method: M::Delete, path: "/api/keys/rbac_test_key", body: serde_json::json!({}) },
+        Mutation { method: M::Put, path: "/api/labels", body: serde_json::json!({ "openai": "OpenAI" }) },
     ]
 }
 

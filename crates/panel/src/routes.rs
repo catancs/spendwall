@@ -65,11 +65,7 @@ pub async fn per_app(
     Json(json!({ "rows": rows }))
 }
 
-pub async fn series(
-    State(s): State<AppState>,
-    user: SessionExt,
-    Query(q): Query<SinceQuery>,
-) -> Json<Value> {
+pub async fn series(State(s): State<AppState>, user: SessionExt, Query(q): Query<SinceQuery>) -> Json<Value> {
     let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let rows = s.audit.period_series(since_from(&q), &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
@@ -102,11 +98,7 @@ pub async fn by_provider(
 /// `GET /api/spend/by_key` — successful spend grouped by virtual-key id, top N.
 /// Attribution is read from `tags.key_id` (no dedicated column exists); rows
 /// without that tag fold into `"(unattributed)"`. See `AuditQuery::per_key`.
-pub async fn by_key(
-    State(s): State<AppState>,
-    user: SessionExt,
-    Query(q): Query<SinceQuery>,
-) -> Json<Value> {
+pub async fn by_key(State(s): State<AppState>, user: SessionExt, Query(q): Query<SinceQuery>) -> Json<Value> {
     let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
     let rows = s.audit.per_key(since_from(&q), limit, &scope).await.unwrap_or_default();
@@ -634,11 +626,7 @@ pub async fn get_gateway(State(s): State<AppState>) -> Json<Value> {
             members: p
                 .members
                 .into_iter()
-                .map(|m| MemberStatusView {
-                    base_url: m.base_url,
-                    weight: m.weight,
-                    state: m.state,
-                })
+                .map(|m| MemberStatusView { base_url: m.base_url, weight: m.weight, state: m.state })
                 .collect(),
         })
         .collect();
@@ -704,10 +692,7 @@ pub async fn put_gateway(State(s): State<AppState>, Json(body): Json<Value>) -> 
 /// Serialize a validated `GatewayConfig` to TOML and write it with 0600 perms
 /// (owner read/write only), mirroring the side-file secrecy of the other config
 /// writers. On Unix the mode is set after the write.
-fn write_gateway_toml(
-    path: &std::path::Path,
-    cfg: &spendwall_gateway::GatewayConfig,
-) -> std::io::Result<()> {
+fn write_gateway_toml(path: &std::path::Path, cfg: &spendwall_gateway::GatewayConfig) -> std::io::Result<()> {
     let rendered =
         toml::to_string(cfg).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     std::fs::write(path, rendered.as_bytes())?;

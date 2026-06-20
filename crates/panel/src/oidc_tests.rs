@@ -8,8 +8,7 @@
 //!   * group→role mapping correctness (incl. highest-role-wins + no-group).
 
 use crate::oidc::{
-    map_groups_to_role, map_groups_to_team_names, provision_oidc_user, validate_id_token,
-    GroupsClaims,
+    map_groups_to_role, map_groups_to_team_names, provision_oidc_user, validate_id_token, GroupsClaims,
 };
 use chrono::{Duration, Utc};
 use openidconnect::core::{
@@ -17,8 +16,8 @@ use openidconnect::core::{
     CoreRsaPrivateSigningKey,
 };
 use openidconnect::{
-    AccessToken, Audience, EndUserEmail, IdToken, IdTokenClaims, IdTokenVerifier, IssuerUrl,
-    JsonWebKeyId, Nonce, PrivateSigningKey, StandardClaims, SubjectIdentifier,
+    AccessToken, Audience, EndUserEmail, IdToken, IdTokenClaims, IdTokenVerifier, IssuerUrl, JsonWebKeyId,
+    Nonce, PrivateSigningKey, StandardClaims, SubjectIdentifier,
 };
 use spendwall_auth::{Role, UserStore};
 use spendwall_config::OidcCfg;
@@ -130,8 +129,7 @@ fn id_token_bad_signature_rejected() {
 #[test]
 fn id_token_bad_nonce_rejected() {
     let issued_nonce = Nonce::new_random();
-    let tok =
-        mint_id_token(ISSUER, CLIENT_ID, "a@example.com", vec![], &issued_nonce, 300, &signing_key());
+    let tok = mint_id_token(ISSUER, CLIENT_ID, "a@example.com", vec![], &issued_nonce, 300, &signing_key());
     // Verify with a DIFFERENT nonce than was embedded.
     let expected_nonce = Nonce::new_random();
     assert!(
@@ -201,9 +199,8 @@ async fn user_store() -> UserStore {
 #[tokio::test]
 async fn jit_provisioning_creates_external_user_with_mapped_role() {
     let users = user_store().await;
-    let p = provision_oidc_user(&users, "bob@example.com", Role::Member, vec!["research".into()])
-        .await
-        .unwrap();
+    let p =
+        provision_oidc_user(&users, "bob@example.com", Role::Member, vec!["research".into()]).await.unwrap();
     assert_eq!(p.user.username, "bob@example.com");
     assert_eq!(p.user.role, Role::Member);
     assert!(p.user.external, "JIT users must be flagged external (passwordless)");
@@ -227,8 +224,7 @@ async fn reconciliation_updates_role_on_relogin() {
     let id1 = first.user.id;
 
     // Re-login with new claims promoting to admin (IdP is source of truth).
-    let second =
-        provision_oidc_user(&users, "carol@example.com", Role::Admin, vec![]).await.unwrap();
+    let second = provision_oidc_user(&users, "carol@example.com", Role::Admin, vec![]).await.unwrap();
     assert_eq!(second.user.role, Role::Admin, "role must be reconciled from current claims");
     assert_eq!(second.user.id, id1, "re-login must reuse the same user row, not create a new one");
 
@@ -261,13 +257,9 @@ async fn sso_team_assignment_resolves_known_names_and_skips_unknown() {
     let u = provision_oidc_user(&users, "eve@example.com", Role::Member, vec![]).await.unwrap();
 
     // "research" exists → resolved; "ghost" doesn't → skipped (fail-closed).
-    crate::oidc::assign_teams_from_groups(
-        &teams,
-        u.user.id,
-        &["research".to_string(), "ghost".to_string()],
-    )
-    .await
-    .unwrap();
+    crate::oidc::assign_teams_from_groups(&teams, u.user.id, &["research".to_string(), "ghost".to_string()])
+        .await
+        .unwrap();
     assert_eq!(teams.team_ids_for(u.user.id).await.unwrap(), vec![research.id]);
 
     // Replace-semantics: re-running with an empty set (IdP authoritative for a
