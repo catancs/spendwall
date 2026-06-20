@@ -573,3 +573,31 @@ export async function unassignAgent(agentId: string): Promise<void> {
   });
   if (!r.ok) throw new Error(`unassign failed: ${r.status}`);
 }
+
+// ── Users (Tier 2, admin only) ────────────────────────────────────────────────
+
+export type UserRole = "admin" | "member" | "viewer";
+
+export interface UserRow {
+  username: string;
+  role: UserRole;
+  /** True for users provisioned by an external IdP (OIDC) — no password. */
+  external: boolean;
+}
+
+export async function fetchUsers(): Promise<UserRow[]> {
+  return fetchRows<UserRow>("/api/users");
+}
+
+export async function setUserRole(username: string, role: UserRole): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/users/${encodeURIComponent(username)}/role`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ role }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail || j.error).catch(() => r.statusText);
+    throw new Error(detail || `set role failed: ${r.status}`);
+  }
+}

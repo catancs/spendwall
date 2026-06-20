@@ -12,6 +12,7 @@ pub mod routes;
 pub mod server;
 pub mod state;
 pub mod teams_routes;
+pub mod users_routes;
 pub mod ws;
 
 pub use auth::CsrfStore;

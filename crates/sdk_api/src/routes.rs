@@ -659,6 +659,11 @@ async fn about() -> Json<serde_json::Value> {
 struct UserBody {
     username: String,
     password: String,
+    /// Optional global RBAC role. Omitted ⇒ `admin` (back-compat: pre-Tier-2
+    /// every UDS-created user was a full admin). An unknown string fails closed
+    /// to `viewer` via `Role::parse` (least privilege).
+    #[serde(default)]
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -667,14 +672,11 @@ struct PasswordBody {
 }
 
 async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): Json<UserBody>) -> Response {
-    // TODO(tier2): role-gate this to admin callers. The UDS surface authenticates
-    // by bearer/virtual key (`auth_check`), not a session cookie, so there is NO
-    // human identity here and no `ResolvedSessionUser`/role to check against — a
-    // `KeyRecord` carries scope/budget but no `users.role` association (verified:
-    // crates/auth/src/keys.rs has no role field). Gating UDS user/session mgmt by
-    // role would require modeling an admin-associated key, which Phase 1 does not
-    // build. For now these stay bearer-gated only (unchanged from M2): possession
-    // of a valid UDS key is the authorization. See spec §9 scope item 6.
+    // This UDS surface authenticates by bearer/virtual key (`auth_check`), not a
+    // session cookie, so there is NO human identity here and no
+    // `ResolvedSessionUser`/role to gate against — possession of a valid UDS key
+    // is the authorization. The role of the user being CREATED is now caller-
+    // controlled via the optional `role` body field (see below).
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
@@ -682,10 +684,12 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
         return (StatusCode::BAD_REQUEST, format!("password must be >= {} chars", s.min_password_len))
             .into_response();
     }
-    // Default new users to `admin` to preserve the pre-RBAC "every user is a full
-    // admin" posture for this bearer-gated path (Tier 2 §4 / §5.1). A future role
-    // arg on the request body can override this once UDS gains a role concept.
-    match s.users.create(&b.username, &b.password, spendwall_auth::Role::Admin).await {
+    // Resolve the requested role. Omitted ⇒ `admin` to preserve the pre-RBAC
+    // "every user is a full admin" posture for this bearer-gated path (back-
+    // compat). A supplied string round-trips through `Role::parse`, which fails
+    // closed to `viewer` on an unknown value (least privilege).
+    let role = b.role.as_deref().map(spendwall_auth::Role::parse).unwrap_or(spendwall_auth::Role::Admin);
+    match s.users.create(&b.username, &b.password, role).await {
         Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username})))
             .into_response(),
         Err(CreateError::DuplicateUsername) => {

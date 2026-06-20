@@ -52,6 +52,9 @@ pub fn build_router(state: AppState) -> Router {
             get(crate::teams_routes::list_assignments).post(crate::teams_routes::assign_agent),
         )
         .route("/api/agent_assignments/{agent_id}", delete(crate::teams_routes::unassign_agent))
+        // Tier 2: admin user role-management surface (closes the RBAC admin gap).
+        .route("/api/users", get(crate::users_routes::list_users))
+        .route("/api/users/{username}/role", post(crate::users_routes::set_role))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))
