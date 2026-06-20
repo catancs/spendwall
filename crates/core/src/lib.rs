@@ -8,6 +8,8 @@ pub mod ids;
 pub mod peer;
 pub mod redaction;
 pub mod scope;
+#[cfg(windows)]
+pub mod winsec;
 
 pub use decision::{
     crosses_approaching, Action, Outcome, PolicyDecision, Source, APPROACHING_THRESHOLD_DENOM,

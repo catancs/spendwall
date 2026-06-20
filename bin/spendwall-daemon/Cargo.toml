@@ -67,6 +67,13 @@ opentelemetry               = { workspace = true }
 opentelemetry_sdk           = { workspace = true }
 opentelemetry-otlp          = { workspace = true }
 
+# Windows-only: singleton named mutex + process liveness (windows-sys, pid.rs)
+# and Service Control Manager integration (windows-service, service.rs).
+# cfg(windows)-gated so Unix prebuilds never pull either (packaging invariant).
+[target.'cfg(windows)'.dependencies]
+windows-sys     = { workspace = true }
+windows-service = { workspace = true }
+
 [dev-dependencies]
 tempfile     = { workspace = true }
 chrono       = { workspace = true }

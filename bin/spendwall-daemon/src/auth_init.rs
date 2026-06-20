@@ -37,8 +37,11 @@ pub fn default_auth_toml(token: &str) -> String {
     )
 }
 
-/// Write `content` to `path` and `chmod` to `mode`. POSIX-only (mode is a
-/// no-op on non-unix; we still write the file).
+/// Write `content` to `path` and restrict it to the owner only. On Unix this
+/// `chmod`s to `mode` (0600 for these secret files); on Windows it applies a
+/// DACL granting Full Access to only the current user — the same owner-only
+/// intent. These files hold bearer/session/bootstrap secrets, so a failure to
+/// lock them down is a hard error, not a no-op.
 pub fn write_with_mode(path: &Path, content: &str, mode: u32) -> io::Result<()> {
     std::fs::write(path, content)?;
     #[cfg(unix)]
@@ -46,9 +49,10 @@ pub fn write_with_mode(path: &Path, content: &str, mode: u32) -> io::Result<()> 
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = mode;
+        let _ = mode; // no mode bits on Windows; the ACL is the equivalent.
+        spendwall_core::winsec::restrict_file_to_current_user(path)?;
     }
     Ok(())
 }

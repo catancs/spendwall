@@ -16,12 +16,22 @@ async-trait  = { workspace = true }
 rmcp         = { workspace = true, features = ["transport-sse-server"] }
 tokio-util   = { workspace = true }
 schemars     = "0.8"
-hyperlocal   = { workspace = true, features = ["client"] }
 hyper        = { workspace = true, features = ["client", "http1"] }
 hyper-util   = { workspace = true, features = ["client", "client-legacy", "http1"] }
 http         = { workspace = true }
 http-body-util = { workspace = true }
 bytes        = { workspace = true }
+
+# Unix-only: hyperlocal is the UDS hyper connector; it references
+# `tokio::net::UnixStream` unconditionally and does not build on Windows.
+[target.'cfg(unix)'.dependencies]
+hyperlocal   = { workspace = true, features = ["client"] }
+
+# Windows-only: the named-pipe hyper connector needs `tower::Service` plus
+# hyper-util's Tokio executor/IO glue. cfg(windows)-gated; Unix unaffected.
+[target.'cfg(windows)'.dependencies]
+tower        = { workspace = true }
+hyper-util   = { workspace = true, features = ["tokio"] }
 
 [dev-dependencies]
 tempfile     = { workspace = true }

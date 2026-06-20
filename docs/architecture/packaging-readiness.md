@@ -70,6 +70,44 @@ whole point. So the packaging answer is **"hide the daemon," not "remove it."**
   this is buildable and testable locally via `npm pack` / editable installs
   *before* any publish.
 
+## Windows support (M3 SP5 — compile-level; runtime verification deferred to CI)
+
+The transport layer is now platform-neutral, so the workspace compiles for
+`x86_64-pc-windows-msvc`. Invariants for anyone touching the Windows path:
+
+- **Local IPC is a named pipe on Windows.** `\\.\pipe\spendwall` (the frozen
+  contract with the SDK/packaging layer), secured to the current-user SID via a
+  DACL — the equivalent of the `0600` Unix-domain socket. The daemon binds it
+  (`sdk_api::serve_uds`); the CLI opens it as a file; the MCP client dials it via
+  a small `tower::Service` connector. Peer identification uses
+  `GetNamedPipeClientProcessId` + `QueryFullProcessImageNameW`.
+- **Singleton is a per-config-dir named mutex** (`pid.rs`): existence ⇒ a live
+  daemon; the kernel destroys it on the last handle close (crash included), so it
+  can never go stale — the Windows analogue of the Unix `flock`.
+- **Secrets get an owner-only DACL** (`core::winsec::restrict_file_to_current_user`)
+  wherever Unix does `chmod 0600` (auth.toml, session/bootstrap secrets,
+  gateway.toml). Hard error on failure, not a no-op.
+- **SCM service**: `SERVICE_CONTROL_STOP/SHUTDOWN` → the existing `ShutdownToken`
+  (`service.rs`); console Ctrl-C still works for non-service runs. *Service
+  install/registration CLI is deferred* (needs an Administrator Windows host to
+  validate; register out-of-band with `sc create`).
+- **Data dir stays `~/.spendwall`** on all platforms. `shellexpand::tilde`
+  resolves `~` via `dirs::home_dir()`, which on Windows is `%USERPROFILE%`
+  (independent of `$HOME`) → `%USERPROFILE%\.spendwall`. We deliberately did NOT
+  special-case `%APPDATA%` — one default, cross-platform.
+- **cfg-gating is mandatory.** `windows-sys` / `windows-service` are pulled ONLY
+  via `[target.'cfg(windows)'.dependencies]`; `hyperlocal` (Unix-only) is
+  `cfg(unix)`. Unix prebuilds must pull none of these — same invariant as the
+  existing `libc` scoping. Do not promote any of them to an unconditional dep.
+
+**Local gate vs CI.** The MSVC *linker* is unavailable on the macOS dev host, so
+the local gate is `cargo check`, not `build`/`run`:
+`PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo xwin check --target x86_64-pc-windows-msvc --workspace`
+(cargo-xwin + LLVM; passes with 0 errors/0 warnings). **CI MUST do the real
+Windows build + run on a `windows-msvc` runner** — nothing here is runtime-verified
+on Windows. Re-add `x86_64-pc-windows-msvc` to `workspace.metadata.dist.targets`
+only after that CI verification exists.
+
 ## Reviewer checklist
 
 When reviewing any sub-project, ask: does this change add an **interactive-only

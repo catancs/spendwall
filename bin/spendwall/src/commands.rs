@@ -916,10 +916,7 @@ fn uds_request(
     body: Option<&str>,
 ) -> anyhow::Result<(u16, String)> {
     use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
-    let mut stream = UnixStream::connect(sock_path)?;
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let mut stream = connect_local(sock_path)?;
     let body = body.unwrap_or("");
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
@@ -932,6 +929,29 @@ fn uds_request(
     let status = raw.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
     let body_start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
     Ok((status, raw[body_start..].to_string()))
+}
+
+/// Connect to the daemon's local IPC endpoint. On Unix this is the Unix-domain
+/// socket at `sock_path` (with 5s read/write timeouts). On Windows `sock_path`
+/// is the named pipe (e.g. `\\.\pipe\spendwall`), opened as a bidirectional
+/// file handle — a byte-mode named pipe behaves like a regular file for I/O.
+/// Both return a blocking `Read + Write` stream, so the request/response code
+/// in `uds_request` is platform-neutral.
+#[cfg(unix)]
+fn connect_local(sock_path: &std::path::Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use std::os::unix::net::UnixStream;
+    let stream = UnixStream::connect(sock_path)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    Ok(stream)
+}
+
+#[cfg(windows)]
+fn connect_local(sock_path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    // The daemon always keeps a server instance waiting, so a direct open
+    // succeeds. The server half-closes after the response (`Connection: close`),
+    // so the subsequent `read_to_string` terminates without an explicit timeout.
+    std::fs::OpenOptions::new().read(true).write(true).open(sock_path)
 }
 
 /// Read the first bearer token from `<dir>/auth.toml`.
@@ -971,12 +991,22 @@ fn sock_path(dir: &std::path::Path) -> std::path::PathBuf {
         None
     };
     let raw = configured.unwrap_or_else(|| "spendwall.sock".into());
-    let expanded = shellexpand::tilde(&raw).into_owned();
-    let candidate = std::path::Path::new(&expanded);
-    if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        dir.join(candidate)
+    #[cfg(windows)]
+    {
+        // Windows: the daemon binds a named pipe, not a filesystem socket.
+        // Resolve the same pipe name it uses (verbatim for a `\\.\pipe\…` name,
+        // else a per-dir synthetic pipe) so the CLI dials the right endpoint.
+        std::path::PathBuf::from(spendwall_core::winsec::pipe_name_for(&raw, dir))
+    }
+    #[cfg(unix)]
+    {
+        let expanded = shellexpand::tilde(&raw).into_owned();
+        let candidate = std::path::Path::new(&expanded);
+        if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            dir.join(candidate)
+        }
     }
 }
 

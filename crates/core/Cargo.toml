@@ -11,3 +11,8 @@ serde_json = { workspace = true }
 thiserror  = { workspace = true }
 chrono     = { workspace = true }
 uuid       = { workspace = true }
+
+# Windows-only: current-user security descriptor for the named-pipe IPC and the
+# 0600-equivalent file ACLs (winsec.rs). cfg(windows)-gated so Unix never pulls it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

@@ -37,12 +37,21 @@ hex             = { workspace = true }
 bytes           = { workspace = true }
 libc            = { workspace = true }
 
+# Windows-only: GetNamedPipeClientProcessId + QueryFullProcessImageNameW for
+# peer-process capture over the named pipe. cfg(windows)-gated; Unix unaffected.
+[target.'cfg(windows)'.dependencies]
+windows-sys     = { workspace = true }
+
 [dev-dependencies]
 tempfile        = { workspace = true }
 sqlx            = { workspace = true }
 reqwest         = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-hyperlocal      = { workspace = true, features = ["client"] }
 http-body-util  = { workspace = true }
 tower           = { workspace = true, features = ["util"] }
 hyper-util      = { workspace = true, features = ["client", "client-legacy", "http1"] }
 hyper           = { workspace = true, features = ["client", "http1"] }
+
+# Unix-only: hyperlocal (UDS hyper client) backs the uds_tests; those exercise
+# the Unix-socket transport and do not run on Windows.
+[target.'cfg(unix)'.dev-dependencies]
+hyperlocal      = { workspace = true, features = ["client"] }
