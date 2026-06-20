@@ -19,7 +19,15 @@ uuid        = { workspace = true }
 anyhow      = { workspace = true }
 async-trait = { workspace = true }
 reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Content-free operational metrics facade. The audit writer is the single
+# choke point every spend event flows through (proxy + sdk_api), so it is
+# where we emit Prometheus metrics. Recording is a no-op until a global
+# recorder is installed by the daemon — see `bin/spendwall-daemon`.
+metrics     = { workspace = true }
 
 [dev-dependencies]
 tempfile   = { workspace = true }
 wiremock   = { workspace = true }
+# Local (non-global) Prometheus recorder so the metrics test can render and
+# assert without installing a process-wide recorder that would race other tests.
+metrics-exporter-prometheus = { workspace = true }

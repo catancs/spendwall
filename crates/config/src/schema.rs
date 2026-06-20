@@ -111,6 +111,11 @@ pub struct Listeners {
     pub sdk_uds: SdkUdsCfg,
     pub mcp_stdio: McpStdioCfg,
     pub mcp_http: McpHttpCfg,
+    /// Prometheus `/metrics` exporter. Disabled by default; serde-defaulted so
+    /// existing config.toml files without a `[listeners.metrics]` block keep
+    /// loading unchanged and end up with the exporter off.
+    #[serde(default)]
+    pub metrics: MetricsCfg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +183,31 @@ pub struct McpHttpCfg {
     pub enabled: bool,
     pub bind: String,
     pub port: u16,
+}
+
+/// Prometheus `/metrics` exporter listener. Content-free operational metrics
+/// only (counts/tokens/cost/latency). Mirrors `McpHttpCfg`'s `{enabled, bind,
+/// port}` shape.
+///
+/// SECURITY: a Prometheus scrape endpoint cannot authenticate the scraper, so
+/// the default bind is loopback (`127.0.0.1`). Exposing it on a non-loopback
+/// address publishes operational metrics to anyone who can reach the port; the
+/// daemon wiring warns when `bind` is non-loopback (mirroring the `mcp_http`
+/// warning). Front it with an authenticating reverse proxy if you must expose
+/// it off-host.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MetricsCfg {
+    pub enabled: bool,
+    pub bind: String,
+    pub port: u16,
+}
+
+impl Default for MetricsCfg {
+    fn default() -> Self {
+        // Off by default; loopback bind; 9090 is the conventional Prometheus
+        // port. `enabled = false` means the port is never bound regardless.
+        Self { enabled: false, bind: "127.0.0.1".into(), port: 9090 }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -249,6 +279,7 @@ impl Default for Config {
                 sdk_uds: SdkUdsCfg { path: "spendwall.sock".into(), mode: "0600".into() },
                 mcp_stdio: McpStdioCfg { enabled: true },
                 mcp_http: McpHttpCfg { enabled: false, bind: "127.0.0.1".into(), port: 4749 },
+                metrics: MetricsCfg::default(),
             },
             providers: Providers {
                 openai: ProviderCfg {
@@ -311,6 +342,13 @@ impl Config {
         // Pinned by `config_rejects_mcp_http_zero_port_when_enabled`.
         if self.listeners.mcp_http.enabled && self.listeners.mcp_http.port == 0 {
             return Err(ConfigError::Invalid("mcp_http.port == 0 (with enabled = true)".into()));
+        }
+        // metrics.port is only validated when the exporter is enabled — a
+        // disabled listener never binds, so its port value is irrelevant.
+        // Mirrors the mcp_http rule above. Pinned by
+        // `config_rejects_metrics_zero_port_when_enabled`.
+        if self.listeners.metrics.enabled && self.listeners.metrics.port == 0 {
+            return Err(ConfigError::Invalid("metrics.port == 0 (with enabled = true)".into()));
         }
         for cidr in &self.listeners.panel.trusted_proxies {
             if cidr.parse::<ipnet::IpNet>().is_err() {

@@ -133,6 +133,107 @@ fn config_rejects_mcp_http_zero_port_when_enabled() {
 }
 
 #[test]
+fn config_metrics_listener_defaults_off_loopback_9090() {
+    let c = Config::default();
+    assert!(!c.listeners.metrics.enabled);
+    assert_eq!(c.listeners.metrics.bind, "127.0.0.1");
+    assert_eq!(c.listeners.metrics.port, 9090);
+}
+
+#[test]
+fn config_omitting_metrics_block_defaults_to_off() {
+    // A config.toml without a [listeners.metrics] block must still parse (the
+    // field is serde-defaulted) and end up with the exporter disabled. This is
+    // the backward-compat guarantee for existing on-disk configs.
+    let toml_str = r#"
+[daemon]
+data_dir = "~/.spendwall"
+log_level = "info"
+
+[listeners.panel]
+port = 4747
+bind = "127.0.0.1"
+auth_mode = "auto"
+csrf_ttl_secs = 3600
+
+[listeners.proxy]
+port = 4748
+bind = "127.0.0.1"
+
+[listeners.sdk_uds]
+path = "~/.spendwall/spendwall.sock"
+mode = "0600"
+
+[listeners.mcp_stdio]
+enabled = true
+
+[listeners.mcp_http]
+enabled = false
+port = 4749
+bind = "127.0.0.1"
+
+[providers.openai]
+upstream_base = "https://api.openai.com"
+estimated_output_tokens_default = 512
+
+[providers.anthropic]
+upstream_base = "https://api.anthropic.com"
+estimated_output_tokens_default = 1024
+
+[providers.stripe]
+api_base = "https://api.stripe.com"
+webhook_path = "/webhooks/stripe"
+
+[fail_open]
+proxy_on_policy_unavailable = true
+proxy_on_audit_unavailable = true
+sdk_on_daemon_unavailable = true
+mcp_on_policy_unavailable = false
+stripe_webhook_on_policy_unavailable = false
+
+[reconciliation]
+interval_secs = 30
+estimate_drift_alert_pct = 15
+
+[retention]
+spend_events_keep_days = 365
+"#;
+    let c: Config = toml::from_str(toml_str).unwrap();
+    assert!(!c.listeners.metrics.enabled);
+    assert_eq!(c.listeners.metrics.port, 9090);
+}
+
+#[test]
+fn config_metrics_listener_round_trips_through_toml() {
+    // Explicit [listeners.metrics] block parses, and a Config serializes back
+    // to a form that re-parses identically (round-trip).
+    let mut c = Config::default();
+    c.listeners.metrics = MetricsCfg { enabled: true, bind: "0.0.0.0".into(), port: 9464 };
+
+    let serialized = toml::to_string(&c).unwrap();
+    let reparsed: Config = toml::from_str(&serialized).unwrap();
+    assert_eq!(reparsed.listeners.metrics, c.listeners.metrics);
+    assert!(reparsed.listeners.metrics.enabled);
+    assert_eq!(reparsed.listeners.metrics.bind, "0.0.0.0");
+    assert_eq!(reparsed.listeners.metrics.port, 9464);
+}
+
+#[test]
+fn config_rejects_metrics_zero_port_when_enabled() {
+    // metrics port validation is gated on `enabled`, mirroring mcp_http: a
+    // disabled listener with port 0 is fine (never binds), but an enabled
+    // listener with port 0 would silently bind a random port at runtime.
+    let mut c = Config::default();
+    c.listeners.metrics.enabled = true;
+    c.listeners.metrics.port = 0;
+    assert!(c.validate().is_err());
+
+    // Sanity: same zero port with enabled = false is allowed.
+    c.listeners.metrics.enabled = false;
+    assert!(c.validate().is_ok());
+}
+
+#[test]
 fn auth_cfg_defaults() {
     let c = Config::default();
     assert_eq!(c.auth.min_password_len, 12);

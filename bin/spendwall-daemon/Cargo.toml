@@ -49,6 +49,12 @@ rand         = { workspace = true }
 data-encoding = { workspace = true }
 toml_edit     = { workspace = true }
 notify-debouncer-full = { workspace = true }
+# Prometheus exporter: installs the global recorder + renders the text
+# exposition for the optional `/metrics` listener. The `metrics` recording
+# facade itself lives in spendwall-audit (the choke point); the daemon only
+# owns the exporter/serve side.
+metrics                     = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
 
 [dev-dependencies]
 tempfile     = { workspace = true }

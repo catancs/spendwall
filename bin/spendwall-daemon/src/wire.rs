@@ -58,6 +58,10 @@ async fn run_until(
     };
     cfg.apply_env_overrides();
     cfg.validate().context("config validation after env overrides")?;
+    // Install the Prometheus recorder before anything records metrics (the audit
+    // writer below emits into it). `.ok()`: a re-install in-process (test re-runs)
+    // errors benignly; metrics recorded before install are silent no-ops.
+    let metrics_handle = crate::metrics_endpoint::install_recorder().ok();
     if let Some(p) = panel_port_override {
         // Tests run with port 0 (OS picks); also override proxy port so two
         // tests in parallel never collide on 4748, and force the UDS into
@@ -490,6 +494,28 @@ async fn run_until(
             }
         });
         tracing::info!("mcp_http (SSE) listening on {mcp_bind}");
+    }
+
+    // ---- optional Prometheus /metrics listener -------------------------------
+    // Default off, loopback. SECURITY: Prometheus scrape can't authenticate, so
+    // a non-loopback bind exposes the (content-free) metrics unauthenticated.
+    if cfg.listeners.metrics.enabled {
+        if let Some(handle) = metrics_handle.clone() {
+            let metrics_bind: SocketAddr =
+                format!("{}:{}", cfg.listeners.metrics.bind, cfg.listeners.metrics.port).parse()?;
+            if !metrics_bind.ip().is_loopback() {
+                tracing::warn!(
+                    "metrics bound to non-loopback {metrics_bind}: the Prometheus /metrics scrape is \
+                     UNAUTHENTICATED — front it with an authenticating reverse proxy or bind to loopback"
+                );
+            }
+            tokio::spawn(async move {
+                if let Err(e) = crate::metrics_endpoint::serve(metrics_bind, handle).await {
+                    tracing::error!("metrics server exited: {e}");
+                }
+            });
+            tracing::info!("metrics (prometheus) listening on {metrics_bind}");
+        }
     }
 
     // ---- daemon.json status file --------------------------------------------

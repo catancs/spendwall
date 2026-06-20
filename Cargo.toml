@@ -72,6 +72,11 @@ ipnet          = "2"
 tracing                  = "0.1"
 tracing-subscriber       = { version = "0.3", features = ["env-filter", "json"] }
 tracing-panic            = "0.1"
+# Prometheus metrics: `metrics` is the recording facade (used in the audit
+# writer); `metrics-exporter-prometheus` is the global recorder + /metrics
+# renderer (used only in the daemon). Content-free operational metrics only.
+metrics                  = "0.24"
+metrics-exporter-prometheus = { version = "0.18", default-features = false }
 
 # errors + utilities
 thiserror      = "2"

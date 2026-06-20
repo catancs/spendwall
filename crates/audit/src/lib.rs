@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod metrics_record;
 pub mod migrations;
 pub mod pool;
 pub mod query;
@@ -9,6 +10,7 @@ pub mod reconcile_stripe;
 pub mod retention;
 pub mod writer;
 
+pub use metrics_record::record_event as record_metrics;
 pub use migrations::run_migrations as run_migrations_helper;
 pub use pool::{open_in_memory, open_pool, AuditPool};
 pub use query::AuditQuery;

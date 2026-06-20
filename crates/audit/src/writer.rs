@@ -83,6 +83,16 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>, redaction: &Redactio
         }
     };
     for mut ev in buf.drain(..) {
+        // Emit content-free operational metrics (counts/tokens/cost/latency)
+        // for every event before it is persisted. This is the single choke
+        // point every spend event flows through (proxy + sdk_api), so it is the
+        // right place to record. No-op until the daemon installs a global
+        // Prometheus recorder. Labels are bounded (provider/model/outcome only)
+        // — see `metrics_record` for the cardinality contract. Recorded before
+        // the DB insert so a transient insert failure still reflects that the
+        // request happened.
+        crate::metrics_record::record_event(&ev);
+
         // Apply tag redaction before serializing to JSON. See
         // `core::redaction` for why this is the right boundary
         // (in-memory cap evaluation already happened upstream).
