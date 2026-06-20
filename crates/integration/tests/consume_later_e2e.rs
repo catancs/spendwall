@@ -42,6 +42,7 @@ fn approval_cap() -> Cap {
         action: Action::RequireApproval,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     }
 }
 

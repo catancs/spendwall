@@ -17,62 +17,112 @@ fn since_from(q: &SinceQuery) -> chrono::DateTime<Utc> {
     Utc::now() - Duration::minutes(q.since_minutes.unwrap_or(60))
 }
 
-pub async fn period_total(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
-    let total = s.audit.period_total(since_from(&q)).await.unwrap_or(0);
+// Tier 2 §6.2: every read handler builds its team-visibility filter from the
+// session user via the ONE `spend_scope` helper. The `ResolvedSessionUser` is
+// absent in Open mode (single local admin) → `spend_scope(None)` = unfiltered.
+type SessionExt = Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>;
+
+pub async fn period_total(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    let total = s.audit.period_total(since_from(&q), &scope).await.unwrap_or(0);
     Json(json!({ "total_cents": total }))
 }
 
-pub async fn per_agent(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn per_agent(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
-    let rows = s.audit.per_agent(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.per_agent(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
-pub async fn recent_non_allowed(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn recent_non_allowed(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(200);
-    let rows = s.audit.recent_non_allowed(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.recent_non_allowed(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
-pub async fn per_app(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn per_app(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
-    let rows = s.audit.per_app(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.per_app(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
-pub async fn series(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
-    let rows = s.audit.period_series(since_from(&q)).await.unwrap_or_default();
+pub async fn series(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    let rows = s.audit.period_series(since_from(&q), &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
 /// `GET /api/spend/by_model` — successful spend grouped by model, top N.
-pub async fn by_model(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn by_model(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
-    let rows = s.audit.per_model(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.per_model(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
 /// `GET /api/spend/by_provider` — successful spend grouped by provider, top N.
-pub async fn by_provider(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn by_provider(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
-    let rows = s.audit.per_provider(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.per_provider(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
 /// `GET /api/spend/by_key` — successful spend grouped by virtual-key id, top N.
 /// Attribution is read from `tags.key_id` (no dedicated column exists); rows
 /// without that tag fold into `"(unattributed)"`. See `AuditQuery::per_key`.
-pub async fn by_key(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+pub async fn by_key(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(50);
-    let rows = s.audit.per_key(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.per_key(since_from(&q), limit, &scope).await.unwrap_or_default();
     Json(json!({ "rows": rows }))
 }
 
 /// `GET /api/spend/outcomes` — success/error-rate analytics over the window:
 /// `{ total, success, blocked, failures: [{ outcome, count }] }`. Fail-soft:
 /// a query error yields a zeroed object (mirrors the other read routes).
-pub async fn outcomes(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
-    match s.audit.outcome_stats(since_from(&q)).await {
+pub async fn outcomes(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    match s.audit.outcome_stats(since_from(&q), &scope).await {
         Ok(stats) => Json(json!({
             "total": stats.total,
             "success": stats.success,
@@ -86,8 +136,13 @@ pub async fn outcomes(State(s): State<AppState>, Query(q): Query<SinceQuery>) ->
 /// `GET /api/spend/latency` — TTFT + total-latency percentiles (p50/p90/p99)
 /// over the window. Content-free (counts + millisecond numbers only). Fail-soft:
 /// a query error yields a zeroed object so the card renders an empty state.
-pub async fn latency(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
-    match s.audit.latency_percentiles(since_from(&q)).await {
+pub async fn latency(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    match s.audit.latency_percentiles(since_from(&q), &scope).await {
         Ok(p) => Json(json!(p)),
         Err(_) => Json(json!({
             "total_count": 0, "total_p50_ms": null, "total_p90_ms": null, "total_p99_ms": null,
@@ -116,9 +171,15 @@ fn csv_field(v: &str) -> String {
 /// is built in-memory (capped by `limit`) and returned with a `text/csv`
 /// content-type + a `content-disposition: attachment` so browsers download it.
 /// Content-free: only the per-request metadata envelope, no tags/bodies.
-pub async fn export_csv(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Response {
+pub async fn export_csv(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<SinceQuery>,
+) -> Response {
+    // Tier 2 §6.2: the CSV export is a read surface like any other — scope it.
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let limit = q.limit.unwrap_or(10_000);
-    let rows = s.audit.export_rows(since_from(&q), limit).await.unwrap_or_default();
+    let rows = s.audit.export_rows(since_from(&q), limit, &scope).await.unwrap_or_default();
 
     let i64s = |o: Option<i64>| o.map(|n| n.to_string()).unwrap_or_default();
     let mut body = String::from(
@@ -165,7 +226,12 @@ pub struct EventsQuery {
 /// `GET /api/spend/events` — per-request rows narrowed by any combination of
 /// agent / app / tag over the time window. Powers the Usage drill-down. An
 /// absent filter is not applied; no filters means "everything since".
-pub async fn spend_events(State(s): State<AppState>, Query(q): Query<EventsQuery>) -> Json<Value> {
+pub async fn spend_events(
+    State(s): State<AppState>,
+    user: SessionExt,
+    Query(q): Query<EventsQuery>,
+) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
     let since = Utc::now() - Duration::minutes(q.since_minutes.unwrap_or(60));
     let limit = q.limit.unwrap_or(200);
     let rows = s
@@ -177,6 +243,7 @@ pub async fn spend_events(State(s): State<AppState>, Query(q): Query<EventsQuery
             q.tag_key.as_deref(),
             q.tag_value.as_deref(),
             limit,
+            &scope,
         )
         .await
         .unwrap_or_default();
@@ -184,10 +251,22 @@ pub async fn spend_events(State(s): State<AppState>, Query(q): Query<EventsQuery
 }
 
 /// `GET /api/caps` — the caps currently configured in caps.toml.
-pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
-    let caps = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
+///
+/// Tier 2 §6.2: scoped exactly like `get_keys`. Admin/open-mode sees all caps; a
+/// non-admin sees only caps whose `team_id` is one of their teams (and never a
+/// NULL-team / global cap — admin-only, fail closed).
+pub async fn get_caps(State(s): State<AppState>, user: SessionExt) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    let visible = |team_id: Option<i64>| match &scope {
+        spendwall_audit::TeamScope::Admin => true,
+        spendwall_audit::TeamScope::Teams(ids) => team_id.is_some_and(|t| ids.contains(&t)),
+    };
+    let caps: Vec<_> = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
         .map(|f| f.caps)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| visible(c.team_id))
+        .collect();
     Json(json!({ "rows": caps }))
 }
 
@@ -195,11 +274,37 @@ pub async fn get_caps(State(s): State<AppState>) -> Json<Value> {
 /// time-to-breach), one row per snapshot cap, in snapshot order. Read-only and
 /// derived entirely from the policy snapshot (no extra audit query). Fail-soft:
 /// a snapshot error yields `{ "rows": [] }`, mirroring the other read routes.
-pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
+///
+/// Tier 2 §6.2: team-scoped to match `get_caps`. The forecast is computed from
+/// the policy SNAPSHOT (which carries no `team_id` — `SerializableCap` is a
+/// pinned SDK/MCP wire contract we must not widen), so we derive the set of cap
+/// ids the caller may see from the file-backed `caps.toml` (which now carries
+/// `team_id`) and keep only forecast rows for those ids. Admin/open-mode sees
+/// every row, including snapshot-only synthetic per-key caps; a non-admin only
+/// sees caps whose `team_id` is one of their teams (global/None caps and
+/// per-key budget caps, which have no caps.toml team, are filtered out —
+/// fail-closed, same as the listing).
+pub async fn forecast(State(s): State<AppState>, user: SessionExt) -> Json<Value> {
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    // For a non-admin, build the allow-set of cap ids from caps.toml team_ids.
+    // For Admin we skip the file read and let every row through.
+    let allowed_ids: Option<std::collections::HashSet<String>> = match &scope {
+        spendwall_audit::TeamScope::Admin => None,
+        spendwall_audit::TeamScope::Teams(ids) => Some(
+            spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
+                .map(|f| f.caps)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.team_id.is_some_and(|t| ids.contains(&t)))
+                .map(|c| c.id.as_str().to_string())
+                .collect(),
+        ),
+    };
     let rows: Vec<spendwall_policy::CapForecast> = match s.policy.snapshot().await {
         Ok(snap) => snap
             .caps
             .iter()
+            .filter(|c| allowed_ids.as_ref().is_none_or(|ids| ids.contains(&c.id)))
             .map(|c| {
                 // `secs_until_reset` is `Some(..)` only for calendar caps; for
                 // those it bounds the `at_risk` horizon to time-until-reset.
@@ -221,7 +326,23 @@ pub async fn forecast(State(s): State<AppState>) -> Json<Value> {
 
 /// `POST/PUT /api/caps` — add or replace a cap (matched by id). Validates and
 /// writes caps.toml; the daemon's watcher hot-reloads the policy engine.
-pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+///
+/// Tier 2: cap management is team-scoped, mirroring `put_key` exactly. A `member`
+/// may create/replace a cap ONLY when its `team_id` is one of their teams — so a
+/// member MUST set `team_id` to an own team (an omitted/`None` team is the
+/// global/unassigned cap, which is admin-only). On a replace, the member must
+/// ALSO own the EXISTING cap's team (resolved from disk), so a member cannot
+/// hijack or move another team's cap by reusing its id. `admin` (and open mode)
+/// are unrestricted; `viewer` is blocked.
+pub async fn put_cap(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: managing caps is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize in-handler (not via a typed extractor) so a bad action/period
     // returns 400 + a usable detail instead of a generic 422 extractor rejection.
     let cap: spendwall_policy::types::Cap = match serde_json::from_value(body) {
@@ -234,6 +355,26 @@ pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
                 .into_response();
         }
     };
+    // Tier 2 / step 7: a member may only create/replace a cap scoped to one of
+    // their own teams; admin (or open mode) is unrestricted. This blocks a member
+    // from creating a global/None (admin-only) cap or another team's cap.
+    if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), cap.team_id) {
+        return resp;
+    }
+    // On a REPLACE (id already on disk), also gate on the EXISTING cap's team so a
+    // member cannot take over another team's cap — OR a global (`team_id=None`)
+    // cap — by reusing its id. We gate on existence, not on `existing_team.is_some()`:
+    // a global cap has team `None`, and `require_team_manage(member, None)` is 403,
+    // so a member can never seize a global cap. A truly new id skips this (it's a
+    // create, already gated above). Mirrors `delete_key`'s resolve-then-gate.
+    let existing = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
+        .ok()
+        .and_then(|f| f.caps.into_iter().find(|c| c.id == cap.id));
+    if let Some(existing) = existing {
+        if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), existing.team_id) {
+            return resp;
+        }
+    }
     match spendwall_policy::caps_write::upsert_cap(&s.caps_path, &cap) {
         Ok(()) => (StatusCode::OK, Json(json!({ "id": cap.id.as_str() }))).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid_cap", "detail": e.to_string() })))
@@ -242,7 +383,25 @@ pub async fn put_cap(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
 }
 
 /// `DELETE /api/caps/{id}` — remove a cap by id (no-op if absent).
-pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn delete_cap(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Path(id): Path<String>,
+) -> Response {
+    // Tier 2 §4: managing caps is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
+    // Tier 2 / step 7: a member may only delete a cap in their own team; admin is
+    // unrestricted. Resolve the cap's current team from disk and gate on it. An
+    // unknown id resolves to None → only an admin may "delete" it (a no-op below).
+    // Mirrors `delete_key`'s resolve-then-gate.
+    let cap_team = spendwall_policy::caps_file::CapsFile::load_from_path(&s.caps_path)
+        .ok()
+        .and_then(|f| f.caps.into_iter().find(|c| c.id.as_str() == id).and_then(|c| c.team_id));
+    if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), cap_team) {
+        return resp;
+    }
     match spendwall_policy::caps_write::remove_cap(&s.caps_path, &id) {
         Ok(()) => (StatusCode::OK, Json(json!({ "removed": id }))).into_response(),
         Err(e) => (
@@ -261,12 +420,21 @@ pub async fn delete_cap(State(s): State<AppState>, Path(id): Path<String>) -> Re
 /// manage from the panel. Like the other read routes this reads the file
 /// directly (`KeyStore::load_from_path`), so a read after a panel write sees the
 /// new state without waiting on the daemon's `AuthWatcher`.
-pub async fn get_keys(State(s): State<AppState>) -> Json<Value> {
+pub async fn get_keys(State(s): State<AppState>, user: SessionExt) -> Json<Value> {
     let now = Utc::now();
+    // Tier 2 §6.2: scope the keys listing. Admin/open-mode sees all keys; a
+    // non-admin sees only keys whose `team_id` is one of their teams (and never
+    // a NULL-team / unassigned key — admin-only, fail closed).
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    let visible = |team_id: Option<i64>| match &scope {
+        spendwall_audit::TeamScope::Admin => true,
+        spendwall_audit::TeamScope::Teams(ids) => team_id.is_some_and(|t| ids.contains(&t)),
+    };
     let store = spendwall_auth::KeyStore::load_from_path(&s.auth_path).unwrap_or_default();
     let rows: Vec<Value> = store
         .records()
         .filter(|rec| !rec.anonymous)
+        .filter(|rec| visible(rec.team_id))
         .map(|rec| {
             // status: a revoked key is "revoked"; else a past expiry is
             // "expired"; else "active". Mirrors `KeyRecord::is_valid` but
@@ -289,6 +457,7 @@ pub async fn get_keys(State(s): State<AppState>) -> Json<Value> {
                 "created_at": rec.created_at,
                 "expires_at": rec.expires_at,
                 "revoked_at": rec.revoked_at,
+                "team_id": rec.team_id,
                 "status": status,
             })
         })
@@ -307,6 +476,10 @@ pub struct CreateKeyBody {
     pub budget: Option<spendwall_auth::KeyBudget>,
     #[serde(default)]
     pub expires_at: Option<chrono::DateTime<Utc>>,
+    /// Optional team scope (Tier 2 §5.2). When set, spend authenticated by this
+    /// key is attributed to this team at ingest. Absent = unassigned (admin-only).
+    #[serde(default)]
+    pub team_id: Option<i64>,
 }
 
 /// `POST /api/keys` — mint a new virtual key (or replace an existing one with the
@@ -314,7 +487,15 @@ pub struct CreateKeyBody {
 /// period/action/limit — or an id that cannot form a cap id — is a 400 here
 /// rather than a daemon startup failure later. The minted token is returned
 /// ONCE in the response and never echoed by any subsequent GET.
-pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_key(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: managing virtual keys is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize in-handler (not via a typed extractor) so a malformed body
     // returns 400 + a usable detail instead of a generic 422 rejection.
     let body: CreateKeyBody = match serde_json::from_value(body) {
@@ -327,6 +508,13 @@ pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
                 .into_response();
         }
     };
+
+    // Tier 2 §4 / step 7: a member may only mint/replace a key scoped to one of
+    // their own teams; admin (or open mode) is unrestricted. This blocks a
+    // member from creating a NULL-team (admin-only) key or another team's key.
+    if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), body.team_id) {
+        return resp;
+    }
 
     // Validate the budget by trying to build the synthetic per-key cap. Catches
     // bad period/action/limit AND a key id that can't form a cap id.
@@ -349,6 +537,7 @@ pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
         created_at: Some(Utc::now()),
         expires_at: body.expires_at,
         revoked_at: None,
+        team_id: body.team_id,
         anonymous: false,
     };
     match spendwall_auth::upsert_key(&s.auth_path, &rec) {
@@ -361,7 +550,24 @@ pub async fn put_key(State(s): State<AppState>, Json(body): Json<Value>) -> Resp
 /// `DELETE /api/keys/{id}` — soft-revoke a virtual key (stamps `revoked_at`; the
 /// record is kept so audit can still attribute its past spend). A 404 if no
 /// `[[key]]` carries that id (legacy bearers have no id and cannot be revoked).
-pub async fn delete_key(State(s): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn delete_key(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Path(id): Path<String>,
+) -> Response {
+    // Tier 2 §4: revoking virtual keys is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
+    // Tier 2 step 7: a member may only revoke a key in their own team. Resolve
+    // the key's current team from disk and gate on it; admin is unrestricted.
+    // An unknown id resolves to None → only an admin may "revoke" it (404 below).
+    let key_team = spendwall_auth::KeyStore::load_from_path(&s.auth_path)
+        .ok()
+        .and_then(|store| store.records().find(|r| r.id == id).and_then(|r| r.team_id));
+    if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), key_team) {
+        return resp;
+    }
     match spendwall_auth::revoke_key(&s.auth_path, &id, Utc::now()) {
         Ok(()) => (StatusCode::OK, Json(json!({ "revoked": id }))).into_response(),
         Err(spendwall_auth::KeyWriteError::NotFound(_)) => {
@@ -537,7 +743,15 @@ pub async fn get_alerts(State(s): State<AppState>) -> Json<Value> {
 /// incoming field is absent/null (omitted = keep), and overwrite only when the
 /// caller explicitly provides one. Non-secret email fields come from the body.
 /// This prevents a save-from-the-panel from blanking a secret it never saw.
-pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_alerts(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: alerts config (channels/secrets) is admin-only.
+    if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     // Deserialize the incoming partial alerts payload in-handler so a bad body
     // returns 400 + a usable detail instead of a generic 422.
     let incoming: spendwall_config::AlertsConfig = match serde_json::from_value(body) {
@@ -594,6 +808,12 @@ pub async fn put_alerts(State(s): State<AppState>, Json(body): Json<Value>) -> R
 /// `GET /api/labels` — the exec-substring → label overrides from labels.toml.
 /// Absent file ⇒ empty map. The map is returned under the `rows` key (mirrors
 /// the other table endpoints; Task 3's UI consumes `rows`).
+///
+/// Tier 2 decision: labels are deliberately LEFT GLOBAL (NOT team-scoped). They
+/// are display-name overrides for executable substrings — cosmetic metadata that
+/// gates no access and reveals no spend, so they are not a confidentiality
+/// boundary. Forcing a `team_id` onto display metadata would add complexity for
+/// no security gain; label management stays member-or-admin at the global tier.
 pub async fn get_labels(State(s): State<AppState>) -> Json<Value> {
     let map: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&*s.labels_path)
         .ok()
@@ -603,7 +823,15 @@ pub async fn get_labels(State(s): State<AppState>) -> Json<Value> {
 }
 
 /// `PUT /api/labels` — replace labels.toml with the posted flat string map.
-pub async fn put_labels(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+pub async fn put_labels(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<Value>,
+) -> Response {
+    // Tier 2 §4: editing labels is member-or-admin (viewer blocked).
+    if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     let map: std::collections::BTreeMap<String, String> = match serde_json::from_value(body) {
         Ok(m) => m,
         Err(e) => {
@@ -627,7 +855,14 @@ pub async fn put_labels(State(s): State<AppState>, Json(body): Json<Value>) -> R
 /// currently-configured channel (Slack preferred, else email). Returns
 /// `{ ok, detail }`. If no channel is configured we return `200 { ok:false }`
 /// (a missing channel is a normal "not set up yet" state, not a server error).
-pub async fn post_test_alert(State(s): State<AppState>) -> Response {
+pub async fn post_test_alert(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+) -> Response {
+    // Tier 2 §4: sending a test alert exercises admin-managed channels → admin-only.
+    if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+        return resp;
+    }
     let alerts =
         spendwall_config::Config::load_from_path(&s.config_path).map(|c| c.alerts).unwrap_or_default();
 
@@ -705,8 +940,16 @@ pub struct KillSwitchBody {
 /// agent's cancellation token. CSRF is enforced by the `require_csrf`
 /// middleware applied in `server::build_router`, so requests without a valid
 /// `x-csrf-token` header never reach this handler.
-pub async fn post_kill_switch(State(s): State<AppState>, Json(body): Json<KillSwitchBody>) -> Response {
+pub async fn post_kill_switch(
+    State(s): State<AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    Json(body): Json<KillSwitchBody>,
+) -> Response {
     if body.scope == "global" {
+        // Tier 2 §4: the GLOBAL kill-switch is admin-only.
+        if let Err(resp) = crate::authz::require_admin(user.as_ref().map(|e| &e.0)) {
+            return resp;
+        }
         if let Err(e) = s.policy.kill_switch_global(body.on, body.reason.clone()).await {
             tracing::error!("kill_switch_global: {e}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "policy actor error").into_response();
@@ -726,6 +969,13 @@ pub async fn post_kill_switch(State(s): State<AppState>, Json(body): Json<KillSw
                     .into_response();
             }
         };
+        // Tier 2 §4 / step 7: a member may stop only their OWN team's agents;
+        // admin is unrestricted; viewer blocked. Resolve the agent's team from
+        // agent_assignments; an unassigned (None) agent is admin-only.
+        let agent_team = s.teams.agent_assignments().await.ok().and_then(|m| m.get(agent_str).copied());
+        if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), agent_team) {
+            return resp;
+        }
         if body.on {
             // Ensure a token entry exists before cancelling so a stop sticks for an
             // agent the policy engine hasn't evaluated yet (e.g. stopped pre-emptively

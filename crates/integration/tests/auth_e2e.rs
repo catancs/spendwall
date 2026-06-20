@@ -322,7 +322,7 @@ async fn auth_e2e__session_survives_restart() {
     let users1 = UserStore::new(pool1.clone());
     let sessions1 = SessionStore::new(pool1.clone(), 86400);
 
-    let user = users1.create("restart_user", "password_password").await.unwrap();
+    let user = users1.create("restart_user", "password_password", spendwall_auth::Role::Admin).await.unwrap();
     let sess = sessions1.create(user.id).await.unwrap();
     let session_id = sess.id.clone();
 

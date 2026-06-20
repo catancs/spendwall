@@ -1,0 +1,16 @@
+-- Tier 2 Phase 2B (SSO via OIDC): model passwordless, externally-provisioned
+-- users (JIT-created on first OIDC login).
+--
+-- Two minimal additions to the existing `users` table:
+--   * `external` — 1 for users provisioned by an IdP via OIDC, 0 for the
+--     existing password users. Lets the login layer refuse a password login
+--     against an external account (it has no usable password) and lets the UI
+--     distinguish the two. DEFAULT 0 backfills every pre-2B (password) row.
+--   * `pw_hash` is now allowed to be empty for external users. SQLite has no
+--     easy in-place "drop NOT NULL", and the column is already NOT NULL from
+--     the M2 auth migration, so external users are inserted with an empty-string
+--     pw_hash. `password::verify("", "")` is false and `verify_login` already
+--     dummy-verifies, so an empty hash can never authenticate a password login.
+--
+-- Both are additive ALTERs (no table rewrite), keeping upgrade safe.
+ALTER TABLE users ADD COLUMN external INTEGER NOT NULL DEFAULT 0;

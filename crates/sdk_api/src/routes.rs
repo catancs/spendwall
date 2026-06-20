@@ -201,6 +201,13 @@ async fn policy_check(
         // Attribute the spend to the virtual key (anonymous/legacy → None) so
         // per-key caps (VK3) bind and the audit row records the key.
         key_id: key.key_id().map(str::to_string),
+        // Tier 2 team-aware enforcement: resolve the request's team from the
+        // SAME source ingest uses on the SDK/UDS path — the authenticating
+        // key's `team_id` (see `spend_observe`, which stamps `key.team_id`
+        // onto `SpendEvent.team_id`). So a team-scoped cap enforces against,
+        // and the resulting spend_event is attributed to, the identical team.
+        // `None` (anonymous/legacy key or unteamed key) matches only global caps.
+        team_id: key.team_id,
     };
     // Captured before `sr` moves into evaluate — needed if a grant draw runs
     // and for the key allow-list check below.
@@ -376,9 +383,16 @@ async fn spend_observe(
     peer: Option<Extension<Arc<PeerInfo>>>,
     Json(req): Json<SpendObserveRequest>,
 ) -> Response {
-    if let Some(r) = auth_check(&headers, &s.bearer) {
-        return r;
-    }
+    // Resolve the key (not just authn) so we can stamp its team scope onto the
+    // spend row at ingest (Tier 2 §5.3 step 1): the SDK/UDS path knows the key,
+    // so the team is the key's `team_id`. None → unassigned (admin-only), filled
+    // by the writer from agent_assignments only if the proxy path applies (it
+    // does not here). Fail closed.
+    let key = match resolve_key(&headers, &s.bearer) {
+        Some(k) => k,
+        None => return unauthorized(),
+    };
+    let team_id = key.team_id;
     let agent_id = match AgentId::parse(&req.agent_id) {
         Ok(a) => a,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid agent_id").into_response(),
@@ -410,6 +424,8 @@ async fn spend_observe(
             // The SDK observe path reports post-hoc usage metadata; it carries
             // no streaming first-token timing, so TTFT is None here.
             ttft_ms: None,
+            // Tier 2 §5.3: attribute the row to the authenticating key's team.
+            team_id,
             tags: req.tags,
         },
         decision_str: req.decision,
@@ -650,6 +666,11 @@ async fn about() -> Json<serde_json::Value> {
 struct UserBody {
     username: String,
     password: String,
+    /// Optional global RBAC role. Omitted ⇒ `admin` (back-compat: pre-Tier-2
+    /// every UDS-created user was a full admin). An unknown string fails closed
+    /// to `viewer` via `Role::parse` (least privilege).
+    #[serde(default)]
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -658,6 +679,11 @@ struct PasswordBody {
 }
 
 async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): Json<UserBody>) -> Response {
+    // This UDS surface authenticates by bearer/virtual key (`auth_check`), not a
+    // session cookie, so there is NO human identity here and no
+    // `ResolvedSessionUser`/role to gate against — possession of a valid UDS key
+    // is the authorization. The role of the user being CREATED is now caller-
+    // controlled via the optional `role` body field (see below).
     if let Some(r) = auth_check(&headers, &s.bearer) {
         return r;
     }
@@ -665,7 +691,12 @@ async fn create_user(State(s): State<SdkApiState>, headers: HeaderMap, Json(b): 
         return (StatusCode::BAD_REQUEST, format!("password must be >= {} chars", s.min_password_len))
             .into_response();
     }
-    match s.users.create(&b.username, &b.password).await {
+    // Resolve the requested role. Omitted ⇒ `admin` to preserve the pre-RBAC
+    // "every user is a full admin" posture for this bearer-gated path (back-
+    // compat). A supplied string round-trips through `Role::parse`, which fails
+    // closed to `viewer` on an unknown value (least privilege).
+    let role = b.role.as_deref().map(spendwall_auth::Role::parse).unwrap_or(spendwall_auth::Role::Admin);
+    match s.users.create(&b.username, &b.password, role).await {
         Ok(u) => (StatusCode::CREATED, Json(serde_json::json!({"id": u.id, "username": u.username})))
             .into_response(),
         Err(CreateError::DuplicateUsername) => {
@@ -802,6 +833,8 @@ async fn health(State(s): State<SdkApiState>) -> Response {
         estimated_cost_cents: 0,
         app: None,
         key_id: None,
+        // Liveness no-op: zero cost, never binds a cap; team is irrelevant.
+        team_id: None,
     };
     let policy_status =
         match tokio::time::timeout(std::time::Duration::from_millis(200), s.policy.evaluate(probe)).await {

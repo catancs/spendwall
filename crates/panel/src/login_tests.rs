@@ -9,7 +9,7 @@ async fn check_reports_open_then_login_after_first_user() {
     let v = current_auth_state(&st).await;
     assert_eq!(v.as_str(), "open");
 
-    st.users.create("admin", "passwordpassword").await.unwrap();
+    st.users.create("admin", "passwordpassword", spendwall_auth::Role::Admin).await.unwrap();
     let v = current_auth_state(&st).await;
     assert_eq!(v.as_str(), "login");
 }

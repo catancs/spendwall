@@ -13,6 +13,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/setup", post(crate::login::setup))
         .route("/api/auth/login", post(crate::login::login))
         .route("/api/auth/logout", post(crate::login::logout))
+        .route("/api/auth/oidc/login", get(crate::oidc::oidc_login))
+        .route("/api/auth/oidc/callback", get(crate::oidc::oidc_callback))
         .route("/api/kill_switch", get(crate::routes::get_kill_switch).post(crate::routes::post_kill_switch))
         .route("/api/spend/period_total", get(crate::routes::period_total))
         .route("/api/spend/per_agent", get(crate::routes::per_agent))
@@ -38,6 +40,22 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/config/alerts", get(crate::routes::get_alerts).put(crate::routes::put_alerts))
         .route("/api/labels", get(crate::routes::get_labels).put(crate::routes::put_labels))
         .route("/api/alerts/test", post(crate::routes::post_test_alert))
+        // Tier 2 Phase 2A: admin team-management surface.
+        .route("/api/teams", get(crate::teams_routes::list_teams).post(crate::teams_routes::create_team))
+        .route("/api/teams/{id}", delete(crate::teams_routes::delete_team))
+        .route(
+            "/api/teams/{id}/members",
+            get(crate::teams_routes::list_members).post(crate::teams_routes::add_member),
+        )
+        .route("/api/teams/{id}/members/{user_id}", delete(crate::teams_routes::remove_member))
+        .route(
+            "/api/agent_assignments",
+            get(crate::teams_routes::list_assignments).post(crate::teams_routes::assign_agent),
+        )
+        .route("/api/agent_assignments/{agent_id}", delete(crate::teams_routes::unassign_agent))
+        // Tier 2: admin user role-management surface (closes the RBAC admin gap).
+        .route("/api/users", get(crate::users_routes::list_users))
+        .route("/api/users/{username}/role", post(crate::users_routes::set_role))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))

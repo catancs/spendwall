@@ -13,6 +13,7 @@ fn named_key(id: &str, token: &str) -> KeyRecord {
         created_at: None,
         expires_at: None,
         revoked_at: None,
+        team_id: None,
         anonymous: false,
     }
 }

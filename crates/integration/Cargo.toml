@@ -17,6 +17,7 @@ spendwall-proxy   = { path = "../proxy" }
 spendwall-sdk-api = { path = "../sdk_api" }
 spendwall-alerts  = { path = "../alerts" }
 spendwall-anomaly = { path = "../anomaly" }
+spendwall-gateway = { path = "../gateway" }
 
 tokio   = { workspace = true }
 tokio-util = { workspace = true }
@@ -36,3 +37,7 @@ rand           = { workspace = true }
 data-encoding  = { workspace = true }
 sqlx           = { workspace = true }
 uuid           = { workspace = true }
+# WS non-leakage test (teams_e2e): a real cookie-authed websocket client.
+# Both already resolve in the lockfile (transitive via reqwest/axum).
+futures-util       = "0.3"
+tokio-tungstenite  = "0.26"

@@ -53,6 +53,14 @@ pub struct ProxyState {
     /// pooled `reqwest::Client`. Shared (`Arc`) with the panel's
     /// `/api/gateway` routes, which read pool health and hot-swap config.
     pub gateway: std::sync::Arc<spendwall_gateway::GatewayState>,
+    /// Resolves a proxy request's team from `agent_assignments[agent_id]`
+    /// (Tier 2). The proxy carries no key identity, only an `agent_id`, so this
+    /// is how its spend is attributed to a team — both for team-aware cap
+    /// ENFORCEMENT (stamped onto `SpendRequest.team_id` before `evaluate`) and,
+    /// at ingest, for the spend_event's `team_id`. It is the SAME type the audit
+    /// writer uses, sharing one TTL-cached agent→team map, so the pre-spend
+    /// check and the recorded event never disagree on team (beyond the TTL).
+    pub team_resolver: spendwall_audit::AgentTeamResolver,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

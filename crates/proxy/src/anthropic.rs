@@ -79,6 +79,7 @@ pub(crate) async fn serve(
                 actual_cost_cents: None,
                 ttft_ms: None,
                 tags: meta.tags.clone(),
+                team_id: None,
             },
             decision_str: "kill_switched".into(),
             binding_caps: Vec::new(),
@@ -137,6 +138,7 @@ pub(crate) async fn serve(
                     actual_cost_cents: Some(0),
                     ttft_ms: None,
                     tags,
+                    team_id: None,
                 },
                 decision_str: "cache_hit".into(),
                 binding_caps: Vec::new(),
@@ -186,6 +188,14 @@ pub(crate) async fn serve(
         .map(|p| p.estimate_cents(estimated_input, provider_default_output))
         .unwrap_or(0);
 
+    // Tier 2 team-aware enforcement: resolve this request's team from the SAME
+    // source ingest uses on the proxy path — `agent_assignments[agent_id]` via
+    // the shared `AgentTeamResolver` (the audit writer resolves the recorded
+    // spend_event's team through the identical type/cache). So a team-scoped cap
+    // enforces against exactly the team the resulting event is attributed to.
+    // `None` (unassigned agent) matches only global caps.
+    let team_id = s.team_resolver.team_for(agent_id.as_str()).await;
+
     let sr = SpendRequest {
         agent_id: agent_id.clone(),
         provider: provider.to_string(),
@@ -198,6 +208,7 @@ pub(crate) async fn serve(
         // Proxy traffic is not virtual-key authenticated (it uses the upstream
         // provider key, not a swk_ bearer), so no key attribution.
         key_id: None,
+        team_id,
     };
 
     let decision = match s.policy.evaluate(sr).await {
@@ -379,6 +390,8 @@ pub(crate) async fn serve(
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
                                 ttft_ms: None,
+                                // Proxy path: team resolved by the audit writer from agent_assignments.
+                                team_id: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_denied".into(),
@@ -407,6 +420,8 @@ pub(crate) async fn serve(
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
                                 ttft_ms: None,
+                                // Proxy path: team resolved by the audit writer from agent_assignments.
+                                team_id: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_timeout".into(),
@@ -650,6 +665,8 @@ pub(crate) async fn serve(
                     actual_cost_cents: None,
                     // Kill-switched before any upstream byte streamed — no TTFT.
                     ttft_ms: None,
+                    // Proxy path: team resolved by the audit writer from agent_assignments.
+                    team_id: None,
                     tags: meta.tags.clone(),
                 },
                 decision_str: approval_audit_override
@@ -910,6 +927,8 @@ pub(crate) async fn serve(
             // response arrives at once. Recorded as None honestly; the total
             // latency lives in `duration_ms` above. See SpendEvent::ttft_ms.
             ttft_ms: None,
+            // Proxy path: team resolved by the audit writer from agent_assignments.
+            team_id: None,
             tags: meta.tags.clone(),
         },
         decision_str: decision_str_final,

@@ -51,6 +51,7 @@ async fn test_state() -> ProxyState {
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
 

@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 
 async fn app_with_user() -> axum_test::TestServer {
     let st = AppState::for_test().await;
-    st.users.create("admin", "passwordpassword").await.unwrap();
+    st.users.create("admin", "passwordpassword", spendwall_auth::Role::Admin).await.unwrap();
     let app = build_router(st);
     axum_test::TestServer::new(app).unwrap()
 }

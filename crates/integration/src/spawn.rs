@@ -1,7 +1,7 @@
 use anyhow::Result;
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
-use spendwall_auth::{SessionStore, UserStore};
+use spendwall_auth::{SessionStore, TeamStore, UserStore};
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
 use spendwall_panel::{build_router, AppState, BootstrapToken, CsrfStore, KillSwitchMap, PanelEventSender};
@@ -86,17 +86,26 @@ impl TestDaemon {
             events: PanelEventSender::new(),
             csrf: Arc::new(CsrfStore::new(3600)),
             kill_switch: kill_switch.clone(),
-            caps_path: Arc::new(
-                std::env::temp_dir().join(format!("sw-int-caps-{}.toml", std::process::id())),
-            ),
+            // Per-daemon caps file inside this test's tempdir. (Previously a
+            // process-shared `sw-int-caps-{pid}.toml`, which let caps tests
+            // running in parallel clobber each other's caps.toml — now that caps
+            // are team-scoped and panel tests read/write this file, isolation per
+            // TestDaemon is required for deterministic results.)
+            caps_path: Arc::new(dir.path().join("caps.toml")),
             config_path: Arc::new(dir.path().join("config.toml")),
             labels_path: Arc::new(dir.path().join("labels.toml")),
             auth_path: Arc::new(dir.path().join("auth.toml")),
             users: UserStore::new(pool.clone()),
+            teams: TeamStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
             bootstrap: Arc::new(BootstrapToken::new(opts.bootstrap_token.clone(), None)),
+            gateway: Arc::new(spendwall_gateway::GatewayState::from_config(
+                spendwall_gateway::GatewayConfig::default(),
+            )),
+            gateway_toml_path: dir.path().join("gateway.toml"),
+            oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(600)),
         };
 
         // Panel.
@@ -170,6 +179,18 @@ impl TestDaemon {
                 ),
             )),
             fail_open_on_policy_unavailable: true,
+            // Inert gateway (no pools) → every request takes the legacy
+            // single-upstream path, so existing integration tests are unaffected.
+            gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
+                spendwall_gateway::GatewayConfig::default(),
+            )),
+            // Tier 2: same agent→team resolver the audit writer uses at ingest.
+            // A tiny TTL keeps the proxy check fresh against assignments the test
+            // writes mid-run (vs the 5s production default) without flaking.
+            team_resolver: spendwall_audit::AgentTeamResolver::with_ttl(
+                pool.clone(),
+                std::time::Duration::from_millis(50),
+            ),
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

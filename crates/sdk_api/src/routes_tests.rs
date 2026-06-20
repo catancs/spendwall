@@ -262,6 +262,7 @@ async fn snapshot_returns_caps_and_running_totals() {
                 limit_cents: 10_000,
                 alert_channels: vec![],
                 reset: spendwall_policy::BudgetReset::Rolling,
+                team_id: None,
             }],
             kill_switch_global: false,
         })
@@ -400,6 +401,7 @@ async fn approval_state() -> SdkApiState {
             action: Action::RequireApproval,
             alert_channels: vec![],
             reset: spendwall_policy::BudgetReset::Rolling,
+            team_id: None,
         }],
         kill_switch_global: false,
     });

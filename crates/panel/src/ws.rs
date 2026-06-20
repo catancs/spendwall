@@ -66,12 +66,67 @@ impl Default for PanelEventSender {
     }
 }
 
-pub async fn ws_handler(State(s): State<crate::AppState>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |sock| serve_ws(sock, s.events.subscribe()))
+pub async fn ws_handler(
+    State(s): State<crate::AppState>,
+    user: Option<axum::extract::Extension<crate::auth::ResolvedSessionUser>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    // Tier 2 §6.2: the live stream is a read surface — capture the subscriber's
+    // team scope at connect time so each event is filtered per their team set.
+    let scope = crate::authz::spend_scope(user.as_ref().map(|e| &e.0));
+    // Snapshot the agent→team map at connect. Assignments change rarely and a
+    // long-lived socket reconnecting picks up changes; refreshing per-event
+    // would add a DB hit to the hot broadcast path. Empty on a query error
+    // (fail closed: a non-admin then sees only events for explicitly-known
+    // agents, never another team's spend).
+    let assignments = s.teams.agent_assignments().await.unwrap_or_default();
+    upgrade.on_upgrade(move |sock| serve_ws(sock, s.events.subscribe(), scope, assignments))
 }
 
-async fn serve_ws(mut sock: WebSocket, mut rx: broadcast::Receiver<PanelEvent>) {
+/// Whether an event for `agent_id` is visible to a subscriber with `scope`.
+/// `agent_id` is `None` for control-plane events (kill-switch, approvals,
+/// heartbeat) that carry no agent — those are always forwarded (they are not
+/// per-team spend data; the mutations behind them are separately authz'd).
+fn event_visible(
+    scope: &spendwall_audit::TeamScope,
+    assignments: &std::collections::HashMap<String, i64>,
+    agent_id: Option<&str>,
+) -> bool {
+    match scope {
+        spendwall_audit::TeamScope::Admin => true,
+        spendwall_audit::TeamScope::Teams(team_ids) => match agent_id {
+            // Spend/anomaly events: visible only if the agent maps to one of the
+            // subscriber's teams. An unassigned agent (no row) → admin-only.
+            Some(a) => assignments.get(a).is_some_and(|t| team_ids.contains(t)),
+            // Control-plane events carry no agent — always forwarded.
+            None => true,
+        },
+    }
+}
+
+/// The agent this event is attributable to, if any. Only spend/anomaly events
+/// carry an agent; control-plane events return `None` (always forwarded).
+fn event_agent(ev: &PanelEvent) -> Option<&str> {
+    match ev {
+        PanelEvent::SpendObserved { agent_id, .. } => Some(agent_id),
+        PanelEvent::AnomalyDetected { agent_id, .. } => Some(agent_id),
+        _ => None,
+    }
+}
+
+async fn serve_ws(
+    mut sock: WebSocket,
+    mut rx: broadcast::Receiver<PanelEvent>,
+    scope: spendwall_audit::TeamScope,
+    assignments: std::collections::HashMap<String, i64>,
+) {
     while let Ok(ev) = rx.recv().await {
+        // Tier 2 §6.2: drop events the subscriber's team scope can't see BEFORE
+        // serializing/sending, so a member/viewer never receives another team's
+        // (or an unassigned agent's) spend on the live stream.
+        if !event_visible(&scope, &assignments, event_agent(&ev)) {
+            continue;
+        }
         let payload = match serde_json::to_string(&ev) {
             Ok(s) => s,
             Err(_) => continue,

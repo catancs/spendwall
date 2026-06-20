@@ -55,6 +55,7 @@ async fn state_with_gateway(
         upstream_anthropic: "http://127.0.0.1:1".into(),
         events: PanelEventSender::new(),
         pool: pool.clone(),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
         approval_ttl: std::time::Duration::from_secs(300),
         tokenizer: spendwall_config::TokenizerHandle::default(),
         anthropic_count_cfg: crate::anthropic_count::CountConfig {
@@ -124,6 +125,7 @@ fn blocking_cap() -> Cap {
         action: Action::Block,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     }
 }
 
@@ -416,6 +418,7 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
 }
@@ -539,7 +542,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -555,6 +558,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
 
@@ -637,6 +641,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         action: Action::Block,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let state = PolicyState { caps: vec![cap], kill_switch_global: false };
     let policy = PolicyEngine::spawn(state);
@@ -660,7 +665,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -676,6 +681,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(proxy_state);
 
@@ -739,7 +745,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -755,6 +761,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(state);
 
@@ -825,6 +832,7 @@ async fn approval_required_state_with_ttl(
         action: Action::RequireApproval,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let policy = PolicyEngine::spawn(PolicyState { caps: vec![cap], kill_switch_global: false });
     let state = ProxyState {
@@ -862,6 +870,7 @@ async fn approval_required_state_with_ttl(
         gateway: std::sync::Arc::new(spendwall_gateway::GatewayState::from_config(
             spendwall_gateway::GatewayConfig::default(),
         )),
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
 }
@@ -1012,6 +1021,7 @@ async fn anthropic__blocked_decision_emits_cap_blocked_audit_row() {
         limit_cents: 1,
         alert_channels: vec![],
         reset: spendwall_policy::BudgetReset::Rolling,
+        team_id: None,
     };
     let state_val = PolicyState { caps: vec![cap], kill_switch_global: false };
 

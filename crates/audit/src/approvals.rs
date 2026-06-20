@@ -165,6 +165,15 @@ pub async fn get_status(pool: &SqlitePool, id: &str) -> Result<Option<String>> {
     Ok(row.map(|r| r.0))
 }
 
+/// The agent id an approval is for, if the approval exists (Tier 2 §6.2): the
+/// panel team-gates approval resolution by mapping this agent → team via
+/// `agent_assignments`. Returns `None` for an unknown approval id.
+pub async fn get_agent_id(pool: &SqlitePool, id: &str) -> Result<Option<String>> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT agent_id FROM approvals WHERE id = ?").bind(id).fetch_optional(pool).await?;
+    Ok(row.map(|r| r.0))
+}
+
 fn parse_rfc3339(s: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(s)?.with_timezone(&Utc))
 }

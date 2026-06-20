@@ -106,6 +106,14 @@ rand           = "0.8"
 base64         = "0.22"
 data-encoding  = "2"
 
+# SSO / OIDC (Tier 2 §7). `openidconnect` handles discovery, JWKS, PKCE, and
+# ID-token validation so we never hand-roll JWT/JWKS verification. `reqwest`
+# (rustls) is its async HTTP backend, matching the rest of the workspace's TLS
+# posture. The `accept-rfc3339-timestamps`/`accept-string-booleans` features
+# accommodate the non-strict claim encodings real IdPs (Azure/Okta) emit.
+openidconnect  = { version = "4", default-features = false, features = ["reqwest", "rustls-tls", "accept-rfc3339-timestamps", "accept-string-booleans"] }
+reqwest        = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
 # plan-3 streaming + mcp + tokenizer + cancellation
 pin-project         = "1"
 tiktoken-rs         = "0.6"

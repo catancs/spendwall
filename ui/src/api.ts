@@ -1,4 +1,14 @@
-export async function fetchAuthCheck(): Promise<{ mode: string; csrf_token: string }> {
+// `role` is the current session user's global RBAC role (Tier 2): "admin" |
+// "member" | "viewer", or null in Open mode / when not logged in. The SPA uses
+// it for defense-in-depth gating only — the server is the real enforcement.
+// `sso_enabled` reflects whether OIDC SSO is configured, so the login screen
+// can offer a "Sign in with SSO" button (Tier 2 §7/§8).
+export async function fetchAuthCheck(): Promise<{
+  mode: string;
+  role: string | null;
+  sso_enabled?: boolean;
+  csrf_token: string;
+}> {
   const r = await fetch("/api/auth/check");
   return r.json();
 }
@@ -602,5 +612,114 @@ export async function saveGateway(config: GatewayConfig): Promise<void> {
       .then((j) => j.error ?? j.detail)
       .catch(() => r.statusText);
     throw new Error(msg || `save failed: ${r.status}`);
+  }
+}
+
+// ── Teams (Tier 2 Phase 2A, admin only) ───────────────────────────────────────
+
+export interface TeamRow {
+  id: number;
+  name: string;
+}
+
+export interface AgentAssignmentRow {
+  agent_id: string;
+  team_id: number;
+}
+
+export async function fetchTeams(): Promise<TeamRow[]> {
+  return fetchRows<TeamRow>("/api/teams");
+}
+
+export async function createTeam(name: string): Promise<TeamRow> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/teams", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ name }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.error).catch(() => r.statusText);
+    throw new Error(detail || `create failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function deleteTeam(id: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${id}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`delete failed: ${r.status}`);
+}
+
+export async function addTeamMember(teamId: number, userId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${teamId}/members`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ user_id: userId }),
+  });
+  if (!r.ok) throw new Error(`add member failed: ${r.status}`);
+}
+
+export async function removeTeamMember(teamId: number, userId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${teamId}/members/${userId}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`remove member failed: ${r.status}`);
+}
+
+export async function fetchAgentAssignments(): Promise<AgentAssignmentRow[]> {
+  return fetchRows<AgentAssignmentRow>("/api/agent_assignments");
+}
+
+export async function assignAgent(agentId: string, teamId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/agent_assignments", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ agent_id: agentId, team_id: teamId }),
+  });
+  if (!r.ok) throw new Error(`assign failed: ${r.status}`);
+}
+
+export async function unassignAgent(agentId: string): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/agent_assignments/${encodeURIComponent(agentId)}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`unassign failed: ${r.status}`);
+}
+
+// ── Users (Tier 2, admin only) ────────────────────────────────────────────────
+
+export type UserRole = "admin" | "member" | "viewer";
+
+export interface UserRow {
+  username: string;
+  role: UserRole;
+  /** True for users provisioned by an external IdP (OIDC) — no password. */
+  external: boolean;
+}
+
+export async function fetchUsers(): Promise<UserRow[]> {
+  return fetchRows<UserRow>("/api/users");
+}
+
+export async function setUserRole(username: string, role: UserRole): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/users/${encodeURIComponent(username)}/role`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ role }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.detail || j.error).catch(() => r.statusText);
+    throw new Error(detail || `set role failed: ${r.status}`);
   }
 }

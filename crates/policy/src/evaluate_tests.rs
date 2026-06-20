@@ -14,6 +14,7 @@ fn cap(id: &str, action: Action, limit: i64, period_secs: u64) -> Cap {
         action,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 
@@ -26,11 +27,22 @@ fn req(cents: i64) -> SpendRequest {
         estimated_cost_cents: cents,
         app: None,
         key_id: None,
+        team_id: None,
     }
 }
 
 fn req_with_app(cents: i64, app: &str) -> SpendRequest {
     SpendRequest { app: Some(app.to_string()), ..req(cents) }
+}
+
+/// A request resolved to `team` (Tier 2 team-aware enforcement tests).
+fn req_for_team(cents: i64, team: Option<i64>) -> SpendRequest {
+    SpendRequest { team_id: team, ..req(cents) }
+}
+
+/// A cap scoped to `team` (None = global) at `limit` cents, Block action.
+fn cap_for_team(id: &str, team: Option<i64>, limit: i64) -> Cap {
+    Cap { team_id: team, ..cap(id, Action::Block, limit, 3600) }
 }
 
 fn cap_for_app(id: &str, app: &str, action: Action, limit: i64) -> Cap {
@@ -42,6 +54,7 @@ fn cap_for_app(id: &str, app: &str, action: Action, limit: i64) -> Cap {
         action,
         alert_channels: vec![],
         reset: BudgetReset::Rolling,
+        team_id: None,
     }
 }
 
@@ -255,6 +268,114 @@ fn approaching_does_not_fire_when_request_stays_below_threshold() {
     let d = evaluate(&req(10), &caps, &mut counters);
     assert!(d.is_allowed());
     assert!(d.approaching_caps().is_empty());
+}
+
+// ── Tier 2: team-aware cap ENFORCEMENT (money path) ──────────────────────────
+//
+// Semantics under test (decided, not redesigned here):
+//   1. cap.team_id = Some(A) matches a request IFF req.team_id == Some(A) AND
+//      the scope predicate matches (team is an additional AND filter).
+//   2. cap.team_id = None is GLOBAL — matches any request subject to scope.
+//   3. req.team_id = None (unteamed) NEVER matches a team-scoped cap; only globals.
+// `cap_for_team`/`req_for_team` use Block @ a given limit and an all-`*` scope,
+// so isolating team behavior from scope. limit=0 => any non-zero spend trips it.
+
+/// Pull the blocking cap id out of a decision, or fail the assertion.
+fn blocked_cap_id(d: &spendwall_core::PolicyDecision) -> String {
+    match d {
+        spendwall_core::PolicyDecision::Blocked { cap_id, .. } => cap_id.to_string(),
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+}
+
+/// Case 1: a team-A cap (limit 0) blocks a request resolved to team A — its own
+/// team's spend is exactly what a team-scoped cap is meant to constrain.
+#[test]
+fn team_cap_blocks_request_in_its_own_team() {
+    let team_a = 1;
+    let caps = vec![cap_for_team("capA", Some(team_a), 0)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    let d = evaluate(&req_for_team(50, Some(team_a)), &caps, &mut counters);
+    assert!(d.is_blocked(), "team-A cap must block a team-A request, got {d:?}");
+    assert_eq!(blocked_cap_id(&d), "capA");
+}
+
+/// Case 2: a request resolved to team B is NOT blocked by the team-A cap (it
+/// doesn't apply); only a co-resident GLOBAL cap can block it. Adversarial: the
+/// tight (limit-0) cap is the team-A one — if team filtering were missing, the
+/// team-B request would be wrongly blocked by capA instead of the global.
+#[test]
+fn team_cap_does_not_block_request_in_other_team_only_global_does() {
+    let (team_a, team_b) = (1, 2);
+    // Team-A cap is tight (0); the GLOBAL cap is the only one that should bind.
+    let caps = vec![cap_for_team("capA", Some(team_a), 0), cap_for_team("capG", None, 100)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+
+    // Under the global limit → allowed (team-A cap must NOT apply to team B).
+    let d_ok = evaluate(&req_for_team(50, Some(team_b)), &caps, &mut counters);
+    assert!(d_ok.is_allowed(), "team-A cap must not bind a team-B request; got {d_ok:?}");
+
+    // Over the global limit → blocked, and specifically by the GLOBAL cap, never
+    // by the team-A cap.
+    let mut counters2: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    let d_block = evaluate(&req_for_team(150, Some(team_b)), &caps, &mut counters2);
+    assert!(d_block.is_blocked());
+    assert_eq!(blocked_cap_id(&d_block), "capG", "only the global cap may block a team-B request");
+}
+
+/// Case 3: an UNTEAMED request (team_id = None) never matches a team-scoped cap;
+/// it is blocked only by a global cap. The two halves assert both directions:
+/// the team-A cap (tight) does NOT bind, and the global cap (tight) DOES.
+#[test]
+fn unteamed_request_matches_only_global_caps() {
+    let team_a = 1;
+    // Team-scoped cap is tight; unteamed request must slip past it.
+    let team_caps = vec![cap_for_team("capA", Some(team_a), 0)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    let d_unteamed = evaluate(&req_for_team(50, None), &team_caps, &mut counters);
+    assert!(d_unteamed.is_allowed(), "unteamed request must NOT match a team-scoped cap; got {d_unteamed:?}");
+
+    // A GLOBAL tight cap, by contrast, blocks the same unteamed request.
+    let global_caps = vec![cap_for_team("capG", None, 0)];
+    let mut counters2: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+    let d_global = evaluate(&req_for_team(50, None), &global_caps, &mut counters2);
+    assert!(d_global.is_blocked(), "a global cap must block an unteamed request");
+    assert_eq!(blocked_cap_id(&d_global), "capG");
+}
+
+/// Case 4: a GLOBAL cap (team_id = None) blocks regardless of the request's
+/// resolved team — team A, team B, and unteamed all trip the same tight global.
+#[test]
+fn global_cap_blocks_regardless_of_request_team() {
+    let caps = vec![cap_for_team("capG", None, 0)];
+    for team in [Some(1), Some(2), None] {
+        let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+        let d = evaluate(&req_for_team(50, team), &caps, &mut counters);
+        assert!(d.is_blocked(), "global cap must block request team={team:?}; got {d:?}");
+        assert_eq!(blocked_cap_id(&d), "capG");
+    }
+}
+
+/// Cross-check: a team-A cap binds ONLY to team A, not to a *different* team id,
+/// even when both ids are non-None (guards against e.g. truthiness/Some-vs-Some
+/// confusion in the filter). Team-A spend is isolated from team-B's counter too:
+/// team-B spend must not consume the team-A cap's window.
+#[test]
+fn team_caps_isolate_per_team_counters_and_match() {
+    let (team_a, team_b) = (10, 20);
+    let caps = vec![cap_for_team("capA", Some(team_a), 100), cap_for_team("capB", Some(team_b), 100)];
+    let mut counters: HashMap<CapId, SpendWindowCounter> = HashMap::new();
+
+    // Drive team-B spend up to its cap. This must NOT count against team-A's cap.
+    let _ = evaluate(&req_for_team(90, Some(team_b)), &caps, &mut counters);
+    // A team-A request of 90 is still under team-A's own (untouched) 100 cap.
+    let d_a = evaluate(&req_for_team(90, Some(team_a)), &caps, &mut counters);
+    assert!(d_a.is_allowed(), "team-B spend must not consume team-A's cap window; got {d_a:?}");
+    // But a second team-B request that would exceed team-B's 100 cap is blocked
+    // by capB (90 already spent + 50 = 140 > 100), proving team-B's counter advanced.
+    let d_b = evaluate(&req_for_team(50, Some(team_b)), &caps, &mut counters);
+    assert!(d_b.is_blocked());
+    assert_eq!(blocked_cap_id(&d_b), "capB");
 }
 
 proptest::proptest! {

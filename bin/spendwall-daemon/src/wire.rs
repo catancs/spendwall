@@ -271,12 +271,18 @@ async fn run_until(
         labels_path: Arc::new(dir.join("labels.toml")),
         auth_path: Arc::new(auth_path.clone()),
         users: spendwall_auth::UserStore::new(pool.clone()),
+        teams: spendwall_auth::TeamStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,
         session_secret,
         bootstrap,
         gateway: gateway.clone(),
         gateway_toml_path: gateway_toml_path.clone(),
+        // OIDC handshake store: state→(PKCE verifier, nonce), TTL = csrf_ttl.
+        // Reused for the short-lived OIDC flow window (same ballpark TTL as CSRF).
+        oidc_flows: Arc::new(spendwall_panel::oidc::OidcFlowStore::new(
+            cfg.listeners.panel.csrf_ttl_secs,
+        )),
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();
@@ -407,6 +413,9 @@ async fn run_until(
         anomaly: anomaly.clone(),
         fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
         gateway: gateway.clone(),
+        // Tier 2: same agent→team resolver the audit writer uses at ingest, so
+        // the proxy's team-aware cap check and the recorded event agree on team.
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

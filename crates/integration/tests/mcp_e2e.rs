@@ -201,6 +201,7 @@ async fn mcp_e2e__get_remaining_budget_round_trip_via_daemon() {
                 limit_cents: 10_000,
                 alert_channels: vec![],
                 reset: spendwall_policy::BudgetReset::Rolling,
+                team_id: None,
             }],
             kill_switch_global: false,
         })

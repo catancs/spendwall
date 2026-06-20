@@ -30,6 +30,14 @@ pub struct SpendEvent {
     /// metadata-only latency measurement, never response bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<i64>,
+    /// Denormalized team attribution, written at ingest (Tier 2 §5.3): the
+    /// virtual key's team on the SDK/UDS path, or `agent_assignments[agent_id]`
+    /// on the proxy path. `None` = "unassigned" → admin-only visibility, the
+    /// fail-closed default so an unattributed spend never leaks into a team's
+    /// view. Persisted to `spend_events.team_id` (migration
+    /// 20260620130000_teams.sql). Content-free: a tenant id, not request data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<i64>,
     #[serde(default)]
     pub tags: HashMap<String, String>,
 }

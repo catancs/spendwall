@@ -2,13 +2,17 @@ pub mod anomalies;
 pub mod approvals;
 pub mod assets;
 pub mod auth;
+pub mod authz;
 pub mod bootstrap;
 pub mod client_context;
 pub mod login;
 pub mod loopback;
+pub mod oidc;
 pub mod routes;
 pub mod server;
 pub mod state;
+pub mod teams_routes;
+pub mod users_routes;
 pub mod ws;
 
 pub use auth::CsrfStore;
@@ -29,6 +33,8 @@ mod auth_tests;
 mod login_tests;
 #[cfg(test)]
 mod loopback_tests;
+#[cfg(test)]
+mod oidc_tests;
 #[cfg(test)]
 mod routes_tests;
 #[cfg(test)]

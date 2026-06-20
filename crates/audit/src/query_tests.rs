@@ -17,7 +17,7 @@ async fn period_total_sums_actual_cost_for_success() {
 
     let q = AuditQuery::new(pool.clone());
     let since = Utc::now() - Duration::hours(1);
-    let total = q.period_total(since).await.unwrap();
+    let total = q.period_total(since, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(total, 75);
 }
 
@@ -35,7 +35,7 @@ async fn per_agent_breakdown_returns_top_n_descending() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.per_agent(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let rows = q.per_agent(Utc::now() - Duration::hours(1), 10, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(rows[0].agent_id, "big");
     assert_eq!(rows[0].cost_cents, 700);
     assert_eq!(rows[1].agent_id, "mid");
@@ -57,7 +57,7 @@ async fn recent_non_allowed_returns_blocked_only() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100).await.unwrap();
+    let rows = q.recent_non_allowed(chrono::Utc::now() - Duration::hours(1), 100, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].decision, "blocked");
 }
@@ -111,7 +111,7 @@ async fn period_series_buckets_by_hour() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let pts = q.period_series(Utc::now() - Duration::days(3650)).await.unwrap();
+    let pts = q.period_series(Utc::now() - Duration::days(3650), &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(pts.len(), 2, "two distinct hour buckets");
     assert_eq!(pts[0].bucket, "2026-06-17T10:00:00Z"); // ascending
     assert_eq!(pts[0].cost_cents, 100);
@@ -138,7 +138,7 @@ async fn per_app_breakdown_groups_by_label() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.per_app(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let rows = q.per_app(Utc::now() - Duration::hours(1), 10, &crate::TeamScope::admin()).await.unwrap();
     let by: std::collections::HashMap<_, _> = rows.iter().map(|r| (r.app.as_str(), r.cost_cents)).collect();
     assert_eq!(by.get("claude-code"), Some(&100));
     assert_eq!(by.get("cursor"), Some(&40));
@@ -189,7 +189,7 @@ async fn per_model_breakdown_groups_by_model_descending() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.per_model(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let rows = q.per_model(Utc::now() - Duration::hours(1), 10, &crate::TeamScope::admin()).await.unwrap();
     let by: std::collections::HashMap<_, _> = rows.iter().map(|r| (r.model.as_str(), r.cost_cents)).collect();
     assert_eq!(by.get("gpt-4"), Some(&300));
     assert_eq!(by.get("claude-opus"), Some(&50));
@@ -219,7 +219,7 @@ async fn per_provider_breakdown_groups_by_provider() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.per_provider(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let rows = q.per_provider(Utc::now() - Duration::hours(1), 10, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(rows[0].provider, "anthropic");
     assert_eq!(rows[0].cost_cents, 300);
     assert_eq!(rows[1].provider, "openai");
@@ -248,7 +248,7 @@ async fn per_key_breakdown_uses_tags_key_id_with_unattributed_fallback() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.per_key(Utc::now() - Duration::hours(1), 10).await.unwrap();
+    let rows = q.per_key(Utc::now() - Duration::hours(1), 10, &crate::TeamScope::admin()).await.unwrap();
     let by: std::collections::HashMap<_, _> =
         rows.iter().map(|r| (r.key_id.as_str(), r.cost_cents)).collect();
     assert_eq!(by.get("ci-bot"), Some(&140));
@@ -281,7 +281,7 @@ async fn outcome_stats_counts_success_blocked_and_failures() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let stats = q.outcome_stats(Utc::now() - Duration::hours(1)).await.unwrap();
+    let stats = q.outcome_stats(Utc::now() - Duration::hours(1), &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(stats.total, 6);
     assert_eq!(stats.success, 3);
     assert_eq!(stats.blocked, 1);
@@ -311,7 +311,7 @@ async fn export_rows_returns_metadata_projection_newest_first() {
     w.await.unwrap();
 
     let q = AuditQuery::new(pool);
-    let rows = q.export_rows(Utc::now() - Duration::days(3650), 100).await.unwrap();
+    let rows = q.export_rows(Utc::now() - Duration::days(3650), 100, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(rows.len(), 2);
     // Newest first.
     assert_eq!(rows[0].agent_id, "a2");
@@ -342,14 +342,14 @@ async fn events_filtered_combines_axes() {
     let q = AuditQuery::new(pool);
     let since = Utc::now() - Duration::hours(1);
     // No filters: every event in the window.
-    assert_eq!(q.events_filtered(since, None, None, None, None, 100).await.unwrap().len(), 3);
+    assert_eq!(q.events_filtered(since, None, None, None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 3);
     // Agent axis.
-    assert_eq!(q.events_filtered(since, Some("support-bot"), None, None, None, 100).await.unwrap().len(), 2);
+    assert_eq!(q.events_filtered(since, Some("support-bot"), None, None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 2);
     // App axis (peer_app).
-    assert_eq!(q.events_filtered(since, None, Some("cursor"), None, None, 100).await.unwrap().len(), 1);
+    assert_eq!(q.events_filtered(since, None, Some("cursor"), None, None, 100, &crate::TeamScope::admin()).await.unwrap().len(), 1);
     // Agent AND tag combine to a single row.
     let rows = q
-        .events_filtered(since, Some("support-bot"), None, Some("customer_id"), Some("acme"), 100)
+        .events_filtered(since, Some("support-bot"), None, Some("customer_id"), Some("acme"), 100, &crate::TeamScope::admin())
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -373,7 +373,7 @@ async fn latency_percentiles_nearest_rank_over_window() {
 
     let q = AuditQuery::new(pool);
     let since = Utc::now() - Duration::hours(1);
-    let p = q.latency_percentiles(since).await.unwrap();
+    let p = q.latency_percentiles(since, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(p.total_count, 10);
     assert_eq!(p.ttft_count, 10);
     // n=10, nearest-rank index floor(p*(n-1)) on ascending [10..100]:
@@ -404,7 +404,7 @@ async fn latency_percentiles_null_ttft_yields_none() {
 
     let q = AuditQuery::new(pool);
     let since = Utc::now() - Duration::hours(1);
-    let p = q.latency_percentiles(since).await.unwrap();
+    let p = q.latency_percentiles(since, &crate::TeamScope::admin()).await.unwrap();
     assert_eq!(p.total_count, 3);
     assert!(p.total_p50_ms.is_some());
     // No streaming rows -> ttft sample is empty -> all None.
@@ -412,4 +412,48 @@ async fn latency_percentiles_null_ttft_yields_none() {
     assert_eq!(p.ttft_p50_ms, None);
     assert_eq!(p.ttft_p90_ms, None);
     assert_eq!(p.ttft_p99_ms, None);
+}
+
+/// Tier 2 §6.2 query-layer confidentiality: `TeamScope` filters every read.
+/// Seed three rows — team 1, team 2, and NULL (unassigned) — then prove:
+///   - admin sees all three;
+///   - `Teams([1])` sees ONLY team 1 (never team 2, never NULL);
+///   - `Teams([])` (no membership) sees NOTHING (fail closed).
+#[tokio::test]
+async fn team_scope_filters_period_total_and_per_agent() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+    // team_id is set directly on the SpendEvent (bypassing agent_assignments).
+    let mut t1 = wt::sample_event("a-t1", 100);
+    t1.spend.team_id = Some(1);
+    let mut t2 = wt::sample_event("a-t2", 200);
+    t2.spend.team_id = Some(2);
+    let null_row = wt::sample_event("a-null", 400); // team_id None
+    h.send(t1);
+    h.send(t2);
+    h.send(null_row);
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let since = Utc::now() - Duration::hours(1);
+
+    // Admin: everything (100 + 200 + 400).
+    assert_eq!(q.period_total(since, &crate::TeamScope::Admin).await.unwrap(), 700);
+    assert_eq!(q.per_agent(since, 50, &crate::TeamScope::Admin).await.unwrap().len(), 3);
+
+    // Team 1 only: just the 100 row; team 2 and NULL are invisible.
+    let only_t1 = crate::TeamScope::Teams(vec![1]);
+    assert_eq!(q.period_total(since, &only_t1).await.unwrap(), 100);
+    let rows = q.per_agent(since, 50, &only_t1).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].agent_id, "a-t1");
+
+    // No membership: nothing (NOT the NULL row, NOT anything).
+    let none = crate::TeamScope::Teams(vec![]);
+    assert_eq!(q.period_total(since, &none).await.unwrap(), 0);
+    assert!(q.per_agent(since, 50, &none).await.unwrap().is_empty());
+    assert!(q.export_rows(since, 50, &none).await.unwrap().is_empty());
 }

@@ -2,6 +2,61 @@ use crate::AuditPool;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+/// The team-visibility filter applied to EVERY analytics read (Tier 2 §6.2).
+///
+/// This is the ONE place team-scoping is expressed; [`TeamScope::and_clause`]
+/// produces the SQL fragment threaded into every query in this module (and the
+/// CSV export + WS stream upstream), so there is exactly one place to audit for
+/// a confidentiality leak. The panel builds it from `ResolvedSessionUser` via
+/// the `spend_scope` helper.
+///
+/// Semantics (design §6.2):
+/// - `Admin` — no filter: all rows including `team_id IS NULL` (unassigned).
+/// - `Teams(ids)` — `team_id IN (ids)`; an EMPTY id set matches NO rows (a
+///   non-admin with no team membership sees nothing — fail closed). NULL-team
+///   (unassigned) rows are NEVER visible to a non-admin.
+///
+/// The ids are `i64` from the DB, never user strings, so inlining them into the
+/// SQL fragment is injection-safe (sqlx cannot positionally bind a variadic
+/// `IN` list, and column/identifier-style interpolation of trusted integers is
+/// the same pattern `percentiles_for_column` already uses for a fixed column).
+#[derive(Debug, Clone)]
+pub enum TeamScope {
+    /// Sees everything, including unassigned (NULL-team) rows.
+    Admin,
+    /// Sees only rows whose `team_id` is in this set. Empty ⇒ no rows.
+    Teams(Vec<i64>),
+}
+
+impl TeamScope {
+    /// Convenience constructor for the admin (unfiltered) scope.
+    pub fn admin() -> Self {
+        TeamScope::Admin
+    }
+
+    /// An SQL fragment beginning with `" AND ..."` (or empty for `Admin`),
+    /// safe to concatenate after an existing `WHERE`. Every query in this
+    /// module appends this immediately after its `WHERE ts >= ?` (or other
+    /// leading predicate). Integers are inlined; no bind params are consumed,
+    /// so it composes with the existing positional binds without reordering.
+    pub fn and_clause(&self) -> String {
+        match self {
+            TeamScope::Admin => String::new(),
+            TeamScope::Teams(ids) if ids.is_empty() => {
+                // No memberships → match no rows. `team_id IN ()` is a SQL
+                // syntax error, so use an always-false predicate instead.
+                " AND 0 = 1".to_string()
+            }
+            TeamScope::Teams(ids) => {
+                let list =
+                    ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+                // NULL-team rows are excluded for non-admins (IN never matches NULL).
+                format!(" AND team_id IN ({list})")
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AuditQuery {
     pool: AuditPool,
@@ -137,23 +192,34 @@ impl AuditQuery {
         &self.pool
     }
 
-    pub async fn period_total(&self, since: DateTime<Utc>) -> Result<i64, sqlx::Error> {
-        let v: Option<i64> = sqlx::query_scalar(
+    pub async fn period_total(
+        &self,
+        since: DateTime<Utc>,
+        scope: &TeamScope,
+    ) -> Result<i64, sqlx::Error> {
+        let v: Option<i64> = sqlx::query_scalar(&format!(
             "SELECT COALESCE(SUM(actual_cost_cents),0) FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'",
-        )
+             WHERE ts >= ? AND outcome = 'success'{}",
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .fetch_one(&self.pool)
         .await?;
         Ok(v.unwrap_or(0))
     }
 
-    pub async fn per_agent(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerAgentRow>, sqlx::Error> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+    pub async fn per_agent(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+        scope: &TeamScope,
+    ) -> Result<Vec<PerAgentRow>, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
             "SELECT agent_id, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY agent_id ORDER BY c DESC LIMIT ?",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -165,12 +231,18 @@ impl AuditQuery {
     /// `peer_app` (anonymous: capture failed or arrived via non-UDS path)
     /// are rolled into a single `"(anonymous)"` bucket; that bucket is
     /// always the catch-all so the per-app slice sums to `period_total`.
-    pub async fn per_app(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerAppRow>, sqlx::Error> {
-        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+    pub async fn per_app(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+        scope: &TeamScope,
+    ) -> Result<Vec<PerAppRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(&format!(
             "SELECT peer_app, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY peer_app ORDER BY c DESC LIMIT ?",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -186,14 +258,19 @@ impl AuditQuery {
 
     /// Successful spend grouped into hourly buckets since `since`, ascending.
     /// Buckets with no spend are simply absent (the UI renders gaps as zero).
-    pub async fn period_series(&self, since: DateTime<Utc>) -> Result<Vec<SeriesPoint>, sqlx::Error> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+    pub async fn period_series(
+        &self,
+        since: DateTime<Utc>,
+        scope: &TeamScope,
+    ) -> Result<Vec<SeriesPoint>, sqlx::Error> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
             "SELECT strftime('%Y-%m-%dT%H:00:00Z', ts) AS bucket,
                     COALESCE(SUM(actual_cost_cents),0) AS c
              FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY bucket ORDER BY bucket ASC",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .fetch_all(&self.pool)
         .await?;
@@ -203,12 +280,18 @@ impl AuditQuery {
     /// Group successful spend by `model`, top `limit` descending. Rows with a
     /// NULL `model` roll into a single `"(unknown)"` bucket (mirrors `per_app`'s
     /// `"(anonymous)"` catch-all) so the slice sums to `period_total`.
-    pub async fn per_model(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerModelRow>, sqlx::Error> {
-        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+    pub async fn per_model(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+        scope: &TeamScope,
+    ) -> Result<Vec<PerModelRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(&format!(
             "SELECT model, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY model ORDER BY c DESC LIMIT ?",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -228,12 +311,14 @@ impl AuditQuery {
         &self,
         since: DateTime<Utc>,
         limit: i64,
+        scope: &TeamScope,
     ) -> Result<Vec<PerProviderRow>, sqlx::Error> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64)> = sqlx::query_as(&format!(
             "SELECT provider, COALESCE(SUM(actual_cost_cents),0) AS c FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY provider ORDER BY c DESC LIMIT ?",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -244,14 +329,20 @@ impl AuditQuery {
     /// Group successful spend by virtual-key id, top `limit` descending. See
     /// [`PerKeyRow`]: there is no `key_id` column, so this reads the id from
     /// `tags.key_id`; rows without that tag fold into `"(unattributed)"`.
-    pub async fn per_key(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<PerKeyRow>, sqlx::Error> {
-        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(
+    pub async fn per_key(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+        scope: &TeamScope,
+    ) -> Result<Vec<PerKeyRow>, sqlx::Error> {
+        let rows: Vec<(Option<String>, i64)> = sqlx::query_as(&format!(
             "SELECT json_extract(tags, '$.key_id') AS k,
                     COALESCE(SUM(actual_cost_cents),0) AS c
              FROM spend_events
-             WHERE ts >= ? AND outcome = 'success'
+             WHERE ts >= ? AND outcome = 'success'{}
              GROUP BY k ORDER BY c DESC LIMIT ?",
-        )
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -270,27 +361,35 @@ impl AuditQuery {
     /// non-success outcome (the "top failure reasons"). Unlike the spend
     /// breakdowns this counts EVERY event in the window regardless of outcome
     /// (so the error rate has the full denominator). Content-free.
-    pub async fn outcome_stats(&self, since: DateTime<Utc>) -> Result<OutcomeStats, sqlx::Error> {
+    pub async fn outcome_stats(
+        &self,
+        since: DateTime<Utc>,
+        scope: &TeamScope,
+    ) -> Result<OutcomeStats, sqlx::Error> {
         let since = since.to_rfc3339();
-        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ?")
-            .bind(&since)
-            .fetch_one(&self.pool)
-            .await?;
-        let success: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND outcome = 'success'")
+        let sc = scope.and_clause();
+        let total: i64 =
+            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM spend_events WHERE ts >= ?{sc}"))
                 .bind(&since)
                 .fetch_one(&self.pool)
                 .await?;
-        let blocked: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND decision = 'blocked'")
-                .bind(&since)
-                .fetch_one(&self.pool)
-                .await?;
-        let failures: Vec<(String, i64)> = sqlx::query_as(
+        let success: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND outcome = 'success'{sc}"
+        ))
+        .bind(&since)
+        .fetch_one(&self.pool)
+        .await?;
+        let blocked: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND decision = 'blocked'{sc}"
+        ))
+        .bind(&since)
+        .fetch_one(&self.pool)
+        .await?;
+        let failures: Vec<(String, i64)> = sqlx::query_as(&format!(
             "SELECT outcome, COUNT(*) AS c FROM spend_events
-             WHERE ts >= ? AND outcome != 'success'
+             WHERE ts >= ? AND outcome != 'success'{sc}
              GROUP BY outcome ORDER BY c DESC",
-        )
+        ))
         .bind(&since)
         .fetch_all(&self.pool)
         .await?;
@@ -315,12 +414,17 @@ impl AuditQuery {
     /// small. NULL columns (e.g. `ttft_ms` for non-streaming/buffered rows) are
     /// excluded by the `IS NOT NULL` predicate, so they never skew the sample —
     /// a window with zero streaming rows yields `ttft_* = None` honestly.
-    pub async fn latency_percentiles(&self, since: DateTime<Utc>) -> Result<LatencyPercentiles, sqlx::Error> {
+    pub async fn latency_percentiles(
+        &self,
+        since: DateTime<Utc>,
+        scope: &TeamScope,
+    ) -> Result<LatencyPercentiles, sqlx::Error> {
         let since = since.to_rfc3339();
+        let sc = scope.and_clause();
         let (total_count, total_p50, total_p90, total_p99) =
-            self.percentiles_for_column("duration_ms", &since).await?;
+            self.percentiles_for_column("duration_ms", &since, &sc).await?;
         let (ttft_count, ttft_p50, ttft_p90, ttft_p99) =
-            self.percentiles_for_column("ttft_ms", &since).await?;
+            self.percentiles_for_column("ttft_ms", &since, &sc).await?;
         Ok(LatencyPercentiles {
             total_count,
             total_p50_ms: total_p50,
@@ -341,9 +445,10 @@ impl AuditQuery {
         &self,
         col: &str,
         since: &str,
+        scope_clause: &str,
     ) -> Result<(i64, Option<i64>, Option<i64>, Option<i64>), sqlx::Error> {
         let count: i64 = sqlx::query_scalar(&format!(
-            "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL"
+            "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL{scope_clause}"
         ))
         .bind(since)
         .fetch_one(&self.pool)
@@ -351,9 +456,9 @@ impl AuditQuery {
         if count == 0 {
             return Ok((0, None, None, None));
         }
-        let p50 = self.percentile_at(col, since, count, 0.50).await?;
-        let p90 = self.percentile_at(col, since, count, 0.90).await?;
-        let p99 = self.percentile_at(col, since, count, 0.99).await?;
+        let p50 = self.percentile_at(col, since, count, 0.50, scope_clause).await?;
+        let p90 = self.percentile_at(col, since, count, 0.90, scope_clause).await?;
+        let p99 = self.percentile_at(col, since, count, 0.99, scope_clause).await?;
         Ok((count, p50, p90, p99))
     }
 
@@ -366,11 +471,12 @@ impl AuditQuery {
         since: &str,
         n: i64,
         p: f64,
+        scope_clause: &str,
     ) -> Result<Option<i64>, sqlx::Error> {
         // floor(p * (n-1)), clamped to [0, n-1]. n >= 1 here (caller guards 0).
         let idx = ((p * (n - 1) as f64).floor() as i64).clamp(0, n - 1);
         let v: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT {col} FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL
+            "SELECT {col} FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL{scope_clause}
              ORDER BY {col} ASC LIMIT 1 OFFSET ?"
         ))
         .bind(since)
@@ -384,12 +490,18 @@ impl AuditQuery {
     /// Metadata-only rows of `spend_events` in the window, newest first, for the
     /// CSV export. Caps at `limit` rows. Content-free projection (see
     /// [`ExportRow`]).
-    pub async fn export_rows(&self, since: DateTime<Utc>, limit: i64) -> Result<Vec<ExportRow>, sqlx::Error> {
-        sqlx::query_as::<_, ExportRow>(
+    pub async fn export_rows(
+        &self,
+        since: DateTime<Utc>,
+        limit: i64,
+        scope: &TeamScope,
+    ) -> Result<Vec<ExportRow>, sqlx::Error> {
+        sqlx::query_as::<_, ExportRow>(&format!(
             "SELECT ts, agent_id, provider, model, decision, outcome,
                     input_tokens, output_tokens, estimated_cost_cents, actual_cost_cents
-             FROM spend_events WHERE ts >= ? ORDER BY ts DESC LIMIT ?",
-        )
+             FROM spend_events WHERE ts >= ?{} ORDER BY ts DESC LIMIT ?",
+            scope.and_clause()
+        ))
         .bind(since.to_rfc3339())
         .bind(limit)
         .fetch_all(&self.pool)
@@ -444,10 +556,12 @@ impl AuditQuery {
         &self,
         since: DateTime<Utc>,
         limit: i64,
+        scope: &TeamScope,
     ) -> Result<Vec<EventRow>, sqlx::Error> {
         let rows: Vec<EventRowTuple> = sqlx::query_as(&format!(
-            "SELECT {EVENT_COLS} FROM spend_events WHERE decision != 'allowed' AND ts >= ?
+            "SELECT {EVENT_COLS} FROM spend_events WHERE decision != 'allowed' AND ts >= ?{}
              ORDER BY ts DESC LIMIT ?",
+            scope.and_clause()
         ))
         .bind(since.to_rfc3339())
         .bind(limit)
@@ -459,6 +573,7 @@ impl AuditQuery {
     /// Per-request events matching any combination of agent / app / tag, within
     /// the time window, newest first. Filters that are `None` are not applied —
     /// no filter means "all events since". Powers the panel's usage drill-down.
+    #[allow(clippy::too_many_arguments)] // since + 4 optional filters + limit + scope
     pub async fn events_filtered(
         &self,
         since: DateTime<Utc>,
@@ -467,8 +582,12 @@ impl AuditQuery {
         tag_key: Option<&str>,
         tag_value: Option<&str>,
         limit: i64,
+        scope: &TeamScope,
     ) -> Result<Vec<EventRow>, sqlx::Error> {
-        let mut sql = format!("SELECT {EVENT_COLS} FROM spend_events WHERE ts >= ?");
+        // Team scope appended first (no bind params) so the later optional
+        // agent/app/tag binds keep their positional order.
+        let mut sql =
+            format!("SELECT {EVENT_COLS} FROM spend_events WHERE ts >= ?{}", scope.and_clause());
         if agent.is_some() {
             sql.push_str(" AND agent_id = ?");
         }
