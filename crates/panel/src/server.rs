@@ -23,6 +23,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/spend/by_provider", get(crate::routes::by_provider))
         .route("/api/spend/by_key", get(crate::routes::by_key))
         .route("/api/spend/outcomes", get(crate::routes::outcomes))
+        .route("/api/spend/latency", get(crate::routes::latency))
         .route("/api/spend/export.csv", get(crate::routes::export_csv))
         .route("/api/spend/events", get(crate::routes::spend_events))
         .route("/api/approvals", get(crate::approvals::get_approvals))

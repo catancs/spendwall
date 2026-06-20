@@ -1,0 +1,13 @@
+-- Time-to-first-token (TTFT) latency, content-free.
+--
+-- Wall-clock milliseconds from upstream request dispatch to the first
+-- streamed byte received from the provider. Captured only on the SSE
+-- streaming path (see crates/proxy/src/streaming.rs); the total latency
+-- already lives in the `duration_ms` column from the initial schema.
+--
+-- Nullable by design: pre-existing rows get NULL, and any event that never
+-- streamed a token records NULL too — non-streaming responses (TTFT is
+-- ill-defined; the buffered path measures total latency only), blocked /
+-- denied / cancelled requests, and reconciliation/webhook traffic. A NULL
+-- here means "no first-token timing available", distinct from a measured 0.
+ALTER TABLE spend_events ADD COLUMN ttft_ms INTEGER;

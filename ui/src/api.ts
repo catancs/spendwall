@@ -166,6 +166,37 @@ export async function fetchOutcomes(sinceMinutes: number): Promise<OutcomeStats>
   };
 }
 
+/// GET /api/spend/latency — TTFT + total-latency percentiles over the window.
+/// Content-free: counts + millisecond numbers only. Percentiles are null when
+/// no row in the window carried the relevant timing (e.g. ttft_* is null when
+/// there were no streaming requests; the buffered/non-streaming path records
+/// total latency only).
+export interface LatencyPercentiles {
+  total_count: number;
+  total_p50_ms: number | null;
+  total_p90_ms: number | null;
+  total_p99_ms: number | null;
+  ttft_count: number;
+  ttft_p50_ms: number | null;
+  ttft_p90_ms: number | null;
+  ttft_p99_ms: number | null;
+}
+
+export async function fetchLatency(sinceMinutes: number): Promise<LatencyPercentiles> {
+  const r = await fetch(`/api/spend/latency?since_minutes=${sinceMinutes}`);
+  const j = await r.json();
+  return {
+    total_count: j.total_count ?? 0,
+    total_p50_ms: j.total_p50_ms ?? null,
+    total_p90_ms: j.total_p90_ms ?? null,
+    total_p99_ms: j.total_p99_ms ?? null,
+    ttft_count: j.ttft_count ?? 0,
+    ttft_p50_ms: j.ttft_p50_ms ?? null,
+    ttft_p90_ms: j.ttft_p90_ms ?? null,
+    ttft_p99_ms: j.ttft_p99_ms ?? null,
+  };
+}
+
 /// Build the CSV-export URL for a time window. It is a plain GET (session-gated
 /// like the other read routes), so a normal navigation/anchor download works —
 /// no CSRF header needed for a read.

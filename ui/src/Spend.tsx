@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   exportCsvUrl,
+  fetchLatency,
   fetchOutcomes,
   fetchPerAgent,
   fetchPerApp,
@@ -8,6 +9,7 @@ import {
   fetchPerModel,
   fetchPerProvider,
   fetchSeries,
+  type LatencyPercentiles,
   type OutcomeStats,
   type PerAgentRow,
   type PerAppRow,
@@ -191,6 +193,53 @@ function ErrorRate({ stats }: { stats: OutcomeStats }) {
   );
 }
 
+/** Latency percentiles: total request latency + time-to-first-token (TTFT),
+ *  p50/p90/p99. Content-free (millisecond numbers only). TTFT is populated only
+ *  by streamed requests; the row shows "—" with an "n=0" hint when no streaming
+ *  traffic fell in the window. */
+function Latency({ stats }: { stats: LatencyPercentiles }) {
+  const ms = (v: number | null): string => (v == null ? "—" : `${v} ms`);
+  return (
+    <div className="card flush">
+      <div className="card-h">
+        <h2>Latency</h2>
+        <span className="meta">last 60 min</span>
+      </div>
+      {stats.total_count === 0 ? (
+        <p className="empty">No requests yet.</p>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th></th>
+              <th className="num">p50</th>
+              <th className="num">p90</th>
+              <th className="num">p99</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr title={`Total request latency · n=${stats.total_count}`}>
+              <td>Total</td>
+              <td className="num">{ms(stats.total_p50_ms)}</td>
+              <td className="num">{ms(stats.total_p90_ms)}</td>
+              <td className="num">{ms(stats.total_p99_ms)}</td>
+            </tr>
+            <tr title={`Time to first token (streaming only) · n=${stats.ttft_count}`}>
+              <td>
+                TTFT
+                {stats.ttft_count === 0 && <span className="muted"> · n=0</span>}
+              </td>
+              <td className="num">{ms(stats.ttft_p50_ms)}</td>
+              <td className="num">{ms(stats.ttft_p90_ms)}</td>
+              <td className="num">{ms(stats.ttft_p99_ms)}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 export function Spend() {
   const [series, setSeries] = useState<SeriesPoint[]>([]);
   const [agents, setAgents] = useState<PerAgentRow[]>([]);
@@ -204,6 +253,16 @@ export function Spend() {
     blocked: 0,
     failures: [],
   });
+  const [latency, setLatency] = useState<LatencyPercentiles>({
+    total_count: 0,
+    total_p50_ms: null,
+    total_p90_ms: null,
+    total_p99_ms: null,
+    ttft_count: 0,
+    ttft_p50_ms: null,
+    ttft_p90_ms: null,
+    ttft_p99_ms: null,
+  });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = () => {
@@ -214,6 +273,7 @@ export function Spend() {
     fetchPerProvider(60).then(setProviders);
     fetchPerKey(60).then(setKeys);
     fetchOutcomes(60).then(setOutcomes);
+    fetchLatency(60).then(setLatency);
   };
 
   useEffect(() => {
@@ -278,6 +338,9 @@ export function Spend() {
           rows={keys.map((k) => ({ name: k.key_id, cost_cents: k.cost_cents }))}
         />
         <ErrorRate stats={outcomes} />
+      </div>
+      <div className="grid-2">
+        <Latency stats={latency} />
       </div>
     </>
   );

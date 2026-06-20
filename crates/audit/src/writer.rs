@@ -98,8 +98,8 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>, redaction: &Redactio
         let res = sqlx::query(
             "INSERT INTO spend_events (id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
              estimated_cost_cents, actual_cost_cents, decision, binding_caps, tags, request_id, upstream_status,
-             duration_ms, outcome, peer_pid, peer_uid, peer_exe, peer_app)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             duration_ms, outcome, peer_pid, peer_uid, peer_exe, peer_app, ttft_ms)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT(id) DO NOTHING")
             .bind(ev.spend.request_id.as_str())
             .bind(ev.spend.ts.to_rfc3339())
@@ -122,6 +122,7 @@ async fn flush(pool: &AuditPool, buf: &mut Vec<AuditEvent>, redaction: &Redactio
             .bind(peer_uid)
             .bind(peer_exe)
             .bind(peer_app)
+            .bind(ev.spend.ttft_ms)
             .execute(&mut *tx).await;
         if let Err(e) = res {
             error!("audit insert failed: {e}");

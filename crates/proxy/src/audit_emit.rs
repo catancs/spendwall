@@ -38,6 +38,7 @@ pub(crate) async fn emit_blocked_audit(
             output_tokens: None,
             estimated_cost_cents: estimated_cents,
             actual_cost_cents: None,
+            ttft_ms: None,
             tags,
         },
         decision_str: "blocked".into(),
@@ -73,6 +74,7 @@ pub(crate) async fn emit_unreachable_audit(
             output_tokens: None,
             estimated_cost_cents: estimated_cents,
             actual_cost_cents: None,
+            ttft_ms: None,
             tags,
         },
         decision_str: "allowed".into(),
@@ -112,6 +114,10 @@ pub(crate) struct StreamingAuditCtx {
     /// audit row; also used to compute a partial cost estimate when we don't
     /// have full usage token counts (the reconciler will correct later).
     pub cancel_outcome: CancelOutcome,
+    /// Time-to-first-token in milliseconds (first streamed byte minus upstream
+    /// dispatch). `None` when no byte ever streamed (empty/errored/cancelled
+    /// before first chunk). Persisted to `spend_events.ttft_ms`; content-free.
+    pub ttft_ms: Option<i64>,
 }
 
 /// Emit the post-stream audit row given a context and a normalized
@@ -128,6 +134,7 @@ async fn emit_streaming_audit_inner(
     output_tok: Option<i64>,
 ) {
     let success = ctx.upstream_status.is_success();
+    let ttft_ms = ctx.ttft_ms;
 
     let (decision_str, outcome, actual_cents, effective_output_tok) = match ctx.cancel_outcome {
         CancelOutcome::KillSwitched { bytes_seen } => {
@@ -190,6 +197,7 @@ async fn emit_streaming_audit_inner(
             output_tokens: effective_output_tok,
             estimated_cost_cents: ctx.estimated_cents,
             actual_cost_cents: actual_cents,
+            ttft_ms,
             tags: ctx.tags,
         },
         decision_str,

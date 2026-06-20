@@ -89,6 +89,25 @@ pub struct OutcomeCount {
     pub count: i64,
 }
 
+/// Latency percentiles over a time window, content-free. `total_*` are computed
+/// over `duration_ms` (the full request latency, present on most rows);
+/// `ttft_*` over `ttft_ms` (time-to-first-token, only the SSE streaming path
+/// populates it). Each percentile is `None` when no row in the window has a
+/// non-NULL value for that column (`count == 0`). `total_count` / `ttft_count`
+/// are the sample sizes the percentiles were drawn from, so the UI can show
+/// "n=…" and suppress noisy percentiles on tiny samples.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LatencyPercentiles {
+    pub total_count: i64,
+    pub total_p50_ms: Option<i64>,
+    pub total_p90_ms: Option<i64>,
+    pub total_p99_ms: Option<i64>,
+    pub ttft_count: i64,
+    pub ttft_p50_ms: Option<i64>,
+    pub ttft_p90_ms: Option<i64>,
+    pub ttft_p99_ms: Option<i64>,
+}
+
 /// One CSV-export row of `spend_events` — the metadata-only column projection
 /// streamed by the panel's `/api/spend/export.csv` route. Content-free: no
 /// tags, no request bodies, only the per-request envelope.
@@ -281,6 +300,85 @@ impl AuditQuery {
             blocked,
             failures: failures.into_iter().map(|(outcome, count)| OutcomeCount { outcome, count }).collect(),
         })
+    }
+
+    /// Latency percentiles (p50/p90/p99) over `duration_ms` (total request
+    /// latency) and `ttft_ms` (time-to-first-token) for the window since
+    /// `since`. Content-free: every output is a count or a millisecond number.
+    ///
+    /// APPROACH (SQLite has no native percentile fn): for each column we
+    /// count the non-NULL rows in the window (`n`), then for each percentile
+    /// `p` fetch the single value at the nearest-rank index
+    /// `floor(p * (n - 1))` from the ascending-ordered list via
+    /// `ORDER BY col ASC LIMIT 1 OFFSET ?`. This is O(n log n) per fetch on the
+    /// `ts` index range; with the per-1h-window UI cadence the row counts are
+    /// small. NULL columns (e.g. `ttft_ms` for non-streaming/buffered rows) are
+    /// excluded by the `IS NOT NULL` predicate, so they never skew the sample —
+    /// a window with zero streaming rows yields `ttft_* = None` honestly.
+    pub async fn latency_percentiles(&self, since: DateTime<Utc>) -> Result<LatencyPercentiles, sqlx::Error> {
+        let since = since.to_rfc3339();
+        let (total_count, total_p50, total_p90, total_p99) =
+            self.percentiles_for_column("duration_ms", &since).await?;
+        let (ttft_count, ttft_p50, ttft_p90, ttft_p99) =
+            self.percentiles_for_column("ttft_ms", &since).await?;
+        Ok(LatencyPercentiles {
+            total_count,
+            total_p50_ms: total_p50,
+            total_p90_ms: total_p90,
+            total_p99_ms: total_p99,
+            ttft_count,
+            ttft_p50_ms: ttft_p50,
+            ttft_p90_ms: ttft_p90,
+            ttft_p99_ms: ttft_p99,
+        })
+    }
+
+    /// Returns `(count, p50, p90, p99)` for one INTEGER column over the window.
+    /// `col` is a fixed internal identifier (`"duration_ms"` | `"ttft_ms"`) —
+    /// never user input — so interpolating it into the SQL is safe (sqlx can't
+    /// bind a column name). Each percentile is `None` when `count == 0`.
+    async fn percentiles_for_column(
+        &self,
+        col: &str,
+        since: &str,
+    ) -> Result<(i64, Option<i64>, Option<i64>, Option<i64>), sqlx::Error> {
+        let count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL"
+        ))
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await?;
+        if count == 0 {
+            return Ok((0, None, None, None));
+        }
+        let p50 = self.percentile_at(col, since, count, 0.50).await?;
+        let p90 = self.percentile_at(col, since, count, 0.90).await?;
+        let p99 = self.percentile_at(col, since, count, 0.99).await?;
+        Ok((count, p50, p90, p99))
+    }
+
+    /// Fetch the nearest-rank percentile value for `col`: the value at index
+    /// `floor(p * (n - 1))` in the ascending-sorted, non-NULL list of length
+    /// `n`. `col` is a fixed internal identifier (see `percentiles_for_column`).
+    async fn percentile_at(
+        &self,
+        col: &str,
+        since: &str,
+        n: i64,
+        p: f64,
+    ) -> Result<Option<i64>, sqlx::Error> {
+        // floor(p * (n-1)), clamped to [0, n-1]. n >= 1 here (caller guards 0).
+        let idx = ((p * (n - 1) as f64).floor() as i64).clamp(0, n - 1);
+        let v: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT {col} FROM spend_events WHERE ts >= ? AND {col} IS NOT NULL
+             ORDER BY {col} ASC LIMIT 1 OFFSET ?"
+        ))
+        .bind(since)
+        .bind(idx)
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+        Ok(v)
     }
 
     /// Metadata-only rows of `spend_events` in the window, newest first, for the

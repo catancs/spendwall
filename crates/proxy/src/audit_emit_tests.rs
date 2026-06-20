@@ -105,6 +105,7 @@ fn make_streaming_ctx(cancel_outcome: CancelOutcome, input_tokens_hint: i64) -> 
         estimated_cents: input_tokens_hint,
         upstream_status: http::StatusCode::OK,
         cancel_outcome,
+        ttft_ms: Some(42),
     }
 }
 
@@ -126,6 +127,8 @@ async fn emit_streaming_audit__kill_switched_uses_partial_cost_estimate() {
     assert_eq!(ev.decision_str, "kill_switched");
     assert_eq!(ev.spend.output_tokens, Some(expected_output_tok));
     assert_eq!(ev.spend.actual_cost_cents, Some(expected_cents));
+    // TTFT from the ctx propagates onto the persisted SpendEvent row.
+    assert_eq!(ev.spend.ttft_ms, Some(42));
 }
 
 #[tokio::test]

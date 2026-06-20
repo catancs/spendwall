@@ -237,6 +237,65 @@ async fn outcomes_reports_error_rate_counts() {
     assert_eq!(failures[0]["count"], 2);
 }
 
+/// Insert one `spend_events` row carrying explicit `duration_ms` + `ttft_ms`
+/// (the base `seed_event` leaves both NULL). `ttft` is `None` for the
+/// non-streaming/buffered shape. Mirrors the audit writer's column order.
+async fn seed_latency_row(state: &AppState, id: &str, duration_ms: i64, ttft_ms: Option<i64>) {
+    sqlx::query(
+        "INSERT INTO spend_events
+            (id, ts, agent_id, provider, model, source, input_tokens, output_tokens,
+             estimated_cost_cents, actual_cost_cents, decision, binding_caps, tags,
+             request_id, outcome, duration_ms, ttft_ms)
+         VALUES (?, ?, 'a', 'openai', 'gpt-4', 'proxy', 100, 40, 0, 0,
+                 'allowed', '[]', '{}', ?, 'success', ?, ?)",
+    )
+    .bind(id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(id)
+    .bind(duration_ms)
+    .bind(ttft_ms)
+    .execute(state.audit.pool())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn latency_empty_then_reports_percentiles_and_null_ttft() {
+    let state = AppState::for_test().await;
+    // Empty DB: 200 with a zeroed object (count 0, percentiles null).
+    let app = build_router(state.clone());
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/spend/latency?since_minutes=60").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["total_count"], 0);
+    assert_eq!(json["ttft_count"], 0);
+    assert!(json["total_p50_ms"].is_null());
+    assert!(json["ttft_p50_ms"].is_null());
+
+    // 5 rows: duration_ms 10..50; ttft set on the first three, NULL on the rest.
+    seed_latency_row(&state, "l1", 10, Some(5)).await;
+    seed_latency_row(&state, "l2", 20, Some(10)).await;
+    seed_latency_row(&state, "l3", 30, Some(15)).await;
+    seed_latency_row(&state, "l4", 40, None).await;
+    seed_latency_row(&state, "l5", 50, None).await;
+
+    let resp = server.get("/api/spend/latency?since_minutes=60").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    // total: n=5 over [10,20,30,40,50]; nearest-rank floor(p*(n-1)):
+    //   p50 -> idx 2 -> 30; p90 -> idx 3 -> 40; p99 -> idx 3 -> 40.
+    assert_eq!(json["total_count"], 5);
+    assert_eq!(json["total_p50_ms"], 30);
+    assert_eq!(json["total_p90_ms"], 40);
+    assert_eq!(json["total_p99_ms"], 40);
+    // ttft: only 3 non-NULL rows [5,10,15]; NULL rows excluded from the sample.
+    //   p50 -> idx 1 -> 10; p90 -> idx 1 -> 10.
+    assert_eq!(json["ttft_count"], 3);
+    assert_eq!(json["ttft_p50_ms"], 10);
+    assert_eq!(json["ttft_p90_ms"], 10);
+}
+
 #[tokio::test]
 async fn export_csv_streams_header_and_rows() {
     let state = AppState::for_test().await;

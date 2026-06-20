@@ -21,6 +21,15 @@ pub struct SpendEvent {
     pub estimated_cost_cents: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual_cost_cents: Option<i64>,
+    /// Time-to-first-token in milliseconds: wall-clock from upstream request
+    /// dispatch to the first streamed byte received from the provider. Only
+    /// meaningful on the streaming path; `None` for non-streaming responses,
+    /// blocked/denied/cancelled requests, and any path that never reached the
+    /// upstream (the full latency lives in `AuditEvent::duration_ms`). Nullable
+    /// in the DB (migration 20260619120000_add_ttft.sql). Content-free: a
+    /// metadata-only latency measurement, never response bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<i64>,
     #[serde(default)]
     pub tags: HashMap<String, String>,
 }

@@ -354,3 +354,62 @@ async fn events_filtered_combines_axes() {
         .unwrap();
     assert_eq!(rows.len(), 1);
 }
+
+#[tokio::test]
+async fn latency_percentiles_nearest_rank_over_window() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 256);
+    // 10 rows with duration_ms 10,20,...,100; ttft_ms is half each.
+    for i in 1..=10i64 {
+        let mut ev = wt::sample_event("lat", i);
+        ev.duration_ms = Some(i * 10);
+        ev.spend.ttft_ms = Some(i * 5);
+        h.send(ev);
+    }
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let since = Utc::now() - Duration::hours(1);
+    let p = q.latency_percentiles(since).await.unwrap();
+    assert_eq!(p.total_count, 10);
+    assert_eq!(p.ttft_count, 10);
+    // n=10, nearest-rank index floor(p*(n-1)) on ascending [10..100]:
+    //   p50 -> idx 4 -> 50; p90 -> idx 8 -> 90; p99 -> idx 8 -> 90.
+    assert_eq!(p.total_p50_ms, Some(50));
+    assert_eq!(p.total_p90_ms, Some(90));
+    assert_eq!(p.total_p99_ms, Some(90));
+    // ttft is half: idx 4 -> 25; idx 8 -> 45.
+    assert_eq!(p.ttft_p50_ms, Some(25));
+    assert_eq!(p.ttft_p90_ms, Some(45));
+}
+
+#[tokio::test]
+async fn latency_percentiles_null_ttft_yields_none() {
+    let dir = tempdir().unwrap();
+    let pool = open_pool(&dir.path().join("a.db")).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    let (w, h) = AuditWriter::spawn(pool.clone(), 64);
+    // Rows with duration but NULL ttft (non-streaming/buffered shape).
+    for i in 1..=3i64 {
+        let mut ev = wt::sample_event("buf", i);
+        ev.duration_ms = Some(i * 100);
+        ev.spend.ttft_ms = None;
+        h.send(ev);
+    }
+    drop(h);
+    w.await.unwrap();
+
+    let q = AuditQuery::new(pool);
+    let since = Utc::now() - Duration::hours(1);
+    let p = q.latency_percentiles(since).await.unwrap();
+    assert_eq!(p.total_count, 3);
+    assert!(p.total_p50_ms.is_some());
+    // No streaming rows -> ttft sample is empty -> all None.
+    assert_eq!(p.ttft_count, 0);
+    assert_eq!(p.ttft_p50_ms, None);
+    assert_eq!(p.ttft_p90_ms, None);
+    assert_eq!(p.ttft_p99_ms, None);
+}

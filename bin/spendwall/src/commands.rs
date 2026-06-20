@@ -682,6 +682,9 @@ fn demo_event(
             output_tokens: Some(cents * 8),
             estimated_cost_cents: cents,
             actual_cost_cents: if allowed { Some(cents) } else { None },
+            // Synthetic TTFT for the demo Latency card: a plausible fraction of
+            // total latency on allowed (streamed) events; None otherwise.
+            ttft_ms: if allowed { Some(40 + (cents % 120)) } else { None },
             tags: std::collections::HashMap::new(),
         },
         decision_str: decision.to_string(),

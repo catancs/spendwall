@@ -19,6 +19,7 @@ pub fn sample_event(agent: &str, cents: i64) -> AuditEvent {
             output_tokens: Some(40),
             estimated_cost_cents: cents,
             actual_cost_cents: Some(cents),
+            ttft_ms: Some(50),
             tags: Default::default(),
         },
         decision_str: "allowed".into(),

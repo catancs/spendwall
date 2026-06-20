@@ -83,6 +83,19 @@ pub async fn outcomes(State(s): State<AppState>, Query(q): Query<SinceQuery>) ->
     }
 }
 
+/// `GET /api/spend/latency` — TTFT + total-latency percentiles (p50/p90/p99)
+/// over the window. Content-free (counts + millisecond numbers only). Fail-soft:
+/// a query error yields a zeroed object so the card renders an empty state.
+pub async fn latency(State(s): State<AppState>, Query(q): Query<SinceQuery>) -> Json<Value> {
+    match s.audit.latency_percentiles(since_from(&q)).await {
+        Ok(p) => Json(json!(p)),
+        Err(_) => Json(json!({
+            "total_count": 0, "total_p50_ms": null, "total_p90_ms": null, "total_p99_ms": null,
+            "ttft_count": 0, "ttft_p50_ms": null, "ttft_p90_ms": null, "ttft_p99_ms": null,
+        })),
+    }
+}
+
 /// One CSV field, RFC-4180-quoted: wrap in double-quotes and double any inner
 /// quote when the value contains a comma, quote, CR or LF; otherwise emit it
 /// raw. Empty (e.g. NULL columns) emit an empty field.

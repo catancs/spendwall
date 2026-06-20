@@ -252,6 +252,7 @@ pub(crate) async fn serve(
                                 output_tokens: None,
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
+                                ttft_ms: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_denied".into(),
@@ -279,6 +280,7 @@ pub(crate) async fn serve(
                                 output_tokens: None,
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
+                                ttft_ms: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_timeout".into(),
@@ -440,6 +442,8 @@ pub(crate) async fn serve(
                     output_tokens: None,
                     estimated_cost_cents: estimated_cents,
                     actual_cost_cents: None,
+                    // Kill-switched before any upstream byte streamed — no TTFT.
+                    ttft_ms: None,
                     tags: meta.tags.clone(),
                 },
                 decision_str: approval_audit_override
@@ -496,10 +500,12 @@ pub(crate) async fn serve(
         let bytes_stream = upstream_resp.bytes_stream();
 
         // Wrap the upstream bytes stream in the cancel-aware passthrough so
-        // a kill-switch or client disconnect is detected and recorded.
+        // a kill-switch or client disconnect is detected and recorded. The
+        // TTFT receiver fires with the first-byte arrival instant; the
+        // finalizer subtracts `started` (upstream dispatch) to derive TTFT.
         let kill_token = s.kill_switch.token_for(&agent_id);
-        let (cancellable, outcome_rx) =
-            crate::cancellation::cancel_aware_passthrough(bytes_stream, kill_token);
+        let (cancellable, outcome_rx, ttft_rx) =
+            crate::cancellation::cancel_aware_passthrough_with_ttft(bytes_stream, kill_token);
 
         let audit_tx = s.audit_tx.clone();
         let events = s.events.clone();
@@ -540,6 +546,12 @@ pub(crate) async fn serve(
                         .recv()
                         .await
                         .unwrap_or(crate::cancellation::CancelOutcome::Completed { bytes_seen: 0 });
+                    // TTFT: first-byte instant minus dispatch instant. `Err`
+                    // (sender dropped, no bytes streamed) → None.
+                    let ttft_ms = ttft_rx.await.ok().map(|first| {
+                        i64::try_from(first.saturating_duration_since(ctx_started).as_millis())
+                            .unwrap_or(i64::MAX)
+                    });
                     let ctx = crate::audit_emit::StreamingAuditCtx {
                         agent_id: ctx_agent_id,
                         request_id: ctx_request_id,
@@ -554,6 +566,7 @@ pub(crate) async fn serve(
                         estimated_cents: ctx_estimated_cents,
                         upstream_status: ctx_upstream_status,
                         cancel_outcome,
+                        ttft_ms,
                     };
                     crate::audit_emit::emit_streaming_audit(&audit_tx, &events, ctx, usage_opt).await;
                 });
@@ -569,6 +582,12 @@ pub(crate) async fn serve(
                         .recv()
                         .await
                         .unwrap_or(crate::cancellation::CancelOutcome::Completed { bytes_seen: 0 });
+                    // TTFT: first-byte instant minus dispatch instant. `Err`
+                    // (sender dropped, no bytes streamed) → None.
+                    let ttft_ms = ttft_rx.await.ok().map(|first| {
+                        i64::try_from(first.saturating_duration_since(ctx_started).as_millis())
+                            .unwrap_or(i64::MAX)
+                    });
                     let ctx = crate::audit_emit::StreamingAuditCtx {
                         agent_id: ctx_agent_id,
                         request_id: ctx_request_id,
@@ -583,6 +602,7 @@ pub(crate) async fn serve(
                         estimated_cents: ctx_estimated_cents,
                         upstream_status: ctx_upstream_status,
                         cancel_outcome,
+                        ttft_ms,
                     };
                     crate::audit_emit::emit_streaming_audit_openai(&audit_tx, &events, ctx, usage_opt).await;
                 });
@@ -634,6 +654,10 @@ pub(crate) async fn serve(
             output_tokens: output_tok,
             estimated_cost_cents: estimated_cents,
             actual_cost_cents: actual_cents,
+            // Non-streaming (buffered) path: TTFT is ill-defined — the whole
+            // response arrives at once. Recorded as None honestly; the total
+            // latency lives in `duration_ms` above. See SpendEvent::ttft_ms.
+            ttft_ms: None,
             tags: meta.tags.clone(),
         },
         decision_str: decision_str_final,

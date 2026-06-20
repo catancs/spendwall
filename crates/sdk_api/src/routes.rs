@@ -407,6 +407,9 @@ async fn spend_observe(
             output_tokens: req.output_tokens,
             estimated_cost_cents: req.estimated_cost_cents,
             actual_cost_cents: req.actual_cost_cents,
+            // The SDK observe path reports post-hoc usage metadata; it carries
+            // no streaming first-token timing, so TTFT is None here.
+            ttft_ms: None,
             tags: req.tags,
         },
         decision_str: req.decision,

@@ -16,12 +16,14 @@ fn spend_event_round_trip_serde() {
         output_tokens: Some(40),
         estimated_cost_cents: 12,
         actual_cost_cents: None,
+        ttft_ms: Some(85),
         tags: Default::default(),
     };
     let s = serde_json::to_string(&ev).unwrap();
     let back: SpendEvent = serde_json::from_str(&s).unwrap();
     assert_eq!(ev.request_id, back.request_id);
     assert_eq!(ev.estimated_cost_cents, back.estimated_cost_cents);
+    assert_eq!(ev.ttft_ms, back.ttft_ms);
 }
 
 #[test]
@@ -38,6 +40,7 @@ fn audit_event_outcome_kill_switched_serializes() {
             output_tokens: None,
             estimated_cost_cents: 0,
             actual_cost_cents: None,
+            ttft_ms: None,
             tags: Default::default(),
         },
         decision_str: "blocked".into(),
