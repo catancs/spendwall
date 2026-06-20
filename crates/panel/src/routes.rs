@@ -401,7 +401,8 @@ struct PoolStatusView {
 ///
 /// `config` is the current `GatewayConfig` snapshot (it derives `Serialize`);
 /// `pools_status` is the runtime breaker/weight state mapped to local DTOs.
-/// `cache_stats` is `null` for now — the UI renders that gracefully.
+/// `cache_stats` is live counters (entries/hits/misses/hit_rate) when any pool
+/// opts into caching, else `null` (the UI renders both).
 pub async fn get_gateway(State(s): State<AppState>) -> Json<Value> {
     let config = s.gateway.config();
     let pools_status: Vec<PoolStatusView> = s

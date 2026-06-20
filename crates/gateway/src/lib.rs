@@ -213,15 +213,28 @@ impl GatewayState {
         }
 
         // LB + failover ordering over currently-available members.
-        let weights: Vec<u32> = pool.members.iter().map(|m| m.weight).collect();
+        //
+        // Re-read the config snapshot UNDER the runtimes lock so the member count
+        // and weights are consistent with the per-pool breaker Vec. `reload`
+        // stores the config while holding this same lock, so a concurrent
+        // pool-shrink can never skew the two and index a truncated breaker Vec
+        // out of bounds (which, under `panic = "abort"`, would crash the daemon).
         let mut guard = self.runtimes.lock();
+        let cfg = self.config.load();
+        let pool = match cfg.pools.iter().find(|p| p.name == pool_name) {
+            Some(p) => p,
+            None => return Route::Default, // pool removed by a concurrent reload
+        };
         let rt = match guard.get_mut(&pool_name) {
             Some(rt) => rt,
-            None => return Route::Default, // should not happen (kept in sync on reload)
+            None => return Route::Default,
         };
-        let available: Vec<usize> = (0..pool.members.len())
-            .filter(|&i| rt.breakers[i].is_available())
-            .collect();
+        // With the consistent snapshot these lengths are equal; bound by the min
+        // and use `.get` anyway so any future invariant slip degrades to a
+        // dropped member rather than a panic on this hot path.
+        let n = pool.members.len().min(rt.breakers.len());
+        let weights: Vec<u32> = pool.members.iter().take(n).map(|m| m.weight).collect();
+        let available: Vec<usize> = (0..n).filter(|&i| rt.breakers[i].is_available()).collect();
         if available.is_empty() {
             // Rule matched but everything is open -> caller returns 503.
             return Route::Forward(Vec::new());
@@ -235,15 +248,13 @@ impl GatewayState {
 
         let targets = order
             .into_iter()
-            .map(|i| Target {
-                pool: pool_name.clone(),
-                member_idx: i,
-                base_url: pool.members[i].base_url.clone(),
-                headers: pool.members[i]
-                    .headers
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
+            .filter_map(|i| {
+                pool.members.get(i).map(|m| Target {
+                    pool: pool_name.clone(),
+                    member_idx: i,
+                    base_url: m.base_url.clone(),
+                    headers: m.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                })
             })
             .collect();
         Route::Forward(targets)
@@ -362,38 +373,44 @@ impl GatewayState {
     /// pool still exists).
     pub fn reload(&self, new: GatewayConfig) -> Result<(), GatewayConfigError> {
         new.validate()?;
-        {
-            let mut guard = self.runtimes.lock();
-            // Drop runtimes for pools that disappeared.
-            let keep: std::collections::HashSet<&str> =
-                new.pools.iter().map(|p| p.name.as_str()).collect();
-            guard.retain(|name, _| keep.contains(name.as_str()));
-            // Add new pools; resize SWRR for pools whose member count changed.
-            for p in &new.pools {
-                match guard.get_mut(&p.name) {
-                    Some(rt) => {
-                        let n = p.members.len();
-                        rt.swrr.resize(n);
-                        // Keep surviving breakers; (re)build to match member
-                        // count. Existing entries at the same index are kept;
-                        // extra ones dropped; new ones start Closed.
-                        if rt.breakers.len() > n {
-                            rt.breakers.truncate(n);
-                        } else {
-                            while rt.breakers.len() < n {
-                                rt.breakers.push(CircuitBreaker::new(
-                                    p.health.fail_threshold,
-                                    p.health.open_secs,
-                                ));
-                            }
+        // Hold the runtimes lock across BOTH the per-pool reconcile AND the
+        // config store, so a concurrent `route()` (which locks runtimes, then
+        // reads the config under that lock) can never observe a config whose
+        // member count disagrees with the per-pool breaker Vec — the skew that
+        // would otherwise index a truncated breaker out of bounds.
+        let mut guard = self.runtimes.lock();
+        // Drop runtimes for pools that disappeared.
+        let keep: std::collections::HashSet<&str> =
+            new.pools.iter().map(|p| p.name.as_str()).collect();
+        guard.retain(|name, _| keep.contains(name.as_str()));
+        // Add new pools; resize SWRR for pools whose member count changed.
+        for p in &new.pools {
+            match guard.get_mut(&p.name) {
+                Some(rt) => {
+                    let n = p.members.len();
+                    rt.swrr.resize(n);
+                    // Keep surviving breakers; (re)build to match member count.
+                    // Existing entries at the same index are kept; extra ones
+                    // dropped; new ones start Closed.
+                    if rt.breakers.len() > n {
+                        rt.breakers.truncate(n);
+                    } else {
+                        while rt.breakers.len() < n {
+                            rt.breakers.push(CircuitBreaker::new(
+                                p.health.fail_threshold,
+                                p.health.open_secs,
+                            ));
                         }
                     }
-                    None => {
-                        guard.insert(p.name.clone(), PoolRuntime::new(p));
-                    }
+                }
+                None => {
+                    guard.insert(p.name.clone(), PoolRuntime::new(p));
                 }
             }
         }
+        // Store the new config WHILE still holding the runtimes lock, then drop
+        // the guard — any `route()` that locks the runtimes sees a config/runtime
+        // pair from the same era.
         self.config.store(Arc::new(new));
         Ok(())
     }
@@ -775,5 +792,62 @@ mod tests {
         let status = gw.pools_status();
         assert_eq!(status.len(), 1);
         assert_eq!(status[0].name, "q");
+    }
+
+    // Regression: a pool-shrinking reload concurrent with in-flight route()
+    // calls must never index a truncated breaker Vec out of bounds. Before the
+    // config-store-under-lock fix this panicked within ~0.5s (and, with
+    // panic=abort in release, crashed the whole daemon). Asserts every task
+    // joins Ok — a panic in any router task surfaces as a join error here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reload_shrink_concurrent_with_route_never_panics() {
+        use std::sync::Arc;
+        let big = GatewayConfig {
+            pools: vec![pool_with(
+                "p",
+                false,
+                vec![
+                    member("https://a", 1),
+                    member("https://b", 1),
+                    member("https://c", 1),
+                    member("https://d", 1),
+                ],
+                3,
+            )],
+            rules: vec![rule_to("p", Some("*"))],
+            cache: CacheCfg::default(),
+        };
+        let small = GatewayConfig {
+            pools: vec![pool_with("p", false, vec![member("https://a", 1)], 3)],
+            rules: vec![rule_to("p", Some("*"))],
+            cache: CacheCfg::default(),
+        };
+        let gw = Arc::new(GatewayState::from_config(big.clone()));
+
+        let reloader = {
+            let gw = gw.clone();
+            tokio::spawn(async move {
+                for i in 0..3000 {
+                    let next = if i % 2 == 0 { small.clone() } else { big.clone() };
+                    let _ = gw.reload(next);
+                    tokio::task::yield_now().await;
+                }
+            })
+        };
+        let mut routers = Vec::new();
+        for _ in 0..6 {
+            let gw = gw.clone();
+            routers.push(tokio::spawn(async move {
+                let tags = HashMap::new();
+                for _ in 0..3000 {
+                    let d = desc("anthropic", "claude", "/v1/messages", false, &tags);
+                    let _ = gw.route(&d, b"{}").await;
+                }
+            }));
+        }
+        reloader.await.expect("reloader task panicked");
+        for r in routers {
+            r.await.expect("router task panicked (config/runtime skew?)");
+        }
     }
 }

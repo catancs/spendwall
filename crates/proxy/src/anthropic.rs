@@ -576,7 +576,6 @@ pub(crate) async fn serve(
             }
             Some(targets) => {
                 // --- Failover loop (Route::Forward) ------------------------
-                let mut last_resp: Option<reqwest::Response> = None;
                 for target in targets {
                     let url = format!("{}{upstream_path}", target.base_url);
                     let mut req = s.gateway.client().post(&url).body(upstream_body.clone());
@@ -594,17 +593,13 @@ pub(crate) async fn serve(
                         Ok(r) => {
                             let st = r.status();
                             if st.as_u16() == 429 || st.is_server_error() {
-                                // Retryable HTTP failure → mark member down,
-                                // advance to the next target. Keep the last
-                                // response so an exhausted loop can still see
-                                // there was *a* server-side answer (we 503 in
-                                // that case per spec).
+                                // Retryable HTTP failure → mark the member down
+                                // and advance to the next target.
                                 s.gateway.record(
                                     &target.pool,
                                     target.member_idx,
                                     spendwall_gateway::Outcome::Fail,
                                 );
-                                last_resp = Some(r);
                                 continue;
                             }
                             // Success (2xx) OR non-retryable (other 4xx): the
@@ -629,11 +624,9 @@ pub(crate) async fn serve(
                         }
                     }
                 }
-                // All targets exhausted. If the last attempt produced a
-                // retryable HTTP response (5xx/429), surface it; otherwise it
-                // was all connection errors → treat as unreachable. Either way
-                // the spec wants a 503 here, so collapse to Unreachable.
-                let _ = last_resp;
+                // All targets exhausted (every member errored or returned a
+                // retryable 5xx/429). Spec §6 wants a 503 here regardless of the
+                // last status, so collapse to Unreachable.
                 ForwardResult::Unreachable(None)
             }
         }
