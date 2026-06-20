@@ -175,6 +175,13 @@ impl TestDaemon {
                 ),
             )),
             fail_open_on_policy_unavailable: true,
+            // Tier 2: same agent→team resolver the audit writer uses at ingest.
+            // A tiny TTL keeps the proxy check fresh against assignments the test
+            // writes mid-run (vs the 5s production default) without flaking.
+            team_resolver: spendwall_audit::AgentTeamResolver::with_ttl(
+                pool.clone(),
+                std::time::Duration::from_millis(50),
+            ),
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

@@ -21,7 +21,7 @@ pub use reconcile_anthropic::AnthropicReconciler;
 pub use reconcile_openai::OpenAIReconciler;
 pub use reconcile_stripe::{InvoiceFinalized, InvoiceLine, StripeReconciler};
 pub use retention::{prune_anomaly_detections, prune_spend_events};
-pub use writer::{AuditWriter, AuditWriterHandle};
+pub use writer::{AgentTeamResolver, AuditWriter, AuditWriterHandle};
 
 // Re-exports needed for cross-crate audit ingress (sdk_api / proxy in plan 2).
 pub use spendwall_core::{AuditEvent, Outcome, SpendEvent};

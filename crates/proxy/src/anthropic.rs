@@ -60,6 +60,14 @@ pub(crate) async fn serve(
         .map(|p| p.estimate_cents(estimated_input, provider_default_output))
         .unwrap_or(0);
 
+    // Tier 2 team-aware enforcement: resolve this request's team from the SAME
+    // source ingest uses on the proxy path — `agent_assignments[agent_id]` via
+    // the shared `AgentTeamResolver` (the audit writer resolves the recorded
+    // spend_event's team through the identical type/cache). So a team-scoped cap
+    // enforces against exactly the team the resulting event is attributed to.
+    // `None` (unassigned agent) matches only global caps.
+    let team_id = s.team_resolver.team_for(agent_id.as_str()).await;
+
     let sr = SpendRequest {
         agent_id: agent_id.clone(),
         provider: provider.to_string(),
@@ -72,6 +80,7 @@ pub(crate) async fn serve(
         // Proxy traffic is not virtual-key authenticated (it uses the upstream
         // provider key, not a swk_ bearer), so no key attribution.
         key_id: None,
+        team_id,
     };
 
     let decision = match s.policy.evaluate(sr).await {

@@ -40,6 +40,7 @@ fn keyed_req(key_id: &str, cents: i64) -> SpendRequest {
         estimated_cost_cents: cents,
         app: None,
         key_id: Some(key_id.into()),
+        team_id: None,
     }
 }
 
@@ -77,6 +78,7 @@ async fn actor_evaluates_via_command() {
         estimated_cost_cents: 50,
         app: None,
         key_id: None,
+        team_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_allowed());
@@ -94,6 +96,7 @@ async fn actor_state_replace_swaps_caps() {
         estimated_cost_cents: 5,
         app: None,
         key_id: None,
+        team_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());
@@ -111,6 +114,7 @@ async fn actor_kill_switch_blocks_globally() {
         estimated_cost_cents: 1,
         app: None,
         key_id: None,
+        team_id: None,
     };
     let d = engine.evaluate(req).await.unwrap();
     assert!(d.is_blocked());

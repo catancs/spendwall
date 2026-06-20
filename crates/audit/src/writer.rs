@@ -3,58 +3,85 @@ use spendwall_core::{AuditEvent, RedactionConfig};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
 pub struct AuditWriter;
 
-/// Proxy-path team attribution cache (Tier 2 §5.3 step 2). The audit writer is
-/// the single choke point every spend event flows through, so it is where the
-/// proxy path's `team_id = agent_assignments[agent_id]` is resolved (the proxy
-/// has no key identity, only `agent_id`). The SDK/UDS path sets `team_id` off
-/// the resolved key BEFORE the event reaches the writer, so the writer only
-/// fills it when it is still `None` — it never overrides a key-scoped team.
-///
-/// `agent_assignments` is tiny (one row per assigned agent) and changes rarely,
-/// so the whole map is cached and refreshed on a short TTL rather than queried
-/// per event. A NULL/absent assignment leaves `team_id = None` = admin-only
-/// (fail-closed).
-struct AgentTeamCache {
+/// Mutable inner state of [`AgentTeamResolver`], guarded by the resolver's
+/// `Mutex` so the TTL refresh and the lookup happen atomically under one lock.
+struct AgentTeamCacheInner {
     pool: AuditPool,
     map: HashMap<String, i64>,
     loaded_at: Option<Instant>,
     ttl: Duration,
 }
 
-impl AgentTeamCache {
-    fn new(pool: AuditPool) -> Self {
-        Self { pool, map: HashMap::new(), loaded_at: None, ttl: Duration::from_secs(5) }
+/// Single source of truth for proxy-path team attribution (Tier 2 §5.3 step 2):
+/// `team_id = agent_assignments[agent_id]`. The proxy has no key identity, only
+/// an `agent_id`, so this is the only way to attribute its spend to a team.
+///
+/// Both the **ingest** path (the audit writer, the choke point every spend
+/// event flows through) and the **pre-spend policy check** (the proxy, before
+/// `evaluate`) resolve a proxy request's team through THIS one type, so a
+/// request and the spend_event it produces never disagree on team beyond the
+/// short cache TTL. The SDK/UDS path does not use this — there the team is the
+/// authenticating key's `team_id`, read directly off the resolved `KeyRecord`.
+///
+/// `agent_assignments` is tiny (one row per assigned agent) and changes rarely,
+/// so the whole map is cached and refreshed on a short TTL rather than queried
+/// per event. A NULL/absent assignment resolves to `None` = unassigned /
+/// admin-only (fail-closed): an unteamed proxy request matches only global caps.
+///
+/// Cloneable and `Arc`-shared: the writer holds one clone, the proxy another,
+/// and they share the same cache. `team_for` is `async` because it may refresh
+/// under the lock; on the hot path (TTL not elapsed) it is a cheap map lookup.
+#[derive(Clone)]
+pub struct AgentTeamResolver {
+    inner: Arc<Mutex<AgentTeamCacheInner>>,
+}
+
+impl AgentTeamResolver {
+    /// Build a resolver backed by `pool` with the default 5s cache TTL.
+    pub fn new(pool: AuditPool) -> Self {
+        Self::with_ttl(pool, Duration::from_secs(5))
     }
 
-    /// Refresh the map if it has never loaded or the TTL elapsed. A query
+    /// Build a resolver with an explicit cache TTL (tests use a tiny TTL).
+    pub fn with_ttl(pool: AuditPool, ttl: Duration) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(AgentTeamCacheInner {
+                pool,
+                map: HashMap::new(),
+                loaded_at: None,
+                ttl,
+            })),
+        }
+    }
+
+    /// Resolve `agent_id` to its team, refreshing the cache first if the TTL has
+    /// elapsed (or it never loaded). `None` = unassigned (admin-only). A query
     /// failure logs and keeps the stale map (availability over freshness for an
-    /// advisory attribution; a leak is impossible since IN-filters exclude any
-    /// stale-but-still-valid team the user is in).
-    async fn maybe_refresh(&mut self) {
-        let stale = self.loaded_at.map(|t| t.elapsed() >= self.ttl).unwrap_or(true);
-        if !stale {
-            return;
-        }
-        match sqlx::query_as::<_, (String, i64)>("SELECT agent_id, team_id FROM agent_assignments")
-            .fetch_all(&self.pool)
-            .await
-        {
-            Ok(rows) => {
-                self.map = rows.into_iter().collect();
-                self.loaded_at = Some(Instant::now());
+    /// advisory attribution; this can never leak spend across teams since a
+    /// stale-but-still-valid assignment only ever maps to a real team the agent
+    /// was assigned to).
+    pub async fn team_for(&self, agent_id: &str) -> Option<i64> {
+        let mut inner = self.inner.lock().await;
+        let stale = inner.loaded_at.map(|t| t.elapsed() >= inner.ttl).unwrap_or(true);
+        if stale {
+            match sqlx::query_as::<_, (String, i64)>("SELECT agent_id, team_id FROM agent_assignments")
+                .fetch_all(&inner.pool)
+                .await
+            {
+                Ok(rows) => {
+                    inner.map = rows.into_iter().collect();
+                    inner.loaded_at = Some(Instant::now());
+                }
+                Err(e) => warn!("agent_assignments refresh failed (keeping stale map): {e}"),
             }
-            Err(e) => warn!("agent_assignments refresh failed (keeping stale map): {e}"),
         }
-    }
-
-    fn team_for(&self, agent_id: &str) -> Option<i64> {
-        self.map.get(agent_id).copied()
+        inner.map.get(agent_id).copied()
     }
 }
 
@@ -98,24 +125,25 @@ impl AuditWriter {
         let join = tokio::spawn(async move {
             let batch_size = 64;
             let mut buf: Vec<AuditEvent> = Vec::with_capacity(batch_size);
-            // Proxy-path team attribution cache (Tier 2 §5.3). Shares the writer's
-            // pool; refreshed on a TTL inside `flush`.
-            let mut team_cache = AgentTeamCache::new(pool.clone());
+            // Proxy-path team attribution resolver (Tier 2 §5.3) — the same type
+            // the proxy uses for its pre-spend check, so ingest and check never
+            // disagree. Shares the writer's pool; refreshes on a TTL internally.
+            let team_resolver = AgentTeamResolver::new(pool.clone());
             loop {
                 tokio::select! {
                     _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
-                        if !buf.is_empty() { flush(&pool, &mut buf, &redaction, &mut team_cache).await; }
+                        if !buf.is_empty() { flush(&pool, &mut buf, &redaction, &team_resolver).await; }
                     }
                     msg = rx.recv() => {
                         match msg {
                             Some(ev) => {
                                 buf.push(ev);
                                 if buf.len() >= batch_size {
-                                    flush(&pool, &mut buf, &redaction, &mut team_cache).await;
+                                    flush(&pool, &mut buf, &redaction, &team_resolver).await;
                                 }
                             }
                             None => {
-                                if !buf.is_empty() { flush(&pool, &mut buf, &redaction, &mut team_cache).await; }
+                                if !buf.is_empty() { flush(&pool, &mut buf, &redaction, &team_resolver).await; }
                                 break;
                             }
                         }
@@ -131,11 +159,8 @@ async fn flush(
     pool: &AuditPool,
     buf: &mut Vec<AuditEvent>,
     redaction: &RedactionConfig,
-    team_cache: &mut AgentTeamCache,
+    team_resolver: &AgentTeamResolver,
 ) {
-    // Refresh the agent→team map once per flush (TTL-gated, so most flushes are
-    // a no-op) before resolving any proxy-path attribution below.
-    team_cache.maybe_refresh().await;
     let mut tx = match pool.begin().await {
         Ok(t) => t,
         Err(e) => {
@@ -147,9 +172,11 @@ async fn flush(
     for mut ev in buf.drain(..) {
         // Proxy-path team attribution (Tier 2 §5.3): if no upstream path set a
         // team (SDK key scope), fall back to the agent's assignment. Unresolved
-        // stays None = unassigned (admin-only). Never overrides a key team.
+        // stays None = unassigned (admin-only). Never overrides a key team. The
+        // resolver is the SAME type the proxy's pre-spend check uses, so a
+        // request and the spend_event it records resolve team identically (TTL).
         if ev.spend.team_id.is_none() {
-            ev.spend.team_id = team_cache.team_for(ev.spend.agent_id.as_str());
+            ev.spend.team_id = team_resolver.team_for(ev.spend.agent_id.as_str()).await;
         }
         // Emit content-free operational metrics (counts/tokens/cost/latency)
         // for every event before it is persisted. This is the single choke

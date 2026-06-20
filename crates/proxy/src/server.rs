@@ -44,6 +44,14 @@ pub struct ProxyState {
     /// crash). `false` = return 503; an unevaluated request is treated as
     /// denied. Sourced from `[fail_open] proxy_on_policy_unavailable`.
     pub fail_open_on_policy_unavailable: bool,
+    /// Resolves a proxy request's team from `agent_assignments[agent_id]`
+    /// (Tier 2). The proxy carries no key identity, only an `agent_id`, so this
+    /// is how its spend is attributed to a team — both for team-aware cap
+    /// ENFORCEMENT (stamped onto `SpendRequest.team_id` before `evaluate`) and,
+    /// at ingest, for the spend_event's `team_id`. It is the SAME type the audit
+    /// writer uses, sharing one TTL-cached agent→team map, so the pre-spend
+    /// check and the recorded event never disagree on team (beyond the TTL).
+    pub team_resolver: spendwall_audit::AgentTeamResolver,
 }
 
 pub fn build_router(state: ProxyState) -> Router {

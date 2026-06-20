@@ -551,6 +551,7 @@ async fn forecast_seeded_cap_reports_row_with_usage() {
             estimated_cost_cents: 7_200,
             app: None,
             key_id: None,
+            team_id: None,
         })
         .await
         .unwrap();
@@ -853,6 +854,7 @@ async fn kill_switch__global_scope_calls_policy_engine() {
         estimated_cost_cents: 1,
         app: None,
         key_id: None,
+        team_id: None,
     };
     let d = policy.evaluate(req).await.unwrap();
     assert!(

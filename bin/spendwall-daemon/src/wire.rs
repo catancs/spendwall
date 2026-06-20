@@ -398,6 +398,9 @@ async fn run_until(
         alerts: alerts.clone(),
         anomaly: anomaly.clone(),
         fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
+        // Tier 2: same agent→team resolver the audit writer uses at ingest, so
+        // the proxy's team-aware cap check and the recorded event agree on team.
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

@@ -63,6 +63,7 @@ async fn state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
 }
@@ -101,7 +102,7 @@ async fn state_for(upstream: String) -> ProxyState {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -114,6 +115,7 @@ async fn state_for(upstream: String) -> ProxyState {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
 

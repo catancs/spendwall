@@ -201,6 +201,13 @@ async fn policy_check(
         // Attribute the spend to the virtual key (anonymous/legacy → None) so
         // per-key caps (VK3) bind and the audit row records the key.
         key_id: key.key_id().map(str::to_string),
+        // Tier 2 team-aware enforcement: resolve the request's team from the
+        // SAME source ingest uses on the SDK/UDS path — the authenticating
+        // key's `team_id` (see `spend_observe`, which stamps `key.team_id`
+        // onto `SpendEvent.team_id`). So a team-scoped cap enforces against,
+        // and the resulting spend_event is attributed to, the identical team.
+        // `None` (anonymous/legacy key or unteamed key) matches only global caps.
+        team_id: key.team_id,
     };
     // Captured before `sr` moves into evaluate — needed if a grant draw runs
     // and for the key allow-list check below.
@@ -826,6 +833,8 @@ async fn health(State(s): State<SdkApiState>) -> Response {
         estimated_cost_cents: 0,
         app: None,
         key_id: None,
+        // Liveness no-op: zero cost, never binds a cap; team is irrelevant.
+        team_id: None,
     };
     let policy_status =
         match tokio::time::timeout(std::time::Duration::from_millis(200), s.policy.evaluate(probe)).await {

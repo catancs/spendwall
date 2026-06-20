@@ -48,6 +48,7 @@ async fn test_state() -> ProxyState {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
 

@@ -64,6 +64,7 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
 }
@@ -187,7 +188,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -200,6 +201,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     }
 }
 
@@ -306,7 +308,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -319,6 +321,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(proxy_state);
 
@@ -382,7 +385,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
         },
         alerts: Arc::new(spendwall_alerts::AlertDispatcher::new(
             Vec::new(),
-            pool,
+            pool.clone(),
             spendwall_alerts::DispatcherConfig::default(),
         )),
         anomaly: std::sync::Arc::new(spendwall_anomaly::AnomalyDetector::new(
@@ -395,6 +398,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     let app = build_router(state);
 
@@ -500,6 +504,7 @@ async fn approval_required_state_with_ttl(
             ),
         )),
         fail_open_on_policy_unavailable: true,
+        team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
     };
     (state, pool)
 }
