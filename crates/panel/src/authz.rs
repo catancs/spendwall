@@ -16,6 +16,13 @@
 //! Team scoping of `member`/`viewer` is Phase 2A; Phase 1 gates on the global
 //! role only (`team_ids` is carried but not yet consulted here).
 
+// These guards return `Result<(), Response>` so handlers can `require_*(user)?`
+// at their top — the idiomatic axum extractor-guard shape. The `Err` payload is
+// an `axum::Response` (~128B), which trips `clippy::result_large_err`; boxing it
+// would force every caller to unbox. Allowed module-wide (consistent with how
+// `sdk_api` dodges the same lint by returning `Option<Response>` instead).
+#![allow(clippy::result_large_err)]
+
 use crate::auth::ResolvedSessionUser;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
