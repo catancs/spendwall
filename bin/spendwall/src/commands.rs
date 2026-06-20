@@ -430,10 +430,10 @@ pub fn ls(dir: &str, by: crate::cli::LsBy, since: crate::cli::LsSince, limit: i6
         let since_ts = chrono::Utc::now() - since.duration();
         let rows: Vec<(String, i64)> = match by {
             crate::cli::LsBy::App => {
-                q.per_app(since_ts, limit).await?.into_iter().map(|r| (r.app, r.cost_cents)).collect()
+                q.per_app(since_ts, limit, &spendwall_audit::TeamScope::admin()).await?.into_iter().map(|r| (r.app, r.cost_cents)).collect()
             }
             crate::cli::LsBy::Agent => {
-                q.per_agent(since_ts, limit).await?.into_iter().map(|r| (r.agent_id, r.cost_cents)).collect()
+                q.per_agent(since_ts, limit, &spendwall_audit::TeamScope::admin()).await?.into_iter().map(|r| (r.agent_id, r.cost_cents)).collect()
             }
         };
         Ok::<_, anyhow::Error>(rows)
@@ -628,6 +628,9 @@ pub fn key(dir: &str, action: KeyAction) -> Result<()> {
                 created_at: Some(chrono::Utc::now()),
                 expires_at,
                 revoked_at: None,
+                // Tier 2: CLI key-mint does not set a team scope (admin-only
+                // attribution by default; assign via the panel/agent_assignments).
+                team_id: None,
                 anonymous: false,
             };
             spendwall_auth::upsert_key(&path, &rec)?;
@@ -685,6 +688,8 @@ fn demo_event(
             // Synthetic TTFT for the demo Latency card: a plausible fraction of
             // total latency on allowed (streamed) events; None otherwise.
             ttft_ms: if allowed { Some(40 + (cents % 120)) } else { None },
+            // Demo seed data: no team scope (admin-only / unassigned).
+            team_id: None,
             tags: std::collections::HashMap::new(),
         },
         decision_str: decision.to_string(),
@@ -1217,10 +1222,10 @@ mod demo_tests {
 
         let q = spendwall_audit::AuditQuery::new(pool.clone());
         let since = chrono::Utc::now() - chrono::Duration::days(2);
-        assert!(!q.per_agent(since, 50).await.unwrap().is_empty(), "per-agent breakdown");
-        assert!(!q.per_app(since, 50).await.unwrap().is_empty(), "per-app breakdown");
-        assert!(!q.period_series(since).await.unwrap().is_empty(), "spend chart");
-        assert_eq!(q.recent_non_allowed(since, 50).await.unwrap().len(), 3, "gated activity");
+        assert!(!q.per_agent(since, 50, &spendwall_audit::TeamScope::admin()).await.unwrap().is_empty(), "per-agent breakdown");
+        assert!(!q.per_app(since, 50, &spendwall_audit::TeamScope::admin()).await.unwrap().is_empty(), "per-app breakdown");
+        assert!(!q.period_series(since, &spendwall_audit::TeamScope::admin()).await.unwrap().is_empty(), "spend chart");
+        assert_eq!(q.recent_non_allowed(since, 50, &spendwall_audit::TeamScope::admin()).await.unwrap().len(), 3, "gated activity");
         assert_eq!(q.list_recent_detections(10).await.unwrap().len(), 2, "anomalies");
         assert_eq!(
             spendwall_audit::approvals::list_pending(&pool).await.unwrap().len(),

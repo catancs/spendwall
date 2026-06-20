@@ -39,6 +39,9 @@ pub(crate) async fn emit_blocked_audit(
             estimated_cost_cents: estimated_cents,
             actual_cost_cents: None,
             ttft_ms: None,
+            // Proxy path: team attribution is resolved by the audit writer from
+            // agent_assignments[agent_id] (Tier 2 §5.3). None here → writer fills it.
+            team_id: None,
             tags,
         },
         decision_str: "blocked".into(),
@@ -75,6 +78,9 @@ pub(crate) async fn emit_unreachable_audit(
             estimated_cost_cents: estimated_cents,
             actual_cost_cents: None,
             ttft_ms: None,
+            // Proxy path: team attribution is resolved by the audit writer from
+            // agent_assignments[agent_id] (Tier 2 §5.3). None here → writer fills it.
+            team_id: None,
             tags,
         },
         decision_str: "allowed".into(),
@@ -198,6 +204,8 @@ async fn emit_streaming_audit_inner(
             estimated_cost_cents: ctx.estimated_cents,
             actual_cost_cents: actual_cents,
             ttft_ms,
+            // Proxy path: team resolved by the audit writer from agent_assignments.
+            team_id: None,
             tags: ctx.tags,
         },
         decision_str,

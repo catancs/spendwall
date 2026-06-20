@@ -253,6 +253,8 @@ pub(crate) async fn serve(
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
                                 ttft_ms: None,
+                                // Proxy path: team resolved by the audit writer from agent_assignments.
+                                team_id: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_denied".into(),
@@ -281,6 +283,8 @@ pub(crate) async fn serve(
                                 estimated_cost_cents: estimated_cents,
                                 actual_cost_cents: None,
                                 ttft_ms: None,
+                                // Proxy path: team resolved by the audit writer from agent_assignments.
+                                team_id: None,
                                 tags: meta.tags.clone(),
                             },
                             decision_str: "approval_timeout".into(),
@@ -444,6 +448,8 @@ pub(crate) async fn serve(
                     actual_cost_cents: None,
                     // Kill-switched before any upstream byte streamed — no TTFT.
                     ttft_ms: None,
+                    // Proxy path: team resolved by the audit writer from agent_assignments.
+                    team_id: None,
                     tags: meta.tags.clone(),
                 },
                 decision_str: approval_audit_override
@@ -658,6 +664,8 @@ pub(crate) async fn serve(
             // response arrives at once. Recorded as None honestly; the total
             // latency lives in `duration_ms` above. See SpendEvent::ttft_ms.
             ttft_ms: None,
+            // Proxy path: team resolved by the audit writer from agent_assignments.
+            team_id: None,
             tags: meta.tags.clone(),
         },
         decision_str: decision_str_final,

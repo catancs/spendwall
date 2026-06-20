@@ -37,6 +37,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/config/alerts", get(crate::routes::get_alerts).put(crate::routes::put_alerts))
         .route("/api/labels", get(crate::routes::get_labels).put(crate::routes::put_labels))
         .route("/api/alerts/test", post(crate::routes::post_test_alert))
+        // Tier 2 Phase 2A: admin team-management surface.
+        .route("/api/teams", get(crate::teams_routes::list_teams).post(crate::teams_routes::create_team))
+        .route("/api/teams/{id}", delete(crate::teams_routes::delete_team))
+        .route(
+            "/api/teams/{id}/members",
+            get(crate::teams_routes::list_members).post(crate::teams_routes::add_member),
+        )
+        .route("/api/teams/{id}/members/{user_id}", delete(crate::teams_routes::remove_member))
+        .route(
+            "/api/agent_assignments",
+            get(crate::teams_routes::list_assignments).post(crate::teams_routes::assign_agent),
+        )
+        .route("/api/agent_assignments/{agent_id}", delete(crate::teams_routes::unassign_agent))
         .route("/api/events", get(crate::ws::ws_handler))
         .fallback(crate::assets::spa_or_asset)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::require_session))

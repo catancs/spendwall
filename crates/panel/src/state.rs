@@ -28,6 +28,10 @@ pub struct AppState {
     /// on change (so, like caps, the routes never touch in-process state).
     pub auth_path: std::sync::Arc<std::path::PathBuf>,
     pub users: spendwall_auth::UserStore,
+    /// Teams store (Tier 2 Phase 2A): backs `require_session`'s `team_ids`
+    /// resolution, the `spend_scope` visibility filter, and the admin teams /
+    /// membership / agent-assignment management endpoints.
+    pub teams: spendwall_auth::TeamStore,
     pub sessions: spendwall_auth::SessionStore,
     pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
     pub session_secret: Arc<Vec<u8>>,
@@ -53,6 +57,7 @@ impl AppState {
         std::fs::write(&*config_path, toml::to_string(&Config::default()).unwrap()).unwrap();
         std::mem::forget(dir);
         let users = spendwall_auth::UserStore::new(pool.clone());
+        let teams = spendwall_auth::TeamStore::new(pool.clone());
         let sessions = spendwall_auth::SessionStore::new(pool.clone(), 86400);
         Self {
             config: ConfigHandle::new(Config::default()),
@@ -66,6 +71,7 @@ impl AppState {
             labels_path,
             auth_path,
             users,
+            teams,
             sessions,
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),

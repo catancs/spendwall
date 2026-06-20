@@ -489,3 +489,84 @@ export async function saveLabels(map: LabelMap): Promise<void> {
     throw new Error(detail || `save failed: ${r.status}`);
   }
 }
+
+// ── Teams (Tier 2 Phase 2A, admin only) ───────────────────────────────────────
+
+export interface TeamRow {
+  id: number;
+  name: string;
+}
+
+export interface AgentAssignmentRow {
+  agent_id: string;
+  team_id: number;
+}
+
+export async function fetchTeams(): Promise<TeamRow[]> {
+  return fetchRows<TeamRow>("/api/teams");
+}
+
+export async function createTeam(name: string): Promise<TeamRow> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/teams", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ name }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().then((j) => j.error).catch(() => r.statusText);
+    throw new Error(detail || `create failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function deleteTeam(id: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${id}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`delete failed: ${r.status}`);
+}
+
+export async function addTeamMember(teamId: number, userId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${teamId}/members`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ user_id: userId }),
+  });
+  if (!r.ok) throw new Error(`add member failed: ${r.status}`);
+}
+
+export async function removeTeamMember(teamId: number, userId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/teams/${teamId}/members/${userId}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`remove member failed: ${r.status}`);
+}
+
+export async function fetchAgentAssignments(): Promise<AgentAssignmentRow[]> {
+  return fetchRows<AgentAssignmentRow>("/api/agent_assignments");
+}
+
+export async function assignAgent(agentId: string, teamId: number): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch("/api/agent_assignments", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-csrf-token": csrf_token },
+    body: JSON.stringify({ agent_id: agentId, team_id: teamId }),
+  });
+  if (!r.ok) throw new Error(`assign failed: ${r.status}`);
+}
+
+export async function unassignAgent(agentId: string): Promise<void> {
+  const { csrf_token } = await fetchAuthCheck();
+  const r = await fetch(`/api/agent_assignments/${encodeURIComponent(agentId)}`, {
+    method: "DELETE",
+    headers: { "x-csrf-token": csrf_token },
+  });
+  if (!r.ok) throw new Error(`unassign failed: ${r.status}`);
+}

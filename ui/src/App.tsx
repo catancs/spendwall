@@ -15,6 +15,7 @@ import { Usage } from "./Usage";
 import { Approvals } from "./Approvals";
 import { Activity } from "./Activity";
 import { Anomalies } from "./Anomalies";
+import { Teams } from "./Teams";
 import { Settings } from "./Settings";
 
 function usd(cents: number): string {
@@ -107,6 +108,7 @@ export function App() {
       {canManage && <Approvals />}
       <Activity />
       <Anomalies />
+      {canAdmin && <Teams />}
       {canAdmin && <Settings />}
     </div>
   );

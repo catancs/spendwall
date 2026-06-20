@@ -132,22 +132,49 @@ async fn rbac_e2e__viewer_forbidden_on_every_mutation() {
 
 /// member is blocked (403) on admin-only mutations but allowed (not 403) on the
 /// member-tier mutations.
+///
+/// Tier 2 Phase 2A tightened member key-mgmt to be team-scoped: a member may
+/// only mint a key scoped to one of THEIR teams (a NULL-team key is admin-only).
+/// So we put the member in a team and scope the test key to it; caps/labels stay
+/// team-agnostic (file-backed, member-or-admin), so those keep the old shape.
 #[tokio::test]
 async fn rbac_e2e__member_blocked_on_admin_allowed_on_member() {
     let d = TestDaemon::start().await.unwrap();
     let base = d.base_url();
-    let client = client_for_role(&d, "member_user", Role::Member).await;
+    // Create the member, then a team, then make them a member of it.
+    let user = d.state.users.create("member_user", "password_password", Role::Member).await.unwrap();
+    let team = d.state.teams.create_team("member-team").await.unwrap();
+    d.state.teams.add_member(team.id, user.id).await.unwrap();
+    let sess = d.state.sessions.create(user.id).await.unwrap();
+    let signed = spendwall_auth::cookie::sign(&sess.id, &d.state.session_secret);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::COOKIE, format!("spendwall_session={signed}").parse().unwrap());
+    let client = reqwest::Client::builder().default_headers(headers).build().unwrap();
     let token = csrf(&client, &base).await;
 
     for m in admin_only_mutations() {
         let status = send(&client, &base, &m, &token).await;
         assert_eq!(status, 403, "member must be 403 on admin-only {}", m.path);
     }
-    for m in member_mutations() {
+    // Member-tier mutations, with the key scoped to the member's team.
+    for m in member_mutations_for_team(team.id) {
         let status = send(&client, &base, &m, &token).await;
         assert_ne!(status, 403, "member must NOT be 403 on member-tier {}", m.path);
     }
     d.shutdown().await;
+}
+
+/// Member-tier mutations with the virtual key scoped to `team_id` (Phase 2A).
+fn member_mutations_for_team(team_id: i64) -> Vec<Mutation> {
+    member_mutations()
+        .into_iter()
+        .map(|mut m| {
+            if m.path == "/api/keys" {
+                m.body = serde_json::json!({ "id": "rbac_test_key", "team_id": team_id });
+            }
+            m
+        })
+        .collect()
 }
 
 /// admin is allowed (not 403) on every gated mutation.
@@ -223,8 +250,18 @@ async fn rbac_e2e__resolve_approval_gate() {
         .as_u16();
     assert_eq!(vs, 403, "viewer must not resolve approvals");
 
-    // Member → allowed (200).
-    let member = client_for_role(&d, "appr_member", Role::Member).await;
+    // Member → allowed (200), but ONLY for an approval whose agent is in their
+    // team (Tier 2 Phase 2A team-scoping). Create the member, a team, add them,
+    // and assign agent-1 (the approval's agent) to that team.
+    let m_user = d.state.users.create("appr_member", "password_password", Role::Member).await.unwrap();
+    let team = d.state.teams.create_team("appr-team").await.unwrap();
+    d.state.teams.add_member(team.id, m_user.id).await.unwrap();
+    d.state.teams.assign_agent("agent-1", team.id).await.unwrap();
+    let sess = d.state.sessions.create(m_user.id).await.unwrap();
+    let signed = spendwall_auth::cookie::sign(&sess.id, &d.state.session_secret);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::COOKIE, format!("spendwall_session={signed}").parse().unwrap());
+    let member = reqwest::Client::builder().default_headers(headers).build().unwrap();
     let mt = csrf(&member, &base).await;
     let ms = member
         .post(format!("{base}/api/approvals/rbac_appr_member/resolve"))
@@ -235,7 +272,7 @@ async fn rbac_e2e__resolve_approval_gate() {
         .unwrap()
         .status()
         .as_u16();
-    assert_eq!(ms, 200, "member must be able to resolve approvals");
+    assert_eq!(ms, 200, "member must be able to resolve approvals for their team's agent");
 
     d.shutdown().await;
 }

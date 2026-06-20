@@ -20,6 +20,7 @@ use crate::auth::ResolvedSessionUser;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use spendwall_auth::Role;
+use spendwall_audit::TeamScope;
 
 /// The principal extracted by handlers: `Some` in Login mode, `None` in Open
 /// mode (no users / loopback). Handlers declare the argument as
@@ -53,6 +54,45 @@ pub fn require_member_or_admin(user: Principal) -> Result<(), Response> {
     }
 }
 
+/// The ONE team-visibility filter (Tier 2 §6.2). Every analytics read, the CSV
+/// export, and the WS stream derive their scope from this single function so
+/// there is exactly one place to audit for a confidentiality leak.
+///
+/// - Open mode (no session — local single admin) ⇒ `Admin` (sees everything).
+/// - `admin` ⇒ `Admin` (all rows, including `team_id IS NULL` / unassigned).
+/// - `member`/`viewer` ⇒ `Teams(their team_ids)`; an empty membership set
+///   matches NO rows (fail closed), and NULL-team rows are never visible to a
+///   non-admin (the `IN` filter excludes NULL).
+pub fn spend_scope(user: Principal) -> TeamScope {
+    match user {
+        None => TeamScope::Admin,                          // Open mode: local single admin.
+        Some(u) if u.role == Role::Admin => TeamScope::Admin,
+        Some(u) => TeamScope::Teams(u.team_ids.clone()),   // member/viewer: own teams only.
+    }
+}
+
+/// Whether the caller may MANAGE a resource scoped to `team_id` (caps/keys/
+/// labels/approvals/per-agent-kill for that team). Tier 2 §4 / step 7:
+/// - admin (or open mode) ⇒ always.
+/// - member ⇒ only when `team_id` is one of their teams.
+/// - viewer ⇒ never (read-only).
+///
+/// `team_id` is the team that owns the resource being mutated. `None` means the
+/// resource is unassigned (admin-only): a member cannot manage unassigned
+/// resources, only an admin can. This is the mutating-side mirror of
+/// `spend_scope`'s read-side fail-closed posture.
+pub fn require_team_manage(user: Principal, team_id: Option<i64>) -> Result<(), Response> {
+    match user {
+        None => Ok(()), // Open mode: local single admin.
+        Some(u) if u.role == Role::Admin => Ok(()),
+        Some(u) if u.role == Role::Member => match team_id {
+            Some(t) if u.team_ids.contains(&t) => Ok(()),
+            _ => Err(forbidden("not a member of the resource's team")),
+        },
+        Some(_) => Err(forbidden("requires member or admin role")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +117,42 @@ mod tests {
         assert!(require_member_or_admin(Some(&user(Role::Admin))).is_ok());
         assert!(require_member_or_admin(Some(&user(Role::Member))).is_ok());
         assert!(require_member_or_admin(Some(&user(Role::Viewer))).is_err());
+    }
+
+    fn user_with_teams(role: Role, teams: Vec<i64>) -> ResolvedSessionUser {
+        ResolvedSessionUser { user_id: 1, role, team_ids: teams }
+    }
+
+    #[test]
+    fn spend_scope_admin_sees_all_member_scoped_empty_blocks() {
+        // Open mode + admin → unfiltered.
+        assert!(matches!(spend_scope(None), TeamScope::Admin));
+        assert!(matches!(spend_scope(Some(&user_with_teams(Role::Admin, vec![1, 2]))), TeamScope::Admin));
+        // member/viewer → only their teams.
+        match spend_scope(Some(&user_with_teams(Role::Member, vec![3, 4]))) {
+            TeamScope::Teams(ids) => assert_eq!(ids, vec![3, 4]),
+            _ => panic!("member should be team-scoped"),
+        }
+        // viewer with NO teams → empty set (matches no rows downstream).
+        match spend_scope(Some(&user_with_teams(Role::Viewer, vec![]))) {
+            TeamScope::Teams(ids) => assert!(ids.is_empty()),
+            _ => panic!("viewer should be team-scoped"),
+        }
+    }
+
+    #[test]
+    fn require_team_manage_matrix() {
+        // admin + open mode: any team, including unassigned.
+        assert!(require_team_manage(None, Some(5)).is_ok());
+        assert!(require_team_manage(Some(&user_with_teams(Role::Admin, vec![])), Some(5)).is_ok());
+        assert!(require_team_manage(Some(&user_with_teams(Role::Admin, vec![])), None).is_ok());
+        // member: only own teams; not other teams; not unassigned.
+        let m = user_with_teams(Role::Member, vec![1, 2]);
+        assert!(require_team_manage(Some(&m), Some(1)).is_ok());
+        assert!(require_team_manage(Some(&m), Some(9)).is_err());
+        assert!(require_team_manage(Some(&m), None).is_err());
+        // viewer: never.
+        let v = user_with_teams(Role::Viewer, vec![1]);
+        assert!(require_team_manage(Some(&v), Some(1)).is_err());
     }
 }

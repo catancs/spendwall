@@ -108,12 +108,17 @@ pub async fn require_session(
                     Ok(None) => return Err(StatusCode::UNAUTHORIZED),
                     Err(_) => return Err(StatusCode::UNAUTHORIZED),
                 };
+                // Tier 2 Phase 2A: resolve the caller's team memberships per
+                // request so a membership change takes effect on the next call
+                // (same freshness contract as `role`). A query failure fails
+                // closed to an empty set: a non-admin then sees nothing (the
+                // `spend_scope` empty-team case), never another team's data.
+                let team_ids = st.teams.team_ids_for(session.user_id).await.unwrap_or_default();
                 let mut req = req;
                 req.extensions_mut().insert(ResolvedSessionUser {
                     user_id: session.user_id,
                     role,
-                    // TODO(tier2-2A): populate from team_members (table not created yet).
-                    team_ids: Vec::new(),
+                    team_ids,
                 });
                 Ok(next.run(req).await)
             }

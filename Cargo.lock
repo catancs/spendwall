@@ -3233,6 +3233,7 @@ dependencies = [
  "bytes",
  "chrono",
  "data-encoding",
+ "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3254,6 +3255,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.26.2",
  "tokio-util",
  "uuid",
 ]

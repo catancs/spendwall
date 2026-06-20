@@ -17,6 +17,7 @@ fn spend_event_round_trip_serde() {
         estimated_cost_cents: 12,
         actual_cost_cents: None,
         ttft_ms: Some(85),
+        team_id: Some(7),
         tags: Default::default(),
     };
     let s = serde_json::to_string(&ev).unwrap();
@@ -24,6 +25,7 @@ fn spend_event_round_trip_serde() {
     assert_eq!(ev.request_id, back.request_id);
     assert_eq!(ev.estimated_cost_cents, back.estimated_cost_cents);
     assert_eq!(ev.ttft_ms, back.ttft_ms);
+    assert_eq!(ev.team_id, back.team_id);
 }
 
 #[test]
@@ -41,6 +43,7 @@ fn audit_event_outcome_kill_switched_serializes() {
             estimated_cost_cents: 0,
             actual_cost_cents: None,
             ttft_ms: None,
+            team_id: None,
             tags: Default::default(),
         },
         decision_str: "blocked".into(),

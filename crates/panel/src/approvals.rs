@@ -126,6 +126,18 @@ pub async fn post_resolve(
     if let Err(resp) = crate::authz::require_member_or_admin(user.as_ref().map(|e| &e.0)) {
         return resp;
     }
+    // Tier 2 §4 / step 7: a member may resolve only approvals for an agent in
+    // their team; admin is unrestricted. Resolve the approval's agent → team via
+    // agent_assignments. An unknown approval or an unassigned agent → None
+    // (admin-only); a member then gets 403 (the approval itself 404s later if
+    // truly absent, but team gating is fail-closed first).
+    let appr_team = match spendwall_audit::approvals::get_agent_id(s.audit.pool(), &id).await {
+        Ok(Some(agent)) => s.teams.agent_assignments().await.ok().and_then(|m| m.get(&agent).copied()),
+        _ => None,
+    };
+    if let Err(resp) = crate::authz::require_team_manage(user.as_ref().map(|e| &e.0), appr_team) {
+        return resp;
+    }
     let action = match body.action.as_str() {
         "granted" | "grant" => ResolveAction::Granted,
         "denied" | "deny" => ResolveAction::Denied,

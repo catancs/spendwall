@@ -15,6 +15,7 @@ pub use migrations::run_migrations as run_migrations_helper;
 pub use pool::{open_in_memory, open_pool, AuditPool};
 pub use query::AuditQuery;
 pub use query::PerAgentRow;
+pub use query::TeamScope;
 pub use reconcile::{reconcile_loop, FakeReconciler, ReconcileOutcome, Reconciler, UsageRecord};
 pub use reconcile_anthropic::AnthropicReconciler;
 pub use reconcile_openai::OpenAIReconciler;

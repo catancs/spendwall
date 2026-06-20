@@ -1,7 +1,7 @@
 use anyhow::Result;
 use spendwall_audit::migrations::run_migrations;
 use spendwall_audit::{open_pool, AuditQuery, AuditWriter};
-use spendwall_auth::{SessionStore, UserStore};
+use spendwall_auth::{SessionStore, TeamStore, UserStore};
 use spendwall_config::schema::{ModelPrice, PricingTable};
 use spendwall_config::{Config, ConfigHandle, PricingHandle};
 use spendwall_panel::{build_router, AppState, BootstrapToken, CsrfStore, KillSwitchMap, PanelEventSender};
@@ -93,6 +93,7 @@ impl TestDaemon {
             labels_path: Arc::new(dir.path().join("labels.toml")),
             auth_path: Arc::new(dir.path().join("auth.toml")),
             users: UserStore::new(pool.clone()),
+            teams: TeamStore::new(pool.clone()),
             sessions: SessionStore::new(pool.clone(), 86400),
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),

@@ -53,6 +53,14 @@ pub struct KeyRecord {
     pub expires_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<DateTime<Utc>>,
+    /// Optional team scope (Tier 2 §5.2). When set, spend authenticated by this
+    /// key is attributed to this team at ingest (the SDK/UDS path reads it off
+    /// the resolved key and stamps `SpendEvent.team_id`), so a non-admin team
+    /// member sees it and an admin sees all. `None` keeps the legacy behavior:
+    /// the key's spend is unassigned (admin-only) unless an agent_assignment
+    /// attributes it on the proxy path. Persisted in `auth.toml` as `team_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<i64>,
     /// A legacy `[bearer] tokens` entry — no identity, no scope, no budget.
     /// Anonymous keys are never stamped as a `key_id` on a request and never
     /// bind a per-key cap, so the legacy bearer keeps its old "unscoped" meaning.
@@ -72,6 +80,7 @@ impl KeyRecord {
             created_at: None,
             expires_at: None,
             revoked_at: None,
+            team_id: None,
             anonymous: true,
         }
     }

@@ -376,9 +376,16 @@ async fn spend_observe(
     peer: Option<Extension<Arc<PeerInfo>>>,
     Json(req): Json<SpendObserveRequest>,
 ) -> Response {
-    if let Some(r) = auth_check(&headers, &s.bearer) {
-        return r;
-    }
+    // Resolve the key (not just authn) so we can stamp its team scope onto the
+    // spend row at ingest (Tier 2 §5.3 step 1): the SDK/UDS path knows the key,
+    // so the team is the key's `team_id`. None → unassigned (admin-only), filled
+    // by the writer from agent_assignments only if the proxy path applies (it
+    // does not here). Fail closed.
+    let key = match resolve_key(&headers, &s.bearer) {
+        Some(k) => k,
+        None => return unauthorized(),
+    };
+    let team_id = key.team_id;
     let agent_id = match AgentId::parse(&req.agent_id) {
         Ok(a) => a,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid agent_id").into_response(),
@@ -410,6 +417,8 @@ async fn spend_observe(
             // The SDK observe path reports post-hoc usage metadata; it carries
             // no streaming first-token timing, so TTFT is None here.
             ttft_ms: None,
+            // Tier 2 §5.3: attribute the row to the authenticating key's team.
+            team_id,
             tags: req.tags,
         },
         decision_str: req.decision,

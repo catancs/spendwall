@@ -259,6 +259,7 @@ async fn run_until(
         labels_path: Arc::new(dir.join("labels.toml")),
         auth_path: Arc::new(auth_path.clone()),
         users: spendwall_auth::UserStore::new(pool.clone()),
+        teams: spendwall_auth::TeamStore::new(pool.clone()),
         sessions: spendwall_auth::SessionStore::new(pool.clone(), cfg.auth.session_ttl_secs),
         rate_limiter,
         session_secret,
