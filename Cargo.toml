@@ -78,6 +78,17 @@ tracing-panic            = "0.1"
 # renderer (used only in the daemon). Content-free operational metrics only.
 metrics                  = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
+# OpenTelemetry GenAI metric emission (best-effort, gated by
+# observability.otel_endpoint). `opentelemetry` is the global meter/API used at
+# the audit choke point — recording is a no-op until a MeterProvider is
+# installed. `opentelemetry_sdk` + `opentelemetry-otlp` (daemon-only) install
+# an OTLP HTTP/protobuf metrics exporter. The OTLP crate's *default* features
+# are http-proto + reqwest-blocking-client; we disable defaults and select
+# `reqwest-client` (non-blocking) so the exporter fits the daemon's tokio
+# runtime without pulling reqwest's blocking client.
+opentelemetry            = "0.32"
+opentelemetry_sdk        = { version = "0.32", features = ["metrics", "rt-tokio"] }
+opentelemetry-otlp       = { version = "0.32", default-features = false, features = ["metrics", "http-proto", "reqwest-client"] }
 
 # errors + utilities
 thiserror      = "2"

@@ -62,6 +62,21 @@ async fn run_until(
     // writer below emits into it). `.ok()`: a re-install in-process (test re-runs)
     // errors benignly; metrics recorded before install are silent no-ops.
     let metrics_handle = crate::metrics_endpoint::install_recorder().ok();
+    // Optional OTel-GenAI metric export (gated by config; None = disabled).
+    // The guard must outlive the run loop — dropping it stops export. A bad
+    // endpoint is non-fatal: log and continue without OTel.
+    let _otel_provider = cfg.observability.otel_endpoint.as_deref().and_then(|ep| {
+        match crate::otel_endpoint::init_otel(ep) {
+            Ok(p) => {
+                tracing::info!("otel metrics exporting to {ep}");
+                Some(p)
+            }
+            Err(e) => {
+                tracing::warn!("otel export disabled: failed to init exporter for {ep}: {e}");
+                None
+            }
+        }
+    });
     if let Some(p) = panel_port_override {
         // Tests run with port 0 (OS picks); also override proxy port so two
         // tests in parallel never collide on 4748, and force the UDS into

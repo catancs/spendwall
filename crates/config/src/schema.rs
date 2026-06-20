@@ -35,6 +35,30 @@ pub struct Config {
     pub redaction: RedactionConfig,
     #[serde(default = "default_auth_cfg")]
     pub auth: AuthCfg,
+    /// OpenTelemetry export configuration. Serde-defaulted so existing
+    /// config.toml files without an `[observability]` block keep loading
+    /// unchanged (and end up with OTel export disabled).
+    #[serde(default)]
+    pub observability: ObservabilityCfg,
+}
+
+/// Observability export configuration. Today this is just the OTel-GenAI
+/// metric export switch; content-free operational metrics (token usage and
+/// operation duration, attributed by provider/model only) are *recorded* at
+/// the audit choke point unconditionally and only *exported* when an OTLP
+/// endpoint is configured here. This mirrors the Prometheus "record always,
+/// export conditionally" pattern.
+///
+/// SECURITY/PRIVACY: only bounded attributes (provider, model) are emitted —
+/// never agent/key/request identifiers or any prompt/response content.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct ObservabilityCfg {
+    /// OTLP metrics endpoint (e.g. `http://localhost:4318/v1/metrics` for an
+    /// OTel Collector over HTTP/protobuf). `None` (the default) disables OTel
+    /// export entirely — instruments are recorded into a global no-op meter
+    /// and nothing leaves the process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub otel_endpoint: Option<String>,
 }
 
 /// Outbound alerts configuration. Both transports are optional — a Spendwall
@@ -376,6 +400,7 @@ impl Default for Config {
             anomaly: AnomalyDetectorCfg::default(),
             redaction: RedactionConfig::default(),
             auth: default_auth_cfg(),
+            observability: ObservabilityCfg::default(),
         }
     }
 }

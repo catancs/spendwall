@@ -188,6 +188,12 @@ async fn flush(
         // request happened.
         crate::metrics_record::record_event(&ev);
 
+        // Same choke point, OTel-GenAI conventions (token usage + operation
+        // duration, attributed by provider/model only). No-op until the daemon
+        // installs a global `MeterProvider`, gated on `observability.otel_endpoint`
+        // — see `otel_record` for the cardinality/privacy contract.
+        crate::otel_record::record_event(&ev);
+
         // Apply tag redaction before serializing to JSON. See
         // `core::redaction` for why this is the right boundary
         // (in-memory cap evaluation already happened upstream).

@@ -56,6 +56,16 @@ notify-debouncer-full = { workspace = true }
 # owns the exporter/serve side.
 metrics                     = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
+# OpenTelemetry GenAI metric export (best-effort, gated by
+# observability.otel_endpoint). The recording side lives in spendwall-audit
+# (the choke point); the daemon owns the SDK + OTLP HTTP/protobuf exporter that
+# is installed as the global MeterProvider. `opentelemetry` for the global API,
+# `opentelemetry_sdk` for the SdkMeterProvider + periodic reader, and
+# `opentelemetry-otlp` (default features off; http-proto + reqwest-client) for
+# the OTLP exporter — no tonic/grpc pulled in.
+opentelemetry               = { workspace = true }
+opentelemetry_sdk           = { workspace = true }
+opentelemetry-otlp          = { workspace = true }
 
 [dev-dependencies]
 tempfile     = { workspace = true }

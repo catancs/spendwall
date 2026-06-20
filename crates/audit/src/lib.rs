@@ -1,6 +1,7 @@
 pub mod approvals;
 pub mod metrics_record;
 pub mod migrations;
+pub mod otel_record;
 pub mod pool;
 pub mod query;
 pub mod reconcile;

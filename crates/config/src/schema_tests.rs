@@ -234,6 +234,98 @@ fn config_rejects_metrics_zero_port_when_enabled() {
 }
 
 #[test]
+fn config_observability_otel_defaults_disabled() {
+    let c = Config::default();
+    assert_eq!(c.observability.otel_endpoint, None);
+}
+
+#[test]
+fn config_omitting_observability_block_defaults_to_disabled() {
+    // A config.toml without an [observability] block must still parse (the
+    // section is serde-defaulted) and end up with OTel export disabled — the
+    // backward-compat guarantee for existing on-disk configs. We reuse the
+    // minimal TOML from `config_parses_minimal_toml` (no [observability]).
+    let toml_str = r#"
+[daemon]
+data_dir = "~/.spendwall"
+log_level = "info"
+
+[listeners.panel]
+port = 4747
+bind = "127.0.0.1"
+auth_mode = "auto"
+csrf_ttl_secs = 3600
+
+[listeners.proxy]
+port = 4748
+bind = "127.0.0.1"
+
+[listeners.sdk_uds]
+path = "~/.spendwall/spendwall.sock"
+mode = "0600"
+
+[listeners.mcp_stdio]
+enabled = true
+
+[listeners.mcp_http]
+enabled = false
+port = 4749
+bind = "127.0.0.1"
+
+[providers.openai]
+upstream_base = "https://api.openai.com"
+estimated_output_tokens_default = 512
+
+[providers.anthropic]
+upstream_base = "https://api.anthropic.com"
+estimated_output_tokens_default = 1024
+
+[providers.stripe]
+api_base = "https://api.stripe.com"
+webhook_path = "/webhooks/stripe"
+
+[fail_open]
+proxy_on_policy_unavailable = true
+proxy_on_audit_unavailable = true
+sdk_on_daemon_unavailable = true
+mcp_on_policy_unavailable = false
+stripe_webhook_on_policy_unavailable = false
+
+[reconciliation]
+interval_secs = 30
+estimate_drift_alert_pct = 15
+
+[retention]
+spend_events_keep_days = 365
+"#;
+    let c: Config = toml::from_str(toml_str).unwrap();
+    assert_eq!(c.observability.otel_endpoint, None);
+}
+
+#[test]
+fn config_observability_otel_endpoint_round_trips_through_toml() {
+    // An explicit [observability] block with otel_endpoint parses, and a
+    // Config serializes back to a form that re-parses identically (round-trip).
+    let mut c = Config::default();
+    c.observability.otel_endpoint = Some("http://localhost:4318/v1/metrics".into());
+
+    let serialized = toml::to_string(&c).unwrap();
+    let reparsed: Config = toml::from_str(&serialized).unwrap();
+    assert_eq!(reparsed.observability, c.observability);
+    assert_eq!(reparsed.observability.otel_endpoint.as_deref(), Some("http://localhost:4318/v1/metrics"));
+}
+
+#[test]
+fn config_observability_none_endpoint_is_omitted_from_toml() {
+    // `skip_serializing_if = "Option::is_none"`: a disabled endpoint must not
+    // emit an `otel_endpoint = ...` key (keeps serialized config clean and
+    // mirrors the other optional fields' behavior).
+    let c = Config::default();
+    let serialized = toml::to_string(&c).unwrap();
+    assert!(!serialized.contains("otel_endpoint"), "None endpoint must not serialize a key:\n{serialized}");
+}
+
+#[test]
 fn auth_cfg_defaults() {
     let c = Config::default();
     assert_eq!(c.auth.min_password_len, 12);

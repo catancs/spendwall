@@ -24,6 +24,13 @@ reqwest     = { version = "0.12", default-features = false, features = ["json", 
 # where we emit Prometheus metrics. Recording is a no-op until a global
 # recorder is installed by the daemon — see `bin/spendwall-daemon`.
 metrics     = { workspace = true }
+# OpenTelemetry global meter API. Used alongside the `metrics` facade at the
+# same audit choke point to emit OTel-GenAI metric conventions. Recording is a
+# no-op until a global `MeterProvider` is installed by the daemon (see
+# `bin/spendwall-daemon/src/otel_endpoint.rs`) — exactly like the Prometheus
+# "record always, export conditionally" approach. API-only: no SDK/exporter
+# here, so this stays a light dependency for the SDK/proxy callers too.
+opentelemetry = { workspace = true }
 
 [dev-dependencies]
 tempfile   = { workspace = true }
