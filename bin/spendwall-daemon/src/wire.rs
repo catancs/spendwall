@@ -232,6 +232,18 @@ async fn run_until(
     // logged and ignored; the daemon keeps running with the boot-time caps.
     let _caps_watcher = CapsWatcher::start(caps_path.clone(), policy.clone()).ok();
 
+    // Multi-provider gateway (M6): load gateway.toml (missing ⇒ inert default),
+    // share ONE Arc across the proxy and panel, start active health probes, and
+    // hot-reload the file like caps.toml. Inert by default — with no pools/rules
+    // every request takes the legacy single-upstream path unchanged.
+    let gateway_toml_path = dir.join("gateway.toml");
+    let gateway = Arc::new(
+        spendwall_gateway::GatewayState::load(&gateway_toml_path).context("load gateway.toml")?,
+    );
+    gateway.spawn_health_probes();
+    let _gateway_watcher =
+        spendwall_gateway::GatewayWatcher::start(gateway_toml_path.clone(), gateway.clone()).ok();
+
     let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
     let bootstrap_path = dir.join("bootstrap.token");
     let bound_loopback =
@@ -263,6 +275,8 @@ async fn run_until(
         rate_limiter,
         session_secret,
         bootstrap,
+        gateway: gateway.clone(),
+        gateway_toml_path: gateway_toml_path.clone(),
     };
     let panel_events = state.events.clone();
     let panel_kill_switch = state.kill_switch.clone();
@@ -392,6 +406,7 @@ async fn run_until(
         alerts: alerts.clone(),
         anomaly: anomaly.clone(),
         fail_open_on_policy_unavailable: cfg.fail_open.proxy_on_policy_unavailable,
+        gateway: gateway.clone(),
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();

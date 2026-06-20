@@ -12,6 +12,7 @@ spendwall-policy = { path = "../policy" }
 spendwall-audit  = { path = "../audit" }
 spendwall-auth   = { path = "../auth" }
 spendwall-alerts = { path = "../alerts" }
+spendwall-gateway = { path = "../gateway" }
 axum       = { workspace = true }
 axum-extra = { workspace = true }
 tower      = { workspace = true }

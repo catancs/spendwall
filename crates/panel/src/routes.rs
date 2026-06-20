@@ -375,6 +375,130 @@ pub async fn delete_key(State(s): State<AppState>, Path(id): Path<String>) -> Re
     }
 }
 
+// ── multi-provider gateway (M6 §9) ───────────────────────────────────────────
+
+/// Serializable view of one pool member's live health, for `GET /api/gateway`.
+/// `PoolStatus`/`MemberStatus` (in `spendwall_gateway`) deliberately do NOT
+/// derive `Serialize` (the crate is axum/serde-free), so the panel maps them to
+/// these local DTOs.
+#[derive(serde::Serialize)]
+struct MemberStatusView {
+    base_url: String,
+    weight: u32,
+    /// "closed" | "open" | "half_open".
+    state: String,
+}
+
+/// Serializable view of one pool's live status.
+#[derive(serde::Serialize)]
+struct PoolStatusView {
+    name: String,
+    wire: String,
+    members: Vec<MemberStatusView>,
+}
+
+/// `GET /api/gateway` — the live gateway config plus per-pool member health.
+///
+/// `config` is the current `GatewayConfig` snapshot (it derives `Serialize`);
+/// `pools_status` is the runtime breaker/weight state mapped to local DTOs.
+/// `cache_stats` is `null` for now — the UI renders that gracefully.
+pub async fn get_gateway(State(s): State<AppState>) -> Json<Value> {
+    let config = s.gateway.config();
+    let pools_status: Vec<PoolStatusView> = s
+        .gateway
+        .pools_status()
+        .into_iter()
+        .map(|p| PoolStatusView {
+            name: p.name,
+            wire: p.wire,
+            members: p
+                .members
+                .into_iter()
+                .map(|m| MemberStatusView {
+                    base_url: m.base_url,
+                    weight: m.weight,
+                    state: m.state,
+                })
+                .collect(),
+        })
+        .collect();
+    // Content-free cache counters: null when no pool opts into caching, so the
+    // UI shows "caching disabled" rather than a misleading row of zeros.
+    let cache_stats = match s.gateway.cache_stats() {
+        Some(st) => json!({
+            "entries": st.entries,
+            "hits": st.hits,
+            "misses": st.misses,
+            "hit_rate": st.hit_rate,
+        }),
+        None => Value::Null,
+    };
+    Json(json!({
+        "config": config,
+        "pools_status": pools_status,
+        "cache_stats": cache_stats,
+    }))
+}
+
+/// `PUT /api/gateway` — validate + hot-swap the gateway config, then persist it.
+///
+/// Deserialize the body as a `GatewayConfig`, call `reload` (which validates +
+/// atomically swaps the in-process routing state), and only on success write
+/// the config to `gateway.toml` (0600, like every other side-file). A
+/// validation/reload failure is a 400 with a `detail` message; a write failure
+/// after a successful in-memory swap is a 500.
+pub async fn put_gateway(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
+    // Deserialize in-handler (not via a typed extractor) so a malformed body
+    // returns 400 + a usable detail instead of a generic 422 rejection.
+    let cfg: spendwall_gateway::GatewayConfig = match serde_json::from_value(body) {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_gateway", "detail": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    // Validate + hot-swap. A dangling rule pool, bad wire, etc. is a 400.
+    if let Err(e) = s.gateway.reload(cfg.clone()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_gateway", "detail": e.to_string() })),
+        )
+            .into_response();
+    }
+
+    // Persist the now-live config to gateway.toml with 0600 perms.
+    match write_gateway_toml(&s.gateway_toml_path, &cfg) {
+        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "write_failed", "detail": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// Serialize a validated `GatewayConfig` to TOML and write it with 0600 perms
+/// (owner read/write only), mirroring the side-file secrecy of the other config
+/// writers. On Unix the mode is set after the write.
+fn write_gateway_toml(
+    path: &std::path::Path,
+    cfg: &spendwall_gateway::GatewayConfig,
+) -> std::io::Result<()> {
+    let rendered =
+        toml::to_string(cfg).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(path, rendered.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 // ── alerts / labels / test-alert (SP4 T2) ────────────────────────────────────
 
 /// `GET /api/config/alerts` — the current `[alerts]` config, MASKED.

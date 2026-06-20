@@ -32,6 +32,14 @@ pub struct AppState {
     pub rate_limiter: Arc<spendwall_auth::ratelimit::RateLimiter>,
     pub session_secret: Arc<Vec<u8>>,
     pub bootstrap: Arc<crate::bootstrap::BootstrapToken>,
+    /// The live multi-provider gateway state — the `/api/gateway` routes read
+    /// its config + pool health and validate/hot-swap a new config via
+    /// `reload`. Shared with the proxy (which forwards through it).
+    pub gateway: std::sync::Arc<spendwall_gateway::GatewayState>,
+    /// Path to `gateway.toml` — the `PUT /api/gateway` route writes the
+    /// reloaded config here (0600), mirroring how `caps_path` backs the caps
+    /// routes; the daemon's gateway watcher picks the change up.
+    pub gateway_toml_path: std::path::PathBuf,
 }
 
 impl AppState {
@@ -46,6 +54,7 @@ impl AppState {
         let config_path = std::sync::Arc::new(dir.path().join("config.toml"));
         let labels_path = std::sync::Arc::new(dir.path().join("labels.toml"));
         let auth_path = std::sync::Arc::new(dir.path().join("auth.toml"));
+        let gateway_toml_path = dir.path().join("gateway.toml");
         // The alerts routes read/write config.toml ON DISK, and `set_alerts`
         // validates by reparsing the WHOLE Config (every required section must
         // be present). So write a complete default config here; do NOT
@@ -70,6 +79,10 @@ impl AppState {
             rate_limiter: Arc::new(spendwall_auth::ratelimit::RateLimiter::new(5, 900)),
             session_secret: Arc::new(vec![0u8; 32]),
             bootstrap: Arc::new(crate::bootstrap::BootstrapToken::new(None, None)),
+            gateway: Arc::new(spendwall_gateway::GatewayState::from_config(
+                spendwall_gateway::GatewayConfig::default(),
+            )),
+            gateway_toml_path,
         }
     }
 }

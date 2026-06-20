@@ -52,6 +52,50 @@ const DEFAULT_CAPS_TOML: &str = r#"# Spendwall caps. Each [[cap]] is enforced by
 # provider = "anthropic"
 "#;
 
+/// Example gateway.toml seeded by `spendwall init`. Fully commented out, so the
+/// gateway is INERT by default (every request takes the normal single-upstream
+/// path) until an operator defines a pool + rule. The daemon hot-reloads it.
+const DEFAULT_GATEWAY_TOML: &str = r#"# Spendwall multi-provider gateway. INERT by default — with no [[pool]] and no
+# [[rule]] below, every request uses the normal single upstream from config.toml.
+# The daemon hot-reloads this file on save.
+#
+# A pool groups redundant upstreams of ONE wire format (anthropic | openai).
+# Routing is same-format only (no Anthropic<->OpenAI translation): the gateway
+# only picks WHICH upstream within the dialect the client already used.
+#
+# Uncomment + edit to enable. Full reference: docs/gateway.md.
+
+# [[pool]]
+# name  = "anthropic-prod"
+# wire  = "anthropic"
+# cache = false                 # opt-in in-memory response cache (see [cache])
+#
+#   [[pool.member]]
+#   base_url = "https://api.anthropic.com"
+#   weight   = 3                # weighted load-balancing weight (default 1)
+#
+#   [[pool.member]]
+#   base_url = "https://my-mirror.internal"
+#   weight   = 1
+#   headers  = { "x-api-key" = "sk-ant-mirror-..." }   # per-member overrides
+#
+#   [pool.health]
+#   active         = true       # background liveness probing
+#   probe_path     = "/v1/models"
+#   interval_secs  = 30
+#   fail_threshold = 3
+#   open_secs      = 60
+
+# Rules are first-match-wins, top to bottom. An empty match = {} is catch-all.
+# [[rule]]
+# match = { model = "claude-*", tag = { env = "prod" } }
+# pool  = "anthropic-prod"
+
+# [cache]                       # global sizing; only pools with cache=true use it
+# max_entries = 1000
+# ttl_secs    = 300
+"#;
+
 fn expand(p: &str) -> PathBuf {
     PathBuf::from(shellexpand::tilde(p).into_owned())
 }
@@ -78,6 +122,7 @@ pub fn init(dir: &str) -> Result<()> {
         spendwall_daemon::auth_init::write_with_mode(&auth_path, &body, 0o600)?;
     }
     write_if_absent(&dir.join("pricing.toml"), crate::default_pricing::DEFAULT_PRICING_TOML)?;
+    write_if_absent(&dir.join("gateway.toml"), DEFAULT_GATEWAY_TOML)?;
 
     println!("Initialized {}", dir.display());
     Ok(())

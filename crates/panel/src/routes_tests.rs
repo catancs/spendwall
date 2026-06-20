@@ -411,6 +411,98 @@ async fn caps_write_requires_csrf() {
     assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
 }
 
+// ── multi-provider gateway (M6 §9) ───────────────────────────────────────────
+
+#[tokio::test]
+async fn gateway__get_returns_config_pools_status_and_null_cache_stats() {
+    // Default (inert) gateway: empty config, no pools, cache_stats null.
+    let app = build_router(AppState::for_test().await);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.get("/api/gateway").await;
+    resp.assert_status_ok();
+    let json = resp.json::<serde_json::Value>();
+    // `config` is the serialized GatewayConfig (empty pools/rules by default).
+    assert!(json["config"]["pool"].as_array().unwrap().is_empty());
+    assert!(json["config"]["rule"].as_array().unwrap().is_empty());
+    // `pools_status` is an (empty) array of live pool health.
+    assert!(json["pools_status"].as_array().unwrap().is_empty());
+    // `cache_stats` is null until a later wave exposes real counters.
+    assert!(json["cache_stats"].is_null());
+}
+
+#[tokio::test]
+async fn gateway__put_valid_config_swaps_persists_0600_and_reflects_in_get() {
+    let state = AppState::for_test().await;
+    let gateway_path = state.gateway_toml_path.clone();
+    let (server, csrf) = with_csrf(state).await;
+
+    // A valid config: one anthropic pool with a member, plus a rule routing to it.
+    let body = serde_json::json!({
+        "pool": [{
+            "name": "anthropic-prod",
+            "wire": "anthropic",
+            "member": [{ "base_url": "https://api.anthropic.com", "weight": 2 }]
+        }],
+        "rule": [{ "match": { "model": "claude-*" }, "pool": "anthropic-prod" }]
+    });
+    let resp = server.put("/api/gateway").add_header("x-csrf-token", csrf).json(&body).await;
+    resp.assert_status_ok();
+    assert_eq!(resp.json::<serde_json::Value>()["ok"], true);
+
+    // The file was persisted with 0600 perms.
+    assert!(gateway_path.exists(), "gateway.toml must be written on a valid PUT");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&gateway_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "gateway.toml must be 0600, got {mode:o}");
+    }
+    // It reparses as a valid GatewayConfig with our pool.
+    let cfg = spendwall_gateway::GatewayConfig::load_from_path(&gateway_path).unwrap();
+    assert_eq!(cfg.pools.len(), 1);
+    assert_eq!(cfg.pools[0].name, "anthropic-prod");
+
+    // GET now reflects the hot-swapped config + a live pool status row.
+    let resp = server.get("/api/gateway").await;
+    let json = resp.json::<serde_json::Value>();
+    assert_eq!(json["config"]["pool"][0]["name"], "anthropic-prod");
+    let pools = json["pools_status"].as_array().unwrap();
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0]["name"], "anthropic-prod");
+    assert_eq!(pools[0]["members"][0]["base_url"], "https://api.anthropic.com");
+    assert_eq!(pools[0]["members"][0]["weight"], 2);
+    // Fresh member -> circuit closed.
+    assert_eq!(pools[0]["members"][0]["state"], "closed");
+}
+
+#[tokio::test]
+async fn gateway__put_invalid_config_returns_400_with_detail_and_does_not_persist() {
+    let state = AppState::for_test().await;
+    let gateway_path = state.gateway_toml_path.clone();
+    let (server, csrf) = with_csrf(state).await;
+
+    // Invalid: a rule references a pool that does not exist (dangling rule.pool).
+    let body = serde_json::json!({
+        "rule": [{ "match": { "model": "*" }, "pool": "ghost" }]
+    });
+    let resp = server.put("/api/gateway").add_header("x-csrf-token", csrf).json(&body).await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+    let json = resp.json::<serde_json::Value>();
+    // Error body carries a `detail` message (the codebase convention).
+    assert!(json["detail"].as_str().unwrap().contains("unknown pool"), "got {json}");
+    // A rejected config must NOT be written to disk.
+    assert!(!gateway_path.exists(), "invalid PUT must not persist gateway.toml");
+}
+
+#[tokio::test]
+async fn gateway__write_requires_csrf() {
+    let state = AppState::for_test().await;
+    let app = build_router(state);
+    let server = axum_test::TestServer::new(app).unwrap();
+    let resp = server.put("/api/gateway").json(&serde_json::json!({})).await;
+    assert_eq!(resp.status_code(), StatusCode::FORBIDDEN);
+}
+
 // ── virtual keys (M4 VK4c) ───────────────────────────────────────────────────
 
 #[tokio::test]

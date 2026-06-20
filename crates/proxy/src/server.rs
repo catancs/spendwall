@@ -44,6 +44,15 @@ pub struct ProxyState {
     /// crash). `false` = return 503; an unevaluated request is treated as
     /// denied. Sourced from `[fail_open] proxy_on_policy_unavailable`.
     pub fail_open_on_policy_unavailable: bool,
+    /// The multi-provider gateway. **Inert by default**: a `GatewayState`
+    /// built from an empty/default `GatewayConfig` returns `Route::Default`
+    /// for every request, so `serve()` falls through to the existing
+    /// single-upstream path with byte-identical behavior. When `gateway.toml`
+    /// defines pools + rules, matching requests are routed/load-balanced/
+    /// failed-over and (opt-in) cache-served through this state's shared
+    /// pooled `reqwest::Client`. Shared (`Arc`) with the panel's
+    /// `/api/gateway` routes, which read pool health and hot-swap config.
+    pub gateway: std::sync::Arc<spendwall_gateway::GatewayState>,
 }
 
 pub fn build_router(state: ProxyState) -> Router {
