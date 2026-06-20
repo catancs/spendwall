@@ -9,6 +9,7 @@ import {
 import { connectEvents } from "./ws";
 import { Controls } from "./Controls";
 import { Caps } from "./Caps";
+import { RateLimits } from "./RateLimits";
 import { Keys } from "./Keys";
 import { Gateway } from "./Gateway";
 import { Spend } from "./Spend";
@@ -134,6 +135,7 @@ export function App() {
 
       {canAdmin && <Controls />}
       {canManage && <Caps />}
+      {canManage && <RateLimits />}
       {canManage && <Keys />}
       {canManage && <Gateway />}
       <Spend />

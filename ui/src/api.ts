@@ -24,6 +24,7 @@ export interface ScopePredicate {
   provider?: string;
   model_glob?: string;
   app?: string;
+  key_id?: string;
   tags?: Record<string, string>;
 }
 
@@ -300,6 +301,22 @@ export async function deleteCap(id: string): Promise<void> {
     headers: { "x-csrf-token": csrf_token },
   });
   if (!r.ok) throw new Error(`delete failed: ${r.status}`);
+}
+
+/* ---- Rate limits (read-only) --------------------------------------- */
+
+/** One request/token rate-limit rule from ratelimits.toml. Read-only in the
+ *  panel: rules are edited on disk and hot-reloaded by the daemon. */
+export interface RateLimitRow {
+  id: string;
+  scope: ScopePredicate;
+  window_secs: number;
+  max_requests?: number;
+  max_tokens?: number;
+}
+
+export function fetchRateLimits(): Promise<RateLimitRow[]> {
+  return fetchRows<RateLimitRow>("/api/ratelimits"); // fetchRows returns j.rows
 }
 
 /* ---- Virtual keys --------------------------------------------------- */

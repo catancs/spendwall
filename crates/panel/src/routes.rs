@@ -270,6 +270,19 @@ pub async fn get_caps(State(s): State<AppState>, user: SessionExt) -> Json<Value
     Json(json!({ "rows": caps }))
 }
 
+/// `GET /api/ratelimits` — read-only listing of the configured request/token
+/// rate-limit rules from `ratelimits.toml`, for the Rate limits panel card.
+/// Read-only: rate-limit rules are edited on disk (the daemon hot-reloads the
+/// live limiter). Fail-soft like `get_caps`: a parse/load error yields
+/// `{ "rows": [] }` rather than a 500, so a malformed file degrades the card to
+/// empty instead of breaking the panel.
+pub async fn get_ratelimits(State(s): State<AppState>) -> Json<Value> {
+    let rows = spendwall_policy::ratelimits_file::RateLimitsFile::load_from_path(&s.ratelimits_path)
+        .map(|f| f.ratelimits)
+        .unwrap_or_default();
+    Json(json!({ "rows": rows }))
+}
+
 /// `GET /api/forecast` — per-cap spend forecast (trailing run-rate +
 /// time-to-breach), one row per snapshot cap, in snapshot order. Read-only and
 /// derived entirely from the policy snapshot (no extra audit query). Fail-soft:

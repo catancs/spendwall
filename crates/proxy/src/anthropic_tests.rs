@@ -419,6 +419,7 @@ async fn proxy_state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePoo
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     (state, pool)
 }
@@ -559,6 +560,7 @@ async fn proxy_state_with_upstream(upstream: String) -> ProxyState {
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     }
 }
 
@@ -682,6 +684,7 @@ async fn anthropic_returns_402_when_cap_already_exhausted() {
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     let app = build_router(proxy_state);
 
@@ -762,6 +765,7 @@ async fn proxy_aborts_when_per_agent_kill_switch_fires_during_upstream_call() {
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     let app = build_router(state);
 
@@ -871,6 +875,7 @@ async fn approval_required_state_with_ttl(
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     (state, pool)
 }

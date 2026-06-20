@@ -8,6 +8,10 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 async fn test_state() -> SdkApiState {
+    test_state_with_ratelimits(Vec::new()).await
+}
+
+async fn test_state_with_ratelimits(rules: Vec<spendwall_policy::RateLimit>) -> SdkApiState {
     let dir = tempfile::tempdir().unwrap();
     let pool = spendwall_audit::open_pool(&dir.path().join("t.db")).await.unwrap();
     spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
@@ -42,6 +46,7 @@ async fn test_state() -> SdkApiState {
                 std::time::Duration::from_secs(3600),
             ),
         )),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(rules)),
     }
 }
 
@@ -655,4 +660,34 @@ async fn policy_check_disabled_detector_omits_anomaly_even_for_outlier() {
         serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(v["decision"], "allowed");
     assert!(v.get("anomaly").is_none(), "disabled detector never flags");
+}
+
+#[tokio::test]
+async fn policy_check_enforces_rpm_rate_limit() {
+    // A global RPM=1 rule: the first check passes, the second is RateLimited.
+    let rule = spendwall_policy::RateLimit {
+        id: "global-rpm".into(),
+        scope: spendwall_core::ScopePredicate::default(),
+        window_secs: 60,
+        max_requests: Some(1),
+        max_tokens: None,
+    };
+    let app = build_router(test_state_with_ratelimits(vec![rule]).await);
+
+    // First request: allowed (RPM budget of 1 not yet consumed).
+    let resp = app.clone().oneshot(check_req(10)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "allowed");
+
+    // Second request within the window: refused by the rate limiter.
+    let resp = app.clone().oneshot(check_req(10)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "rate-limited check is a 200 with a decision body");
+    let v: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(v["decision"], "rate_limited");
+    assert_eq!(v["cap_id"], "global-rpm");
+    assert_eq!(v["code"], "rate_limited");
+    assert_eq!(v["which"], "requests");
 }

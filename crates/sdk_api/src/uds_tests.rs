@@ -41,6 +41,7 @@ async fn uds_listener_creates_socket_with_0600_mode() {
                 std::time::Duration::from_secs(3600),
             ),
         )),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -103,6 +104,7 @@ async fn uds_end_to_end_policy_check_via_unix_socket() {
                 std::time::Duration::from_secs(3600),
             ),
         )),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -175,6 +177,7 @@ async fn user_create_and_list_over_uds_requires_bearer() {
                 std::time::Duration::from_secs(3600),
             ),
         )),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     let app = build_router(state);
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -270,6 +273,7 @@ async fn make_uds_harness() -> (
                 std::time::Duration::from_secs(3600),
             ),
         )),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     std::mem::forget(dir); // keep tempdir alive for the lifetime of the test
     let app = build_router(state);

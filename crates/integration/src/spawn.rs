@@ -92,6 +92,7 @@ impl TestDaemon {
             // are team-scoped and panel tests read/write this file, isolation per
             // TestDaemon is required for deterministic results.)
             caps_path: Arc::new(dir.path().join("caps.toml")),
+            ratelimits_path: Arc::new(dir.path().join("ratelimits.toml")),
             config_path: Arc::new(dir.path().join("config.toml")),
             labels_path: Arc::new(dir.path().join("labels.toml")),
             auth_path: Arc::new(dir.path().join("auth.toml")),
@@ -191,6 +192,8 @@ impl TestDaemon {
                 pool.clone(),
                 std::time::Duration::from_millis(50),
             ),
+            // No rate limits in integration spawn — the limiter is a no-op.
+            rate_limiter: Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
         };
         let proxy_app = spendwall_proxy::build_router(proxy_state);
         let proxy_make = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -231,6 +234,7 @@ impl TestDaemon {
                     std::time::Duration::from_secs(3600),
                 ),
             )),
+            rate_limiter: Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
         };
         let sdk_app = spendwall_sdk_api::build_router(sdk_state);
         let sdk_cancel = CancellationToken::new();

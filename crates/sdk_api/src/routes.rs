@@ -58,6 +58,10 @@ pub struct SdkApiState {
     /// baseline cache the proxy and background tick use; the policy_check
     /// advisory field (T72) reads it. Present even when disabled.
     pub anomaly: std::sync::Arc<spendwall_anomaly::AnomalyDetector>,
+    /// Request/token rate limiter (RPM/TPM), shared with the proxy surface.
+    /// Checked in `/v1/policy/check` before policy evaluation; an empty rule
+    /// set is a no-op, so this is always present.
+    pub rate_limiter: std::sync::Arc<spendwall_policy::RateLimiter>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +72,16 @@ pub struct PolicyCheckRequest {
     #[serde(default)]
     pub tags: HashMap<String, String>,
     pub estimated_cost_cents: i64,
+    /// Estimated input tokens for the call. Optional (defaults to 0) so older
+    /// SDK clients that don't send it still authenticate and get RPM
+    /// enforcement; TPM rules only bind meaningfully when the client supplies
+    /// token estimates. Additive — does not change the existing wire shape.
+    #[serde(default)]
+    pub estimated_input_tokens: u64,
+    /// Estimated output tokens for the call. Same back-compat semantics as
+    /// `estimated_input_tokens`.
+    #[serde(default)]
+    pub estimated_output_tokens: u64,
 }
 
 /// The grant drawn to authorize this check (consume-later enforcement).
@@ -123,6 +137,23 @@ pub enum PolicyCheckResponse {
         approval_caps: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         approaching_caps: Vec<String>,
+    },
+    /// Refused by a request/token rate-limit rule (RPM/TPM), independent of the
+    /// spend-caps engine. Additive variant — older clients that don't model it
+    /// fall through their `else` branch and see `decision: "rate_limited"`. The
+    /// `cap_id`/`code` mirror the proxy 429 so both surfaces speak the same
+    /// machine-readable refusal vocabulary.
+    RateLimited {
+        /// The id of the `[[ratelimit]]` rule that tripped, echoed under
+        /// `cap_id` so consumers that already key on the Blocked `cap_id` field
+        /// can attribute the refusal uniformly.
+        cap_id: String,
+        /// Stable machine code: always `"rate_limited"`.
+        code: String,
+        /// Which limit tripped: `"requests"` or `"tokens"`.
+        which: String,
+        /// Best-effort seconds until the client may retry.
+        retry_after_secs: u64,
     },
 }
 
@@ -223,6 +254,25 @@ async fn policy_check(
             projected_cents: req.estimated_cost_cents,
             limit_cents: 0,
             approaching_caps: vec![],
+        })
+        .into_response();
+    }
+
+    // Rate-limit gate (RPM/TPM). Checked after the key allow-list (so `axes`
+    // carries the resolved key_id/app for per-key/per-app rules) and BEFORE
+    // policy evaluation, so a rate-limited check never mutates cap counters.
+    // Token estimates are caller-supplied (0 by default); RPM always applies.
+    if let spendwall_policy::RateLimitDecision::Denied { id, which, retry_after_secs } = s.rate_limiter.check(
+        &axes,
+        req.estimated_input_tokens,
+        req.estimated_output_tokens,
+        std::time::Instant::now(),
+    ) {
+        return Json(PolicyCheckResponse::RateLimited {
+            cap_id: id,
+            code: "rate_limited".into(),
+            which: which.as_str().to_string(),
+            retry_after_secs,
         })
         .into_response();
     }

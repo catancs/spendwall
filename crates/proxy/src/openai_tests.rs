@@ -67,6 +67,7 @@ async fn state_with_pool(upstream: String) -> (ProxyState, sqlx::SqlitePool) {
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     };
     (state, pool)
 }
@@ -122,6 +123,7 @@ async fn state_for(upstream: String) -> ProxyState {
             spendwall_gateway::GatewayConfig::default(),
         )),
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
     }
 }
 

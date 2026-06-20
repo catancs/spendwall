@@ -202,6 +202,7 @@ mod handler {
                     std::time::Duration::from_secs(3600),
                 ),
             )),
+            rate_limiter: std::sync::Arc::new(spendwall_policy::RateLimiter::new(Vec::new())),
         };
         (s, stripe_rx)
     }

@@ -56,6 +56,58 @@ pub(crate) async fn emit_blocked_audit(
     }
 }
 
+/// Audit a request refused by the rate limiter (429). Mirrors
+/// [`emit_blocked_audit`] but tags the row `decision_str = "rate_limited"` and
+/// records the tripped rule id (prefixed `rl_`) in `binding_caps` so audit
+/// queries can attribute the refusal. Reuses `Outcome::CapBlocked` (the closest
+/// "refused before upstream dispatch" outcome) rather than widening the closed
+/// `Outcome` enum + its migrations; the `decision_str` disambiguates.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn emit_rate_limited_audit(
+    audit_tx: &AuditEventTx,
+    agent_id: &AgentId,
+    provider: &str,
+    model: Option<String>,
+    ratelimit_id: &str,
+    estimated_cents: i64,
+    tags: HashMap<String, String>,
+    elapsed: Duration,
+) {
+    // Best-effort tag: rate-limit ids share CapId's charset in practice; if a
+    // rule id contains a char CapId rejects, drop it from binding_caps rather
+    // than fail the audit (the decision_str still records the refusal).
+    let binding = CapId::parse(&format!("rl_{ratelimit_id}")).map(|c| vec![c]).unwrap_or_default();
+    let ev = AuditEvent {
+        spend: SpendEvent {
+            request_id: RequestId::new(),
+            ts: chrono::Utc::now(),
+            agent_id: agent_id.clone(),
+            provider: provider.to_string(),
+            model,
+            source: Source::Proxy,
+            input_tokens: None,
+            output_tokens: None,
+            estimated_cost_cents: estimated_cents,
+            actual_cost_cents: None,
+            ttft_ms: None,
+            tags,
+            // Left None here; the audit writer backfills team from agent_id at
+            // ingest via the shared AgentTeamResolver (same as the other proxy
+            // emit_* paths), so a rate-limited event still attributes to a team.
+            team_id: None,
+        },
+        decision_str: "rate_limited".into(),
+        binding_caps: binding,
+        upstream_status: None,
+        duration_ms: elapsed_ms(elapsed),
+        outcome: Outcome::CapBlocked,
+        peer: None,
+    };
+    if audit_tx.try_send(ev).is_err() {
+        tracing::warn!("audit channel full; rate_limited row dropped");
+    }
+}
+
 pub(crate) async fn emit_unreachable_audit(
     audit_tx: &AuditEventTx,
     agent_id: &AgentId,

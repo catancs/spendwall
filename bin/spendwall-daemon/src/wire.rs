@@ -9,7 +9,9 @@ use spendwall_config::watcher::PricingWatcher;
 use spendwall_config::{Config, ConfigHandle, ConfigWatcher, PricingHandle};
 use spendwall_panel::{build_router, AppState, CsrfStore, PanelEventSender};
 use spendwall_policy::kill_switch::KillSwitchMap;
-use spendwall_policy::{types::PolicyState, CapsFile, CapsWatcher, PolicyEngine};
+use spendwall_policy::{
+    types::PolicyState, CapsFile, CapsWatcher, PolicyEngine, RateLimiter, RateLimitsFile, RateLimitsWatcher,
+};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,8 +67,8 @@ async fn run_until(
     // Optional OTel-GenAI metric export (gated by config; None = disabled).
     // The guard must outlive the run loop — dropping it stops export. A bad
     // endpoint is non-fatal: log and continue without OTel.
-    let _otel_provider = cfg.observability.otel_endpoint.as_deref().and_then(|ep| {
-        match crate::otel_endpoint::init_otel(ep) {
+    let _otel_provider =
+        cfg.observability.otel_endpoint.as_deref().and_then(|ep| match crate::otel_endpoint::init_otel(ep) {
             Ok(p) => {
                 tracing::info!("otel metrics exporting to {ep}");
                 Some(p)
@@ -75,8 +77,7 @@ async fn run_until(
                 tracing::warn!("otel export disabled: failed to init exporter for {ep}: {e}");
                 None
             }
-        }
-    });
+        });
     if let Some(p) = panel_port_override {
         // Tests run with port 0 (OS picks); also override proxy port so two
         // tests in parallel never collide on 4748, and force the UDS into
@@ -258,6 +259,44 @@ async fn run_until(
     gateway.spawn_health_probes();
     let _gateway_watcher =
         spendwall_gateway::GatewayWatcher::start(gateway_toml_path.clone(), gateway.clone()).ok();
+    // ---- request/token rate limiter (RPM/TPM) -------------------------------
+    // Load ratelimits.toml at startup so RPM/TPM enforcement is live as soon as
+    // the listeners bind. Missing file → no rules (no-op limiter), mirroring
+    // caps.toml. A file that exists but fails to parse/validate aborts startup —
+    // a typo'd rule that silently doesn't enforce is the dangerous failure mode.
+    let ratelimits_path = dir.join("ratelimits.toml");
+    let ratelimit_rules = RateLimitsFile::load_from_path(&ratelimits_path)
+        .with_context(|| format!("load rate limits from {}", ratelimits_path.display()))?
+        .ratelimits;
+    if ratelimit_rules.is_empty() {
+        tracing::info!(
+            "no rate limits loaded from {} — RPM/TPM enforcement disabled; \
+             add `[[ratelimit]]` entries to enable",
+            ratelimits_path.display()
+        );
+    } else {
+        tracing::info!(
+            count = ratelimit_rules.len(),
+            "rate limits loaded from {}",
+            ratelimits_path.display()
+        );
+    }
+    // Bound to `rl_limiter` (not `rate_limiter`) so it doesn't collide with the
+    // panel's separate `spendwall_auth` login-throttle limiter defined below.
+    let rl_limiter = Arc::new(RateLimiter::new(ratelimit_rules));
+    // Hot-reload ratelimits.toml on edit. Best-effort like CapsWatcher.
+    let _ratelimits_watcher = RateLimitsWatcher::start(ratelimits_path.clone(), rl_limiter.clone()).ok();
+    // Periodically reclaim idle limiter buckets so memory tracks *active* scope
+    // instances, not the historical maximum. 60s is well below typical windows;
+    // a no-rules limiter prune is a cheap clear.
+    let ratelimit_prune = rl_limiter.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            ratelimit_prune.prune_idle(std::time::Instant::now());
+        }
+    });
 
     let session_secret = std::sync::Arc::new(crate::auth_init::load_or_create_session_secret(&auth_path)?);
     let bootstrap_path = dir.join("bootstrap.token");
@@ -282,6 +321,7 @@ async fn run_until(
         csrf: Arc::new(CsrfStore::new(cfg.listeners.panel.csrf_ttl_secs)),
         kill_switch: KillSwitchMap::new(),
         caps_path: Arc::new(caps_path.clone()),
+        ratelimits_path: Arc::new(ratelimits_path.clone()),
         config_path: Arc::new(cfg_path.clone()),
         labels_path: Arc::new(dir.join("labels.toml")),
         auth_path: Arc::new(auth_path.clone()),
@@ -431,6 +471,7 @@ async fn run_until(
         // Tier 2: same agent→team resolver the audit writer uses at ingest, so
         // the proxy's team-aware cap check and the recorded event agree on team.
         team_resolver: spendwall_audit::AgentTeamResolver::new(pool.clone()),
+        rate_limiter: rl_limiter.clone(),
     };
     let proxy_app = spendwall_proxy::build_router(proxy_state);
     let proxy_make_svc = proxy_app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -488,6 +529,7 @@ async fn run_until(
         events: panel_events.clone(),
         alerts: alerts.clone(),
         anomaly: anomaly.clone(),
+        rate_limiter: rl_limiter.clone(),
     };
     let sdk_app = spendwall_sdk_api::build_router(sdk_state);
     let sdk_cancel = tokio_util::sync::CancellationToken::new();

@@ -1,7 +1,7 @@
 use crate::alert_emit::fire_alert;
 use crate::body::extract_model_from_anthropic;
 use crate::header::{extract_spendwall_metadata, strip_spendwall_headers};
-use crate::responses::blocked_402;
+use crate::responses::{blocked_402, rate_limited_429};
 use crate::server::ProxyState;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -187,6 +187,41 @@ pub(crate) async fn serve(
         .lookup(provider, &preview.model)
         .map(|p| p.estimate_cents(estimated_input, provider_default_output))
         .unwrap_or(0);
+
+    // Rate-limit gate (RPM/TPM). Independent of the spend-caps engine and
+    // checked BEFORE policy evaluation so a rate-limited request never mutates
+    // cap counters or reaches upstream. Proxy traffic carries no virtual key /
+    // app label, so those axes are `None` (matching the SpendRequest below); a
+    // rule scoped to `key_id`/`app` simply won't bind to proxy traffic. Tokens
+    // counted = estimated input + the provider default output estimate.
+    {
+        let rl_axes = ScopeAxes {
+            agent_id: agent_id.to_string(),
+            provider: provider.to_string(),
+            model: preview.model.clone(),
+            app: None,
+            key_id: None,
+            tags: meta.tags.clone(),
+        };
+        let est_in = u64::try_from(estimated_input).unwrap_or(0);
+        let est_out = u64::try_from(provider_default_output).unwrap_or(0);
+        if let spendwall_policy::RateLimitDecision::Denied { id, which, retry_after_secs } =
+            s.rate_limiter.check(&rl_axes, est_in, est_out, std::time::Instant::now())
+        {
+            crate::audit_emit::emit_rate_limited_audit(
+                &s.audit_tx,
+                &agent_id,
+                provider,
+                Some(preview.model.clone()),
+                &id,
+                estimated_cents,
+                meta.tags.clone(),
+                started_total.elapsed(),
+            )
+            .await;
+            return rate_limited_429(id, which.as_str(), retry_after_secs);
+        }
+    }
 
     // Tier 2 team-aware enforcement: resolve this request's team from the SAME
     // source ingest uses on the proxy path — `agent_assignments[agent_id]` via

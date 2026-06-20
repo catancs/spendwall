@@ -15,6 +15,11 @@ pub struct AppState {
     /// Path to `caps.toml` — the caps CRUD routes read/write it (the daemon's
     /// `caps_watcher` hot-reloads the policy engine on change).
     pub caps_path: std::sync::Arc<std::path::PathBuf>,
+    /// Path to `ratelimits.toml` — the read-only `/api/ratelimits` route loads
+    /// it to render the Rate limits card. Read-only in the panel: rate-limit
+    /// rules are edited on disk (the daemon's `ratelimits_watcher` hot-reloads
+    /// the live limiter on change), mirroring how the limiter config is owned.
+    pub ratelimits_path: std::sync::Arc<std::path::PathBuf>,
     /// Path to `config.toml` — the alerts routes read/write its `[alerts]`
     /// block (`config_write::set_alerts`); the daemon's `config_watcher`
     /// hot-reloads on change.
@@ -58,6 +63,7 @@ impl AppState {
         let pool = spendwall_audit::open_pool(&dir.path().join("test.db")).await.unwrap();
         spendwall_audit::migrations::run_migrations(&pool).await.unwrap();
         let caps_path = std::sync::Arc::new(dir.path().join("caps.toml"));
+        let ratelimits_path = std::sync::Arc::new(dir.path().join("ratelimits.toml"));
         let config_path = std::sync::Arc::new(dir.path().join("config.toml"));
         let labels_path = std::sync::Arc::new(dir.path().join("labels.toml"));
         let auth_path = std::sync::Arc::new(dir.path().join("auth.toml"));
@@ -79,6 +85,7 @@ impl AppState {
             csrf: Arc::new(crate::auth::CsrfStore::new(3600)),
             kill_switch: KillSwitchMap::new(),
             caps_path,
+            ratelimits_path,
             config_path,
             labels_path,
             auth_path,

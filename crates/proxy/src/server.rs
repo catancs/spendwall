@@ -61,6 +61,11 @@ pub struct ProxyState {
     /// writer uses, sharing one TTL-cached agent→team map, so the pre-spend
     /// check and the recorded event never disagree on team (beyond the TTL).
     pub team_resolver: spendwall_audit::AgentTeamResolver,
+    /// Request/token rate limiter (RPM/TPM), shared with the SDK API surface.
+    /// Independent of the spend-caps engine: limits request COUNT and TOKEN
+    /// count over a short sliding window. An empty rule set (no
+    /// `ratelimits.toml`) is a no-op, so this is always present.
+    pub rate_limiter: std::sync::Arc<spendwall_policy::RateLimiter>,
 }
 
 pub fn build_router(state: ProxyState) -> Router {
