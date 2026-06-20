@@ -9,9 +9,82 @@
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use http_body_util::{BodyExt, Full};
+#[cfg(unix)]
 use hyperlocal::{UnixClientExt, UnixConnector, Uri as UnixUri};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+// The hyper client's connector is platform-specific: a Unix-domain-socket
+// connector on Unix (hyperlocal), a named-pipe connector on Windows. Both
+// produce a connection that satisfies hyper's Read/Write/Connection bounds, so
+// the rest of the client (auth header, request/response handling) is identical.
+#[cfg(unix)]
+type LocalConnector = UnixConnector;
+#[cfg(windows)]
+type LocalConnector = win_pipe::PipeConnector;
+
+/// Windows named-pipe hyper connector. There is no `hyperlocal` equivalent on
+/// Windows, so this small connector dials the daemon's fixed pipe directly.
+#[cfg(windows)]
+mod win_pipe {
+    use hyper_util::rt::TokioIo;
+    use std::ffi::OsString;
+    use std::future::Future;
+    use std::io;
+    use std::path::Path;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+    use tower::Service;
+
+    /// All pipe instances are momentarily busy (ERROR_PIPE_BUSY).
+    const ERROR_PIPE_BUSY: i32 = 231;
+
+    /// Dials a fixed named pipe, ignoring the request URI's authority (the
+    /// daemon is always at the same pipe). `TokioIo<NamedPipeClient>` already
+    /// implements hyper's Read + Write + Connection, so no wrapper is needed.
+    #[derive(Clone)]
+    pub struct PipeConnector {
+        name: Arc<OsString>,
+    }
+
+    impl PipeConnector {
+        pub fn new(path: &Path) -> Self {
+            Self { name: Arc::new(path.as_os_str().to_os_string()) }
+        }
+    }
+
+    impl Service<hyper::Uri> for PipeConnector {
+        type Response = TokioIo<NamedPipeClient>;
+        type Error = io::Error;
+        type Future = Pin<Box<dyn Future<Output = io::Result<TokioIo<NamedPipeClient>>> + Send>>;
+
+        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _uri: hyper::Uri) -> Self::Future {
+            let name = self.name.clone();
+            Box::pin(async move {
+                // The daemon keeps one server instance waiting, but a burst of
+                // clients can momentarily exhaust it between accept and the next
+                // create; retry briefly on ERROR_PIPE_BUSY rather than failing.
+                let mut attempts = 0u32;
+                loop {
+                    match ClientOptions::new().open(name.as_os_str()) {
+                        Ok(c) => return Ok(TokioIo::new(c)),
+                        Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempts < 10 => {
+                            attempts += 1;
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            })
+        }
+    }
+}
 
 /// Pre-approval request payload sent to the daemon's `POST /v1/approvals`
 /// route. Serialized 1:1 to the frozen wire contract.
@@ -65,16 +138,33 @@ pub trait SnapshotClient: Send + Sync {
 pub struct UdsSnapshotClient {
     uds_path: PathBuf,
     bearer: String,
-    client: hyper_util::client::legacy::Client<UnixConnector, Full<bytes::Bytes>>,
+    client: hyper_util::client::legacy::Client<LocalConnector, Full<bytes::Bytes>>,
 }
 
 impl UdsSnapshotClient {
     pub fn new(uds_path: PathBuf, bearer: String) -> Self {
-        Self { uds_path, bearer, client: hyper_util::client::legacy::Client::unix() }
+        #[cfg(unix)]
+        let client = hyper_util::client::legacy::Client::unix();
+        #[cfg(windows)]
+        let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build(win_pipe::PipeConnector::new(&uds_path));
+        Self { uds_path, bearer, client }
+    }
+
+    /// Build the request URI for `path_and_query`. On Unix hyperlocal encodes
+    /// the socket path into the URI host (the connector decodes it); on Windows
+    /// the connector dials a fixed pipe, so the authority is a placeholder.
+    fn url(&self, path_and_query: &str) -> hyper::Uri {
+        #[cfg(unix)]
+        let u: hyper::Uri = UnixUri::new(&self.uds_path, path_and_query).into();
+        #[cfg(windows)]
+        let u: hyper::Uri =
+            format!("http://localhost{path_and_query}").parse().expect("local pipe URI is always valid");
+        u
     }
 
     async fn get(&self, path_and_query: &str) -> Result<(http::StatusCode, bytes::Bytes)> {
-        let url: hyper::Uri = UnixUri::new(&self.uds_path, path_and_query).into();
+        let url = self.url(path_and_query);
         let req = hyper::Request::builder()
             .method("GET")
             .uri(url)
@@ -89,7 +179,7 @@ impl UdsSnapshotClient {
     }
 
     async fn post(&self, path_and_query: &str, body: Vec<u8>) -> Result<(http::StatusCode, bytes::Bytes)> {
-        let url: hyper::Uri = UnixUri::new(&self.uds_path, path_and_query).into();
+        let url = self.url(path_and_query);
         let req = hyper::Request::builder()
             .method("POST")
             .uri(url)

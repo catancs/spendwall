@@ -37,6 +37,11 @@ hex             = { workspace = true }
 bytes           = { workspace = true }
 libc            = { workspace = true }
 
+# Windows-only: GetNamedPipeClientProcessId + QueryFullProcessImageNameW for
+# peer-process capture over the named pipe. cfg(windows)-gated; Unix unaffected.
+[target.'cfg(windows)'.dependencies]
+windows-sys     = { workspace = true }
+
 [dev-dependencies]
 tempfile        = { workspace = true }
 sqlx            = { workspace = true }

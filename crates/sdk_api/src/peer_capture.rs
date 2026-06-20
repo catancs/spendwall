@@ -1,44 +1,44 @@
-//! Platform-specific peer-credentials capture for UDS connections.
+//! Platform-specific peer-process capture for the local IPC connection.
 //!
 //! Called once per accepted connection from `serve_uds`. Returns `None` when
-//! the kernel can't tell us anything about the peer (test sockets, mocked
-//! streams, exotic kernel configs); the caller treats `None` the same as
-//! "anonymous request."
+//! the OS can't tell us anything about the peer (test sockets, mocked streams,
+//! exotic configs); the caller treats `None` the same as an anonymous request.
 //!
 //! ## macOS
 //! - `getpeereid(fd, &uid, &gid)` — POSIX, gives uid + gid.
 //! - `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` — Apple-specific, gives pid.
-//! - `proc_pidpath(pid, buf, buflen)` — gives the executable path.
+//! - `proc_pidpath(pid, …)` — gives the executable path.
 //!
 //! ## Linux
-//! - `getsockopt(SOL_SOCKET, SO_PEERCRED)` — fills a `ucred` struct with
-//!   pid + uid + gid in one syscall.
-//! - `/proc/<pid>/exe` is a symlink to the executable; we read it via
-//!   `std::fs::read_link`.
+//! - `getsockopt(SOL_SOCKET, SO_PEERCRED)` — pid + uid + gid in one syscall.
+//! - `/proc/<pid>/exe` symlink → executable path.
+//!
+//! ## Windows
+//! - `GetNamedPipeClientProcessId(handle, &pid)` — the connected client's pid.
+//! - `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` +
+//!   `QueryFullProcessImageNameW` — the client's exe path. There is no uid
+//!   concept; `uid` is reported as `0`.
 
 use spendwall_core::{resolve_label, PeerInfo};
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
-use tokio::net::UnixStream;
 
-/// Capture peer creds from `stream` and resolve a human label using the
-/// curated table plus any user `overrides` (substring → label). Failures
-/// at any step degrade gracefully: a missing exe-path or unresolved label
-/// is recorded as `None`, not as "anonymous" — the rest of the info we
-/// have is still useful for debugging and for caps that scope on `uid`
-/// or `pid` (future axes).
-pub fn capture(stream: &UnixStream, overrides: &HashMap<String, String>) -> Option<PeerInfo> {
-    let raw = capture_raw(stream)?;
+/// Attach a resolved human label to a raw capture, consulting user `overrides`
+/// (substring → label) then the curated table. A missing exe-path or unresolved
+/// label is recorded as `None`, not as "anonymous".
+fn finish(raw: PeerInfo, overrides: &HashMap<String, String>) -> PeerInfo {
     let app_label = raw.exe_path.as_deref().and_then(|p| resolve_label(p, overrides));
-    Some(PeerInfo { app_label, ..raw })
+    PeerInfo { app_label, ..raw }
 }
 
-/// Lower-level capture that fills `pid`, `uid`, `exe_path` but not
-/// `app_label`. Split out so tests can verify the OS layer independently
-/// of the resolver.
-fn capture_raw(stream: &UnixStream) -> Option<PeerInfo> {
-    let fd = stream.as_raw_fd();
-    capture_raw_from_fd(fd)
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(unix)]
+use tokio::net::UnixStream;
+
+/// Capture peer creds from a Unix-domain `stream` and resolve a label.
+#[cfg(unix)]
+pub fn capture(stream: &UnixStream, overrides: &HashMap<String, String>) -> Option<PeerInfo> {
+    Some(finish(capture_raw_from_fd(stream.as_raw_fd())?, overrides))
 }
 
 #[cfg(target_os = "macos")]
@@ -112,17 +112,63 @@ fn capture_raw_from_fd(fd: i32) -> Option<PeerInfo> {
     Some(PeerInfo { pid: cred.pid, uid: cred.uid, exe_path, app_label: None })
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeServer;
+
+/// Capture peer info from a connected named-pipe `stream` and resolve a label.
+#[cfg(windows)]
+pub fn capture(stream: &NamedPipeServer, overrides: &HashMap<String, String>) -> Option<PeerInfo> {
+    Some(finish(capture_raw_from_handle(stream.as_raw_handle())?, overrides))
+}
+
+#[cfg(windows)]
+fn capture_raw_from_handle(handle: std::os::windows::io::RawHandle) -> Option<PeerInfo> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+
+    let h = handle as HANDLE;
+    let mut pid: u32 = 0;
+    // SAFETY: `h` is the live server pipe handle owned by the NamedPipeServer.
+    if unsafe { GetNamedPipeClientProcessId(h, &mut pid) } == 0 {
+        return None;
+    }
+    let exe_path = exe_path_windows(pid);
+    Some(PeerInfo { pid: pid as i32, uid: 0, exe_path, app_label: None })
+}
+
+#[cfg(windows)]
+fn exe_path_windows(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: OpenProcess on a pid; the handle (if any) is closed below.
+    let proc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if proc.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; 32768]; // max extended NT path length
+    let mut len = buf.len() as u32;
+    // dwFlags = 0 → Win32 path format.
+    let ok = unsafe { QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) };
+    unsafe { CloseHandle(proc) };
+    if ok == 0 {
+        return None;
+    }
+    buf.truncate(len as usize);
+    Some(String::from_utf16_lossy(&buf))
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
 
-    /// End-to-end smoke test: a Tokio UnixListener accepts a connection
-    /// from the same process; capture should return *our own* PID and the
-    /// test runner's executable path. We don't assert on the path content
-    /// because it varies across runners (cargo nextest binary, IDE test
-    /// runner, etc.) — the contract we're testing is "capture succeeded
-    /// and returned non-zero PID equal to our own."
+    /// End-to-end smoke test: a Tokio UnixListener accepts a connection from the
+    /// same process; capture should return our own PID and uid.
     #[tokio::test]
     async fn capture_succeeds_for_self_connection() {
         let dir = tempfile::tempdir().unwrap();

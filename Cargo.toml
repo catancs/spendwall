@@ -108,6 +108,25 @@ rpassword      = "7"
 # scoped to crates that need it rather than added globally.
 libc           = "0.2"
 
+# Windows-only syscalls: named-pipe IPC + security descriptors (current-user
+# ACL for pipe & secret files), peer-process id (GetNamedPipeClientProcessId +
+# QueryFullProcessImageNameW), singleton named mutex (CreateMutexW), and
+# liveness (OpenProcess/GetExitCodeProcess). Every consumer gates this behind
+# `[target.'cfg(windows)'.dependencies]`, so Unix prebuilds never pull it
+# (packaging invariant — docs/architecture/packaging-readiness.md). Version
+# tracks the windows-sys already in the tree (transitive via tokio/mio).
+windows-sys    = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Threading",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+] }
+# Windows SCM integration for the daemon (SERVICE_CONTROL_STOP → shutdown).
+# Daemon-only, cfg(windows)-gated.
+windows-service = "0.7"
+
 # crypto
 bcrypt         = "0.15"
 sha2           = "0.10"
