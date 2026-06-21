@@ -105,10 +105,10 @@ Open the panel — every request shows up in the ledger.
 ## 2. TypeScript SDK
 
 ```bash
-# Not on npm yet (lands with the first release). From a source checkout:
+# npm @spendwall/client is not on 0.1.0 yet (publish pending). From a source checkout:
 npm --prefix sdk/typescript install && npm --prefix sdk/typescript run build
 npm install ./sdk/typescript
-# Once published, this is all you'll need:
+# Once the 0.1.0 npm publish lands, this is all you'll need:
 #   npm install @spendwall/client
 ```
 
@@ -137,9 +137,11 @@ ship as `@spendwall/client/langchain` and `@spendwall/client/vercel`.
 ## 3. Python SDK
 
 ```bash
-# Not on PyPI yet (lands with the first release). From a source checkout:
-pip install -e sdk/python
-# Once published:  pip install spendwall
+# Live on PyPI (v0.1.0):
+pip install spendwall
+# Zero-install bundled daemon ships in the Linux x86-64 wheel; on macOS/arm the
+# daemon falls back to PATH (cargo build --release, Homebrew, or a release binary)
+# until per-platform wheels land. Dev install from a checkout: pip install -e sdk/python
 ```
 
 ```python

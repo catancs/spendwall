@@ -43,11 +43,16 @@ spendwall start                # starts the daemon (self-inits on first run)
 spendwall panel                # opens http://127.0.0.1:4747
 ```
 
-> The registry packages — `npm install @spendwall/client`, `pip install spendwall`,
-> and the per-platform bundled-daemon packages — are **not published yet**; they
-> land with the first tagged release. See
-> [docs/quickstart.md](docs/quickstart.md) for the current source-checkout SDK and
-> MCP paths.
+> **Python:** `pip install spendwall` is **live** (v0.1.0). Zero-install bundled
+> daemon ships in the Linux x86-64 wheel today; other platforms install fine and
+> fall back to a daemon on `PATH` (build it via `cargo build --release`, Homebrew,
+> or the GitHub release binaries) — full per-platform wheels land in the next
+> release.
+> **TypeScript:** `npm install @spendwall/client` is **not on 0.1.0 yet** (npm
+> publish pending) — use the source-checkout path in
+> [docs/quickstart.md](docs/quickstart.md) for now.
+> **Binaries:** prebuilt binaries + installers are attached to each
+> [GitHub release](https://github.com/catancs/spendwall/releases).
 
 ## Multi-user / team mode
 
