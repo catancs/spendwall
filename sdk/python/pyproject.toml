@@ -19,11 +19,11 @@ requires-python = ">=3.10"
 # SPDX license expression (PEP 639). The deprecated table form
 # `license = { text = "Apache-2.0" }` triggers setuptools warnings and is
 # scheduled for removal after 2027; the SPDX string is the supported
-# replacement. `license-files` is intentionally omitted: there is no LICENSE
-# file in sdk/python yet, and a `license-files` glob that matches nothing is a
-# hard build error in modern setuptools. Add `license-files = ["LICENSE"]` once
-# a LICENSE file is vendored into this package dir.
+# replacement. A LICENSE file is now vendored into this package dir (copied
+# from the repo root at release-readiness time), so `license-files` points at
+# it; the glob must match at least one file or modern setuptools errors out.
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Spendwall" }]
 urls = { Homepage = "https://github.com/catancs/spendwall", Repository = "https://github.com/catancs/spendwall", Issues = "https://github.com/catancs/spendwall/issues" }
 dependencies = [
