@@ -13,7 +13,10 @@ pub use uds::serve_uds;
 
 #[cfg(test)]
 mod routes_tests;
-#[cfg(test)]
+// UDS-only: every test binds a Unix-domain socket via `hyperlocal` (a
+// Unix-only client) and asserts 0600 socket perms — meaningless on Windows,
+// where the SDK transport is a named pipe. Gate the whole module off Windows.
+#[cfg(all(test, unix))]
 mod uds_tests;
 #[cfg(test)]
 mod webhooks_stripe_tests;

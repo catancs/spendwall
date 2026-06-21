@@ -3,7 +3,16 @@ all-features = false
 
 [advisories]
 db-path  = "~/.cargo/advisory-db"
-ignore   = []
+ignore   = [
+  # rsa "Marvin Attack" timing sidechannel — no fixed `rsa` release exists.
+  # Pulled in ONLY transitively via `openidconnect` (OIDC SSO) and exercised
+  # for RS256 JWT *verification* (public-key ops), where the private-key
+  # decryption timing sidechannel the advisory describes does not apply.
+  # Remove once `rsa` ships a constant-time fix. (The lettre Boring-TLS
+  # advisory RUSTSEC-2026-0141 is resolved by the lettre 0.11.22 bump + our
+  # rustls-only feature set, so it needs no ignore.)
+  "RUSTSEC-2023-0071",
+]
 yanked   = "deny"
 unmaintained = "workspace"
 

@@ -1411,8 +1411,7 @@ mod start_tests {
             .spawn()
             .unwrap();
 
-        let res =
-            wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
+        let res = wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
         assert!(res.is_err(), "expected start to report failure when the daemon exits before ready");
         assert!(!daemon_json.exists(), "no daemon.json should have been written");
     }
@@ -1429,8 +1428,7 @@ mod start_tests {
         // A long-lived child that we control; readiness must come from the file,
         // not the child exiting. Killed at the end so nothing leaks.
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        let res =
-            wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
+        let res = wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
         let _ = child.kill();
         let _ = child.wait();
         assert!(res.is_ok(), "ready file present should report success: {res:?}");

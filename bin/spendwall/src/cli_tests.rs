@@ -17,6 +17,8 @@ fn init_uses_default_dir() {
     }
 }
 
+// Asserts Unix 0600 mode bits on auth.toml — Windows hardens via ACLs instead.
+#[cfg(unix)]
 #[test]
 fn init_writes_auth_toml_with_one_bearer_token_at_0600() {
     use std::os::unix::fs::PermissionsExt;

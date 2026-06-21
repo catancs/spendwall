@@ -152,5 +152,7 @@ fn make_pipe_server(
     let sa_ptr = &mut sa as *mut _ as *mut std::ffi::c_void;
     // SAFETY: `sa`/`sa_ptr` are valid for this call; the descriptor lives in
     // `*sd` (outlives the call) and the API does not retain the pointer.
-    unsafe { ServerOptions::new().first_pipe_instance(first).create_with_security_attributes_raw(pipe_name, sa_ptr) }
+    unsafe {
+        ServerOptions::new().first_pipe_instance(first).create_with_security_attributes_raw(pipe_name, sa_ptr)
+    }
 }

@@ -332,6 +332,8 @@ mod tests {
         assert_eq!(parsed.bearer.tokens, vec![token]);
     }
 
+    // Asserts Unix 0600 mode bits — on Windows `write_with_mode` hardens via ACL.
+    #[cfg(unix)]
     #[test]
     fn write_with_mode_sets_0600() {
         use std::os::unix::fs::PermissionsExt;
