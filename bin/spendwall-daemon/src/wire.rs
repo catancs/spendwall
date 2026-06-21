@@ -348,7 +348,14 @@ async fn run_until(
     let panel_kill_switch = state.kill_switch.clone();
     let app = build_router(state);
     let addr: SocketAddr = format!("{}:{}", cfg.listeners.panel.bind, cfg.listeners.panel.port).parse()?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+        // Surface bind failures (most commonly "address already in use" when
+        // another daemon already holds the port) instead of dying silently:
+        // `spendwall start` sends our stdout/stderr to /dev/null, so without
+        // this the operator gets no clue why the daemon vanished.
+        tracing::error!("failed to bind panel listener on {addr}: {e}");
+        anyhow::anyhow!("bind panel listener on {addr}: {e}")
+    })?;
     let panel_bound = listener.local_addr().unwrap_or(addr);
     tracing::info!("panel listening on {panel_bound}");
     let make_svc = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -398,7 +405,12 @@ async fn run_until(
     // ---- proxy listener ------------------------------------------------------
     let proxy_addr: SocketAddr =
         format!("{}:{}", cfg.listeners.proxy.bind, cfg.listeners.proxy.port).parse()?;
-    let proxy_listener = tokio::net::TcpListener::bind(proxy_addr).await?;
+    let proxy_listener = tokio::net::TcpListener::bind(proxy_addr).await.map_err(|e| {
+        // Same rationale as the panel bind above: name the address and the
+        // cause so a port collision is diagnosable, not a silent exit.
+        tracing::error!("failed to bind proxy listener on {proxy_addr}: {e}");
+        anyhow::anyhow!("bind proxy listener on {proxy_addr}: {e}")
+    })?;
     let proxy_bound = proxy_listener.local_addr().unwrap_or(proxy_addr);
     let tokenizer = spendwall_config::TokenizerHandle::default();
     let anthropic_count_cfg = spendwall_proxy::CountConfig {

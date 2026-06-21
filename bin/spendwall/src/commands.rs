@@ -174,14 +174,59 @@ pub fn start(dir: &str, foreground: bool) -> Result<()> {
             std::process::exit(status.code().unwrap_or(0));
         }
     }
-    let child = std::process::Command::new(exe)
+    // The daemon writes daemon.json only AFTER both listeners bind, so its
+    // appearance is our "healthy" signal. Remove any stale copy (a previous
+    // crash can leave one behind) so the poll below only ever sees a FRESH
+    // one. Safe here: a live daemon would have been detected by the pid check
+    // above and we'd have returned early.
+    let daemon_json_path = dir.join("daemon.json");
+    let _ = std::fs::remove_file(&daemon_json_path);
+
+    let mut child = std::process::Command::new(exe)
         .arg("--config-dir")
         .arg(&dir)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
-    println!("spendwall-daemon started (pid={})", child.id());
+    let pid = child.id();
+    // Don't claim success until the daemon is actually up: a port collision
+    // (another daemon on the same ports) makes the child exit at bind, and with
+    // stdout/stderr sent to /dev/null that death is otherwise silent.
+    wait_for_daemon_ready(&mut child, &daemon_json_path, std::time::Duration::from_secs(2))?;
+    println!("spendwall-daemon started (pid={pid})");
     Ok(())
+}
+
+/// Poll for the daemon's `daemon.json` (written only once both listeners bind)
+/// while watching the child for an early exit. Returns `Ok(())` once the file
+/// appears, or an error if the child exits first or the deadline passes.
+fn wait_for_daemon_ready(
+    child: &mut std::process::Child,
+    daemon_json_path: &std::path::Path,
+    timeout: std::time::Duration,
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Err(anyhow::anyhow!(
+                "spendwall-daemon exited before it became ready ({status}) — \
+                 a port may already be in use (run `spendwall status`); \
+                 retry in the foreground with `spendwall start --foreground` to see the error"
+            ));
+        }
+        if daemon_json_path.exists() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            // Give up waiting but leave the child running — it may yet come up.
+            // Surfacing a timeout is better than a false "started".
+            return Err(anyhow::anyhow!(
+                "spendwall-daemon did not become ready within {timeout:?}; \
+                 check `spendwall status` or run `spendwall start --foreground`"
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// What `spendwall stop` decided to do. Split out (like `status_inner`) so
@@ -265,7 +310,11 @@ pub fn status_inner(dir: &str) -> Result<StatusReport> {
         .and_then(|s| s.trim().parse().ok())
         .filter(|p: &u32| pid_alive(*p));
 
-    let online = if let Some(p) = port {
+    // A TCP probe alone is misleading: with default ports, another daemon (or
+    // unrelated service) answering on the panel port would make us report
+    // "online" even though OUR daemon is dead. Require a live recorded pid too,
+    // so a dead/null pid is never reported as online.
+    let port_answering = if let Some(p) = port {
         std::net::TcpStream::connect_timeout(
             &format!("127.0.0.1:{p}").parse().unwrap(),
             std::time::Duration::from_millis(200),
@@ -274,6 +323,7 @@ pub fn status_inner(dir: &str) -> Result<StatusReport> {
     } else {
         false
     };
+    let online = port_answering && pid.is_some();
 
     Ok(StatusReport { status: if online { "online".into() } else { "offline".into() }, port, pid })
 }
@@ -359,8 +409,13 @@ pub fn doctor_inner(dir: &str) -> Result<String> {
     }
 
     out.push_str("\n## sdk_uds\n");
-    let sock = shellexpand::tilde(&cfg.listeners.sdk_uds.path).into_owned();
-    let sock_path = std::path::Path::new(&sock);
+    // The daemon binds a RELATIVE `sdk_uds.path` ("spendwall.sock") anchored to
+    // the config dir, so resolve it the same way the rest of the CLI does
+    // (`sock_path`) — `shellexpand::tilde` alone would leave it relative to the
+    // process cwd and falsely report the socket missing.
+    let sock_buf = sock_path(&dir_p);
+    let sock = sock_buf.display().to_string();
+    let sock_path = sock_buf.as_path();
     if sock_path.exists() {
         out.push_str(&format!("- `{sock}`: present\n"));
         #[cfg(unix)]
@@ -1326,5 +1381,58 @@ mod demo_tests {
             1,
             "pending approval"
         );
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    // `start` must NOT claim success when the daemon dies at bind (e.g. a port
+    // is already in use). We model that here without spawning the real daemon
+    // (which would register FSEvents watchers and make the test timing-flaky):
+    // occupy a port, then point `wait_for_daemon_ready` at a child that exits
+    // immediately — exactly how the daemon behaves when its `TcpListener::bind`
+    // fails. The poll must surface an error, never a false "ready".
+    #[test]
+    #[cfg(unix)]
+    fn wait_for_daemon_ready_errors_when_child_exits_before_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        // Occupy a port to mirror the real collision scenario.
+        let _occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+
+        let daemon_json = dir.path().join("daemon.json");
+        // `true` exits 0 immediately and never writes daemon.json — stand-in for
+        // a daemon that bails at bind. (The exit code is irrelevant; what matters
+        // is that the child is gone before the readiness file appears.)
+        let mut child = std::process::Command::new("true")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let res =
+            wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
+        assert!(res.is_err(), "expected start to report failure when the daemon exits before ready");
+        assert!(!daemon_json.exists(), "no daemon.json should have been written");
+    }
+
+    // The happy path: once daemon.json appears (what the real daemon writes only
+    // after both listeners bind), readiness is reported promptly.
+    #[test]
+    #[cfg(unix)]
+    fn wait_for_daemon_ready_succeeds_once_status_file_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon_json = dir.path().join("daemon.json");
+        std::fs::write(&daemon_json, "{}").unwrap();
+
+        // A long-lived child that we control; readiness must come from the file,
+        // not the child exiting. Killed at the end so nothing leaks.
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let res =
+            wait_for_daemon_ready(&mut child, &daemon_json, std::time::Duration::from_secs(2));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(res.is_ok(), "ready file present should report success: {res:?}");
     }
 }

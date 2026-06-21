@@ -279,7 +279,10 @@ impl ServerHandler for SpendwallMcpService {
 /// as `anyhow::Error` so the binary `main` can print a helpful diagnostic.
 pub async fn run_stdio(uds_path: std::path::PathBuf, bearer: String, agent_id: String) -> Result<()> {
     if !uds_path.exists() {
-        return Err(anyhow!("SDK UDS not found at {} — is `spendwall daemon` running?", uds_path.display()));
+        return Err(anyhow!(
+            "SDK UDS not found at {} — run `spendwall init` then `spendwall start` to bring up the daemon.",
+            uds_path.display()
+        ));
     }
     let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
     let service = SpendwallMcpService::new(client, agent_id);
@@ -313,7 +316,10 @@ pub async fn run_http(
     agent_id: String,
 ) -> Result<()> {
     if !uds_path.exists() {
-        return Err(anyhow!("SDK UDS not found at {} — is `spendwall daemon` running?", uds_path.display()));
+        return Err(anyhow!(
+            "SDK UDS not found at {} — run `spendwall init` then `spendwall start` to bring up the daemon.",
+            uds_path.display()
+        ));
     }
     let client = Arc::new(UdsSnapshotClient::new(uds_path, bearer)) as Arc<dyn SnapshotClient>;
     let service = SpendwallMcpService::new(client, agent_id);

@@ -21,6 +21,17 @@ pub async fn handle_messages(State(s): State<ProxyState>, headers: HeaderMap, bo
     serve(&s, "anthropic", headers, body, "/v1/messages").await
 }
 
+/// Where a blocked caller is pointed to review/appeal a cap. The old value
+/// (`http://localhost/appeal/{cap_id}`) 404'd — there is no `/appeal/` route.
+/// The panel dashboard (default loopback address) is where caps are actually
+/// managed; the SPA serves any path so this link is reachable, and the cap id
+/// is carried as a fragment so the response still names the offending cap.
+/// (`ProxyState` carries no panel host/port, so the default panel address is
+/// used; a non-default panel port still lands on the dashboard host.)
+fn appeal_url(cap_id: &CapId) -> String {
+    format!("http://127.0.0.1:4747/#caps/{cap_id}")
+}
+
 pub(crate) async fn serve(
     s: &ProxyState,
     provider: &str,
@@ -315,7 +326,7 @@ pub(crate) async fn serve(
                     "limit_cents": limit_cents,
                 }),
             );
-            let appeal = format!("http://localhost/appeal/{cap_id}");
+            let appeal = appeal_url(cap_id);
             return blocked_402(cap_id.clone(), *projected_cents, *limit_cents, appeal).into_response();
         }
         PolicyDecision::ApprovalRequired { approval_caps, .. } => {
@@ -406,7 +417,7 @@ pub(crate) async fn serve(
                             .first()
                             .cloned()
                             .unwrap_or_else(|| spendwall_core::CapId::parse("approval").unwrap());
-                        let appeal = format!("http://localhost/appeal/{cap}");
+                        let appeal = appeal_url(&cap);
                         let resp = blocked_402(cap.clone(), estimated_cents, 0, appeal).into_response();
                         let elapsed_ms = elapsed_ms_i64(started_total);
                         let ev = AuditEvent {
