@@ -33,6 +33,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --bins --tests
       - run: cargo nextest run --workspace --profile ci
+  # Windows compile gate. The M3 SP5 work added #[cfg(windows)] named-pipe /
+  # DACL / SCM code (crates/core/src/winsec.rs, crates/sdk_api/src/uds.rs, etc.)
+  # that no other job compiles, so it can silently rot. We do NOT ship Windows
+  # release binaries yet (see workspace.metadata.dist `targets` in Cargo.toml),
+  # and the runtime is untested on Windows — this job's contract is narrow: the
+  # Windows code must keep COMPILING. `cargo check` (not build/test) on a native
+  # windows-latest runner exercises the x86_64-pc-windows-msvc target's cfg
+  # paths; it fails the build if the Windows code stops compiling.
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --target x86_64-pc-windows-msvc
   deny:
     runs-on: ubuntu-22.04
     steps:

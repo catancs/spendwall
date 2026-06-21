@@ -199,10 +199,13 @@ ci = "github"
 #   entirely (Plan 4-D dropped from M1 scope).
 installers = ["shell", "powershell", "homebrew", "npm"]
 # Target platforms to build apps for (Rust target-triple syntax).
-# Windows (x86_64-pc-windows-msvc) is intentionally excluded: Spendwall's
-# transport layer uses Unix domain sockets (`tokio::net::UnixListener`,
-# `Permissions::from_mode`) which have no Windows equivalent without a
-# named-pipes / TCP-loopback rewrite. Re-add when that lands (post-M1).
+# Windows: compiles + CI-gated (cargo check msvc), runtime-unverified, NOT yet
+# shipped as release binaries. The transport layer now has a Windows named-pipe
+# backend (M3 SP5) and a CI job (`windows-check` in ci.yml) compiles the
+# `#[cfg(windows)]` paths via `cargo check --target x86_64-pc-windows-msvc`, but
+# the runtime is untested on Windows, so x86_64-pc-windows-msvc is deliberately
+# left OUT of this dist `targets` list — we do not ship unverified Windows
+# release binaries (revisit once the Windows runtime is exercised).
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
 # Skip checking whether the specified configuration files are up to date
 # (we hand-extend release.yml with publish-npm-sdk and publish-pypi-sdk

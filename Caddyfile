@@ -3,7 +3,13 @@
 # zero DNS. For a public domain, replace `:443` with your domain name and
 # delete the `tls internal` line; Caddy will provision Let's Encrypt certs.
 :443 {
-	tls internal
+	# `on_demand` makes the internal CA issue a cert on the first TLS handshake.
+	# Without it the bare-IP / localhost site has no pre-issued cert, so every
+	# handshake fails ("no certificate matching TLS ClientHello") and the
+	# documented `docker compose up` → https://localhost flow is broken.
+	tls internal {
+		on_demand
+	}
 	# Caddy sets X-Forwarded-For / X-Forwarded-Proto by default on reverse_proxy.
 	reverse_proxy spendwall:4747
 }
