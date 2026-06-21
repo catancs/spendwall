@@ -304,6 +304,8 @@ mod bootstrap_token_tests {
 mod tests {
     use super::*;
     use serde::Deserialize;
+    // Only the (Unix-gated) 0600-mode test uses tempdir; gate the import to match.
+    #[cfg(unix)]
     use tempfile::tempdir;
 
     #[derive(Deserialize)]

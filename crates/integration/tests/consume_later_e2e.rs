@@ -1,3 +1,4 @@
+#![cfg(unix)] // UDS-over-hyperlocal e2e is Unix-only (Windows transport is a named pipe)
 //! End-to-end consume-later enforcement: an MCP-style pre-approval granted in
 //! the panel becomes a budget that later /v1/policy/check calls draw down —
 //! flipping approval_required to allowed without a human — until exhausted,

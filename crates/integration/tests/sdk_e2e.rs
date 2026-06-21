@@ -1,3 +1,5 @@
+#![cfg(unix)]
+// UDS-over-hyperlocal e2e is Unix-only (Windows transport is a named pipe)
 // Double-underscore test names follow the project convention for nextest
 // filtering on the domain prefix (e.g. `sdk_path`).
 #![allow(non_snake_case)]

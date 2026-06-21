@@ -1,3 +1,5 @@
+#![cfg(unix)]
+// UDS-over-hyperlocal e2e is Unix-only (Windows transport is a named pipe)
 // Tier 2 — admin role-management E2E (closes the RBAC admin gap).
 //
 // Proves the new admin user-management surface:

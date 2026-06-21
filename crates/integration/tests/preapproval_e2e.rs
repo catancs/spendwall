@@ -1,3 +1,4 @@
+#![cfg(unix)] // UDS-over-hyperlocal e2e is Unix-only (Windows transport is a named pipe)
 //! End-to-end: a blocking POST /v1/approvals over the SDK UDS is unblocked by
 //! a human resolving it through the panel API; and an unresolved request times
 //! out. Exercises the shared approvals engine across sdk_api + panel.
