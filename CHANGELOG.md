@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.1.0] — first public release (pending tag)
+## [0.1.0] - 2026-06-21
 
 Spendwall is a local-first spending firewall and observability layer for AI
 agents: a transparent proxy that meters every request, records an audit trail,
