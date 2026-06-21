@@ -578,3 +578,145 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           docker push "ghcr.io/catancs/spendwall:${TAG}"
           docker push "ghcr.io/catancs/spendwall:latest"
+
+  # ---------------------------------------------------------------------------
+  # Bundled-daemon packages (zero-install). The SDKs resolve a bundled
+  # spendwall-daemon binary from a per-platform package
+  # (@spendwall/daemon-<os>-<arch> on npm; embedded in a platform-tagged
+  # spendwall wheel on PyPI). docs/bundled-daemon.md ships the package
+  # *generators* (scripts/build-npm-daemon-packages.mjs,
+  # sdk/python/scripts/embed_binary.py) but flags that NOTHING is published —
+  # the two matrix jobs below close that gap.
+  #
+  # Each matrix leg builds the spendwall-daemon binary NATIVELY on the target
+  # runner (no cross-compile, no dependency on cargo-dist's scratch artifacts),
+  # then packages + publishes. Platform matrix mirrors the cargo-dist `targets`
+  # in Cargo.toml: macOS + linux × arm64 + x64. Windows is deliberately absent
+  # (we don't ship verified Windows release binaries yet — see the dist
+  # `targets` comment in Cargo.toml). The package version is taken from the git
+  # tag, matching the existing publish-npm-sdk / publish-pypi-sdk jobs.
+  #
+  # CONFIRMATION NOTE: these jobs can only be fully exercised by pushing a real
+  # release tag (vX.Y.Z) — see the report. Locally we can only validate YAML +
+  # the generator scripts, not the registry publish.
+  # ---------------------------------------------------------------------------
+  publish-npm-daemon:
+    name: Publish @spendwall/daemon-${{ matrix.os }}-${{ matrix.arch }} to npm
+    needs: [host]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write   # for npm provenance attestations
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-14, os: darwin, arch: arm64, target: aarch64-apple-darwin }
+          - { runner: macos-15-intel, os: darwin, arch: x64, target: x86_64-apple-darwin }
+          - { runner: ubuntu-22.04, os: linux, arch: x64,   target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-22.04-arm, os: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Derive version from tag
+        id: ver
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Build spendwall-daemon (release)
+        run: cargo build --release --locked -p spendwall-daemon
+      - name: Generate @spendwall/daemon-${{ matrix.os }}-${{ matrix.arch }} package
+        id: pkg
+        run: |
+          OUT="$RUNNER_TEMP/npm-daemon"
+          PKG_DIR=$(node scripts/build-npm-daemon-packages.mjs \
+            "target/release/spendwall-daemon" \
+            "${{ matrix.os }}" "${{ matrix.arch }}" \
+            "${{ steps.ver.outputs.version }}" "$OUT")
+          echo "dir=$PKG_DIR" >> "$GITHUB_OUTPUT"
+          echo "Generated package at: $PKG_DIR"
+          cat "$PKG_DIR/package.json"
+      - name: Publish to npm
+        run: npm publish --access public --provenance "${{ steps.pkg.outputs.dir }}"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-pypi-wheel:
+    name: Publish platform wheel (${{ matrix.os }}-${{ matrix.arch }}) to PyPI
+    needs: [host]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      id-token: write   # for OIDC trusted publishing
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-14, os: darwin, arch: arm64, plat_tag: macosx_11_0_arm64 }
+          - { runner: macos-15-intel, os: darwin, arch: x64, plat_tag: macosx_10_12_x86_64 }
+          - { runner: ubuntu-22.04, os: linux, arch: x64,   plat_tag: manylinux_2_17_x86_64.manylinux2014_x86_64 }
+          - { runner: ubuntu-22.04-arm, os: linux, arch: arm64, plat_tag: manylinux_2_17_aarch64.manylinux2014_aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Sync pyproject.toml version to git tag
+        working-directory: sdk/python
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          # Releases use clean vX.Y.Z tags (the trigger allow-list at the top of
+          # this file blocks suffixed milestone tags), so the stripped tag is a
+          # valid PEP 440 version as-is. Keep this consistent with the
+          # publish-pypi-sdk job's mapping.
+          python3 - "$TAG" <<'PY'
+          import re, pathlib, sys
+          ver = sys.argv[1]
+          if not re.match(r'^\d+\.\d+\.\d+$', ver):
+              sys.exit(f'unexpected tag {ver!r}; platform-wheel job expects clean vX.Y.Z')
+          p = pathlib.Path('pyproject.toml')
+          s = p.read_text()
+          s = re.sub(r'^version = ".*"', f'version = "{ver}"', s, count=1, flags=re.MULTILINE)
+          p.write_text(s)
+          PY
+          grep '^version' pyproject.toml
+      - name: Build spendwall-daemon (release)
+        run: cargo build --release --locked -p spendwall-daemon
+      - name: Embed daemon binary into the wheel tree
+        working-directory: sdk/python
+        run: python3 scripts/embed_binary.py "$GITHUB_WORKSPACE/target/release"
+      - name: Build wheel + retag for platform
+        working-directory: sdk/python
+        run: |
+          # The base wheel build produces a py3-none-any wheel that nonetheless
+          # contains a native binary (embedded above). Retag it to the concrete
+          # platform so a wrong-platform install is impossible. `wheel tags`
+          # rewrites the tag in-place and emits the renamed wheel.
+          pip install --upgrade build wheel
+          python -m build --wheel
+          ORIG=$(ls dist/*.whl)
+          echo "built: $ORIG"
+          python -m wheel tags --remove \
+            --python-tag py3 --abi-tag none \
+            --platform-tag "${{ matrix.plat_tag }}" \
+            "$ORIG"
+          echo "--- dist after retag ---"
+          ls -la dist/
+      - name: Publish to PyPI (OIDC trusted publishing preferred)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk/python/dist/
+          # Don't fail if a same-named artifact already exists (other matrix
+          # legs publish sibling platform wheels of the same version under the
+          # same project — only the wheel for THIS platform is in dist/).
+          skip-existing: true
+          password: ${{ secrets.PYPI_API_TOKEN }}
