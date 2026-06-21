@@ -647,13 +647,16 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  publish-pypi-wheel:
-    name: Publish platform wheel (${{ matrix.os }}-${{ matrix.arch }}) to PyPI
+  # Build per-platform wheels on their native runners (the embedded daemon must
+  # be built natively), then hand off to a single Linux publish job below —
+  # pypa/gh-action-pypi-publish only runs on GNU/Linux, so macOS/arm legs cannot
+  # publish directly (that was the v0.1.0 failure).
+  build-pypi-wheel:
+    name: Build platform wheel (${{ matrix.os }}-${{ matrix.arch }})
     needs: [host]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
-      id-token: write   # for OIDC trusted publishing
     strategy:
       fail-fast: false
       matrix:
@@ -717,12 +720,36 @@ jobs:
             "$ORIG"
           echo "--- dist after retag ---"
           ls -la dist/
-      - name: Publish to PyPI (OIDC trusted publishing preferred)
+      - name: Upload platform wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-wheel-${{ matrix.os }}-${{ matrix.arch }}
+          path: sdk/python/dist/*.whl
+          if-no-files-found: error
+
+  # Publish every platform wheel from one Linux runner — pypa/gh-action-pypi-publish
+  # is GNU/Linux-only, so the macOS/arm-built wheels are handed off here, reusing
+  # the same OIDC path that already works for the linux-x64 leg.
+  publish-pypi-wheels:
+    name: Publish platform wheels to PyPI
+    needs: [build-pypi-wheel]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write   # OIDC trusted publishing
+    steps:
+      - name: Download all platform wheels
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pypi-wheel-*
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist/
+      - name: Publish platform wheels to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: sdk/python/dist/
-          # Don't fail if a same-named artifact already exists (other matrix
-          # legs publish sibling platform wheels of the same version under the
-          # same project — only the wheel for THIS platform is in dist/).
+          packages-dir: dist/
+          # Other legs/sdk job may have published sibling files of this version.
           skip-existing: true
           password: ${{ secrets.PYPI_API_TOKEN }}
