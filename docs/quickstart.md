@@ -63,10 +63,13 @@ live. The panel write is format-preserving, and the file stays hand-editable.
 
 ## 0. Start
 
-**SDK users (paths 2 and 3) need no setup step** — install the package, make a
-call, done. On first call the SDK auto-spawns the bundled daemon, which
-self-initializes (generates its own `auth.toml`), so there is no `spendwall init`
-and no `spendwall start`. See those sections below.
+**On "zero-install":** the published SDK packages (npm `@spendwall/client`, PyPI
+`spendwall`) bundle the daemon, so paths 2 and 3 will need no setup step — install
+the package, make a call, done; the SDK auto-spawns the bundled daemon, which
+self-initializes its own `auth.toml`. **Those registry packages are not published
+yet** (they land with the first release). **From a source checkout today the SDKs
+do not ship a daemon binary**, so build it first and put it on `PATH` (below) — the
+SDK then finds and auto-spawns that binary.
 
 For the proxy and MCP paths (and to use the `spendwall` CLI), build the binaries
 and put them on `PATH`:
@@ -92,6 +95,8 @@ forwards upstream:
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:4748
+# OpenAI clients — note the /v1 suffix (OpenAI SDKs append it; Anthropic SDKs don't):
+export OPENAI_BASE_URL=http://127.0.0.1:4748/v1
 # then run your agent / Claude Code / SDK as usual
 ```
 
@@ -100,10 +105,11 @@ Open the panel — every request shows up in the ledger.
 ## 2. TypeScript SDK
 
 ```bash
-npm install @spendwall/client
-# local checkout: build first, then install the folder
-#   npm --prefix sdk/typescript install && npm --prefix sdk/typescript run build
-#   npm install ./sdk/typescript
+# Not on npm yet (lands with the first release). From a source checkout:
+npm --prefix sdk/typescript install && npm --prefix sdk/typescript run build
+npm install ./sdk/typescript
+# Once published, this is all you'll need:
+#   npm install @spendwall/client
 ```
 
 ```ts
@@ -131,7 +137,9 @@ ship as `@spendwall/client/langchain` and `@spendwall/client/vercel`.
 ## 3. Python SDK
 
 ```bash
-pip install spendwall   # (local checkout: pip install -e sdk/python)
+# Not on PyPI yet (lands with the first release). From a source checkout:
+pip install -e sdk/python
+# Once published:  pip install spendwall
 ```
 
 ```python
@@ -152,6 +160,10 @@ decision = client.policy_check(
 See `sdk/python/README.md` for wrappers and the `ensure_daemon` controls.
 
 ## 4. MCP — Claude Desktop / Claude Code
+
+> **Prerequisite:** unlike the SDKs, the MCP server does **not** auto-spawn the
+> daemon. Run `spendwall init && spendwall start` once first, so the socket and
+> token exist in `~/.spendwall`.
 
 With a default install, the MCP server needs **no env entries** — it discovers
 the socket and token from `~/.spendwall`:
