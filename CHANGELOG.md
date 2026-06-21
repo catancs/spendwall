@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] — first public release (pending tag)
+
+Spendwall is a local-first spending firewall and observability layer for AI
+agents: a transparent proxy that meters every request, records an audit trail,
+and enforces spend limits.
+
+### Added
+- **Core firewall & metering** — transparent Anthropic / OpenAI proxy that meters
+  every request (tokens + cost), records an audit trail, and enforces spend caps
+  with `alert` / `block` / `require_approval` actions.
+- **Control plane** — global kill switch, spend caps, usage labels, and alerts,
+  managed from the web panel and the CLI.
+- **Virtual keys** — scoped, revocable keys with per-key budgets.
+- **Forecasting & anomaly detection** — spend forecasting plus advisory
+  cost-outlier and daily-spend spike detection.
+- **Analytics** — per-model / per-provider spend, calendar budgets, CSV export,
+  Prometheus `/metrics`, TTFT / latency percentiles, and OpenTelemetry (OTLP)
+  GenAI metric export.
+- **Rate limiting** — per-key RPM / TPM limits.
+- **Multi-user** — authentication, RBAC, multi-tenant teams (with team-aware cap
+  enforcement), and OIDC SSO.
+- **Multi-provider gateway** — same-format routing, load balancing, failover,
+  active health checks, and response caching.
+- **Distribution** — zero-install SDKs (TypeScript + Python) with a bundled
+  daemon, an MCP server, and Docker Compose + Kubernetes (Helm) deployments.
+
+### Experimental
+- **Windows daemon support** — named-pipe IPC, Windows service (SCM) control, and
+  current-user ACLs. Compiles under CI but is not yet runtime-verified and is not
+  shipped as a release binary.
+
+[Unreleased]: https://github.com/catancs/spendwall/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/catancs/spendwall/releases/tag/v0.1.0
