@@ -1,6 +1,6 @@
 {
   "name": "@spendwall/client",
-  "version": "0.0.9",
+  "version": "0.1.1",
   "description": "Spendwall SDK — local-first agent spend firewall",
   "repository": {
     "type": "git",
@@ -59,11 +59,11 @@
     "@langchain/core": { "optional": true }
   },
   "optionalDependencies": {
-    "@spendwall/daemon-darwin-arm64": "0.0.9",
-    "@spendwall/daemon-darwin-x64": "0.0.9",
-    "@spendwall/daemon-linux-arm64": "0.0.9",
-    "@spendwall/daemon-linux-x64": "0.0.9",
-    "@spendwall/daemon-win32-x64": "0.0.9"
+    "@spendwall/daemon-darwin-arm64": "0.1.1",
+    "@spendwall/daemon-darwin-x64": "0.1.1",
+    "@spendwall/daemon-linux-arm64": "0.1.1",
+    "@spendwall/daemon-linux-x64": "0.1.1",
+    "@spendwall/daemon-win32-x64": "0.1.1"
   },
   "devDependencies": {
     "tsup": "^8.3.0",

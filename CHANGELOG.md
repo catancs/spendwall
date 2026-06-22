@@ -6,6 +6,20 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-06-22
+
+Completes the first public release — no product changes, release-plumbing fixes:
+
+### Fixed
+- **npm publishing** now works (`@spendwall/client` + the four `@spendwall/daemon-*`
+  packages); the v0.1.0 publish failed on an expired token. Dropped `--provenance`
+  (npm provenance requires a public repo; this one is private — re-add when public).
+- **All-platform PyPI wheels**: platform wheels are now built natively then
+  published from a single Linux job (the publish action is Linux-only, which
+  failed the macOS/arm legs in v0.1.0).
+- **SDK version**: the Python `__version__` and the client's daemon
+  `optionalDependencies` now track the release version (v0.1.0 reported 0.0.9).
+
 ## [0.1.0] - 2026-06-21
 
 Spendwall is a local-first spending firewall and observability layer for AI
