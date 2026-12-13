@@ -3,9 +3,9 @@ name: spendwall
 description: Spendwall — LLM spend-governance daemon (dashboard panel + LLM proxy)
 type: application
 # Chart version; bump on chart changes.
-version: 0.1.1
+version: 0.1.2
 # Default image tag deployed (overridable via image.tag).
-appVersion: "0.1.1"
+appVersion: "0.1.2"
 kubeVersion: ">=1.23.0-0"
 sources:
   - https://github.com/spendwall/spendwall

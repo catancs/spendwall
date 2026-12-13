@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-13
+
 ### Changed
 - **Bundled pricing** (snapshot ~2026-12) adds the Claude 5 family
   (`claude-fable-5`, `-5-1`, `-5-2`, `claude-mythos-5-2`, `claude-opus-5`,
@@ -23,6 +25,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the `Dockerfile` now build the UI (Node 20, `npm ci`) before compiling,
   release-profile `cargo build`s fail with a clear message when the UI isn't
   built (debug builds warn), and CI asserts the embedded JS bundle is served.
+
+### Security
+- **Dependency updates** (semver-compatible) resolve the RustSec advisories
+  published since 0.1.1, among them `rustls`, `h2`, `tokio`, `lettre`,
+  `serde_json`, `url` and `webpki-roots`.
+- **Known, not yet fixed**: the opt-in MCP HTTP listener (`listeners.mcp_http`,
+  off by default) does not check the `Host` header (RUSTSEC-2026-0189 in
+  `rmcp` 0.1), so a web page could reach it through DNS rebinding even on
+  127.0.0.1. Leave it disabled on a machine whose browser visits untrusted
+  sites, or use MCP over stdio, until the `rmcp` upgrade. The bundled SQLite
+  advisory (RUSTSEC-2026-0459) does not apply: spendwall only opens its own
+  database.
+
+### Packaging
+- No npm packages are published for 0.1.2 (npm publishing is now opt-in via
+  the `PUBLISH_NPM` repository variable). Install with Homebrew, the shell or
+  PowerShell installer, PyPI or the release archives.
 
 ## [0.1.1] - 2026-06-22
 

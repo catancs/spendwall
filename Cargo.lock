@@ -3968,7 +3968,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3995,7 +3995,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-alerts"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-anomaly"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -4034,7 +4034,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-approvals"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4051,7 +4051,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-audit"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4075,7 +4075,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-auth"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -4101,7 +4101,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "ipnet",
@@ -4121,7 +4121,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "serde",
@@ -4133,7 +4133,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-daemon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4179,7 +4179,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-gateway"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -4201,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-integration"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4238,7 +4238,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4261,7 +4261,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-mcp-bin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -4276,7 +4276,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-panel"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4315,7 +4315,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-policy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "chrono",
@@ -4340,7 +4340,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-proxy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "spendwall-sdk-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",

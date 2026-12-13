@@ -351,7 +351,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PLAN: ${{ needs.plan.outputs.val }}
-    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+    # npm publishing is opt-in: set the repo variable PUBLISH_NPM=true (and the
+    # NPM_TOKEN secret). Skipped otherwise, which `announce` accepts.
+    if: ${{ vars.PUBLISH_NPM == 'true' && (!fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases) }}
     steps:
       - name: Fetch npm packages
         uses: actions/download-artifact@v7
@@ -418,7 +420,7 @@ jobs:
     name: Publish @spendwall/client to npm
     runs-on: ubuntu-22.04
     needs: [host]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_NPM == 'true'
     permissions:
       contents: read
       id-token: write   # for npm provenance attestations
@@ -611,7 +613,7 @@ jobs:
   publish-npm-daemon:
     name: Publish @spendwall/daemon-${{ matrix.os }}-${{ matrix.arch }} to npm
     needs: [host]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_NPM == 'true'
     permissions:
       contents: read
       id-token: write   # for npm provenance attestations

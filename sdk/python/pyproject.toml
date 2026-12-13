@@ -12,7 +12,7 @@ name = "spendwall"
 # value is what `pip install -e .` from a checkout uses, so it should
 # track the most recent published version. Bump alongside Cargo.toml's
 # `workspace.package.version`.
-version = "0.1.1"
+version = "0.1.2"
 description = "Spendwall SDK — local-first agent spend firewall"
 readme = "README.md"
 requires-python = ">=3.10"
