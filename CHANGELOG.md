@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **Bundled pricing** (snapshot ~2026-12) adds the Claude 5 family
+  (`claude-fable-5`, `-5-1`, `-5-2`, `claude-mythos-5-2`, `claude-opus-5`,
+  `-5-5`, `claude-sonnet-5`, `-5-5`, `claude-haiku-5-5`) and OpenAI's
+  `gpt-6.2-astra` / `gpt-6.3-astra`. Existing rows and the 4.x family globs
+  are unchanged.
+- **Demo data** (`spendwall demo`, the README recording and screenshots) now
+  uses current models (`claude-opus-5-5`, `gpt-6.3-astra`,
+  `claude-sonnet-5-5`), with seeded token counts consistent with their prices.
+
 ### Fixed
 - **Blank panel in release builds**: the v0.1.1 release binaries, npm/PyPI
   bundled daemons and Docker image embedded the panel's `index.html` without

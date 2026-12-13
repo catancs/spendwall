@@ -29,7 +29,7 @@ const openai = createSpendwallOpenAI(new OpenAI(), {
 });
 
 const out = await openai.chat.completions.create({
-  model: "gpt-4o",
+  model: "gpt-6.3-astra",
   messages: [{ role: "user", content: "hi" }],
 });
 ```

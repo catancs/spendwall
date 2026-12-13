@@ -127,7 +127,7 @@ const client = new SpendwallClient();
 const decision = await client.policyCheck({
   agentId: "my-agent",
   provider: "openai",
-  model: "gpt-4o",
+  model: "gpt-6.3-astra",
   estimatedCostCents: 12,
 });
 ```
@@ -156,7 +156,7 @@ client = SpendwallClient()
 # Opt out of auto-spawn: SPENDWALL_AUTOSPAWN=0 in the env, or auto_spawn=False.
 
 decision = client.policy_check(
-    agent_id="my-agent", provider="openai", model="gpt-4o",
+    agent_id="my-agent", provider="openai", model="gpt-6.3-astra",
     estimated_cost_cents=12,
 )
 ```

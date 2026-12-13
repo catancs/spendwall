@@ -764,8 +764,22 @@ const DEMO_ACTORS: &[(&str, &str, spendwall_core::Source)] = &[
     ("support-bot", "cursor", spendwall_core::Source::SdkTs),
     ("data-pipeline", "custom-python", spendwall_core::Source::SdkPython),
 ];
-const DEMO_MODELS: &[(&str, &str)] =
-    &[("anthropic", "claude-opus-4-8"), ("openai", "gpt-4o"), ("anthropic", "claude-sonnet-4-6")];
+pub(crate) const DEMO_MODELS: &[(&str, &str)] =
+    &[("anthropic", "claude-opus-5-5"), ("openai", "gpt-6.3-astra"), ("anthropic", "claude-sonnet-5-5")];
+
+/// Token counts consistent with the bundled price of `provider/model`: the
+/// cost is split roughly half input / half output and each half is converted
+/// back to tokens, so `estimate_cents(in, out) == cents` for the demo models.
+pub(crate) fn demo_tokens(provider: &str, model: &str, cents: i64) -> (i64, i64) {
+    let Some(price) = spendwall_config::schema::PricingTable::default().lookup(provider, model).cloned()
+    else {
+        return (0, 0);
+    };
+    let in_cents = cents / 2;
+    let out_cents = cents - in_cents;
+    let to_tokens = |c: i64, per_1m: i64| if per_1m > 0 { c * 1_000_000 / per_1m } else { 0 };
+    (to_tokens(in_cents, price.input_cents_per_1m), to_tokens(out_cents, price.output_cents_per_1m))
+}
 
 /// Build one synthetic spend AuditEvent for the demo seed.
 fn demo_event(
@@ -779,6 +793,7 @@ fn demo_event(
     let (agent, app, source) = DEMO_ACTORS[actor_i % DEMO_ACTORS.len()];
     let (provider, model) = DEMO_MODELS[model_i % DEMO_MODELS.len()];
     let allowed = decision == "allowed";
+    let (input_tokens, output_tokens) = demo_tokens(provider, model, cents);
     Ok(spendwall_core::AuditEvent {
         spend: spendwall_core::SpendEvent {
             request_id: spendwall_core::RequestId::new(),
@@ -787,8 +802,8 @@ fn demo_event(
             provider: provider.to_string(),
             model: Some(model.to_string()),
             source,
-            input_tokens: Some(cents * 30),
-            output_tokens: Some(cents * 8),
+            input_tokens: Some(input_tokens),
+            output_tokens: Some(output_tokens),
             estimated_cost_cents: cents,
             actual_cost_cents: if allowed { Some(cents) } else { None },
             // Synthetic TTFT for the demo Latency card: a plausible fraction of
@@ -849,7 +864,7 @@ async fn seed_demo_data(pool: &spendwall_audit::AuditPool) -> Result<()> {
         id: spendwall_core::RequestId::new().as_str().to_string(),
         created_at: now - chrono::Duration::minutes(11),
         agent_id: "data-pipeline".to_string(),
-        requested_action: "spend up to $25.00 on anthropic/claude-opus-4-8".to_string(),
+        requested_action: "spend up to $25.00 on anthropic/claude-opus-5-5".to_string(),
         estimated_cost_cents: 2500,
         justification: Some("Batch summarization job exceeds the $20/hour cap".to_string()),
         scope_predicate_json: r#"{"agent_id":"data-pipeline","provider":"anthropic"}"#.to_string(),

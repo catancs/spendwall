@@ -59,3 +59,18 @@ fn init_writes_pricing_toml_with_known_models() {
         .expect("must include a claude-3-5-sonnet entry");
     assert!(claude.output_cents_per_1m > claude.input_cents_per_1m);
 }
+
+#[test]
+fn demo_seed_tokens_reprice_to_seeded_cents() {
+    // The demo seeds hard-coded cents; its token counts must reprice to exactly
+    // those cents under the bundled table, for every demo model.
+    use spendwall_config::schema::PricingTable;
+    let table = PricingTable::default();
+    for &(provider, model) in crate::commands::DEMO_MODELS {
+        let price = table.lookup(provider, model).unwrap_or_else(|| panic!("{model} priced"));
+        for cents in [6i64, 41, 75, 95, 180, 2500] {
+            let (i, o) = crate::commands::demo_tokens(provider, model, cents);
+            assert_eq!(price.estimate_cents(i, o), cents, "{model} @ {cents}c");
+        }
+    }
+}
