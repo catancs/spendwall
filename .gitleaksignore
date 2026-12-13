@@ -1,0 +1,4 @@
+# Known non-secrets: OIDC test-fixture RSA keys and the demo tape's fake API key.
+838561aa2fe142da809c65a9c4ae14a8dedf603f:docs/media/demo/demo-env.sh:curl-auth-header:21
+918eb7025e8f5cff3df035bfdae676249a3fc377:crates/panel/src/test_fixtures_oidc_rsa_attacker.pem:private-key:1
+918eb7025e8f5cff3df035bfdae676249a3fc377:crates/panel/src/test_fixtures_oidc_rsa.pem:private-key:1
