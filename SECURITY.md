@@ -21,8 +21,7 @@ fixes. Older `0.x` versions are not patched — please upgrade.
 
 Report privately via GitHub's
 [**Report a vulnerability**](https://github.com/catancs/spendwall/security/advisories/new)
-(Security → Advisories), or email the maintainer via GitHub private vulnerability reporting with `SECURITY` in the
-subject.
+(Security → Advisories). Please don't email reports or post them in issues.
 
 Please include:
 

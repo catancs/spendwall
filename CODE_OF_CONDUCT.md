@@ -9,8 +9,9 @@ or when representing the project in public.
 
 ## Reporting
 
-Report unacceptable behavior privately to the maintainers at
-the maintainer via GitHub private vulnerability reporting. All reports are reviewed and handled confidentially.
+Report unacceptable behavior privately to the maintainer by contacting
+[@catancs](https://github.com/catancs) on GitHub. All reports are reviewed and
+handled confidentially.
 Maintainers may remove, edit, or reject contributions, and may temporarily or
 permanently ban any contributor for behavior they judge inappropriate.
 
