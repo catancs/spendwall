@@ -22,7 +22,7 @@ class Handler(BaseHTTPRequestHandler):
                 "id": "msg_demo",
                 "type": "message",
                 "role": "assistant",
-                "model": body.get("model", "claude-opus-4-1"),
+                "model": body.get("model", "claude-opus-5-5"),
                 "content": [{"type": "text", "text": "Refactor plan ready."}],
                 "stop_reason": "end_turn",
                 "usage": {"input_tokens": 1200, "output_tokens": 640},

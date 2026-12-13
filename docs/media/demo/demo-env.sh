@@ -21,7 +21,7 @@ ask() {
   out=$(curl -s -w '\n%{http_code}' "$ANTHROPIC_BASE_URL/v1/messages" \
     -H 'content-type: application/json' -H 'anthropic-version: 2023-06-01' \
     -H 'x-api-key: demo-not-a-real-key' -H 'spendwall-agent: refactor-bot' \
-    -d "{\"model\":\"claude-opus-4-1\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}")
+    -d "{\"model\":\"claude-opus-5-5\",\"max_tokens\":1024,\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}")
   code=${out##*$'\n'}; out=${out%$'\n'*}
   if [ "$code" = 200 ]; then
     printf '\033[32mHTTP %s\033[0m  %s\n' "$code" "$(echo "$out" | jq -r '"\(.model): \(.content[0].text)  (\(.usage.input_tokens) in / \(.usage.output_tokens) out)"')"
