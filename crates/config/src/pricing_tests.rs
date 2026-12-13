@@ -176,3 +176,22 @@ fn pricing_lookup_falls_back_to_defaults_for_unlisted_model() {
     assert_eq!(mini.input_cents_per_1m, 15);
     assert_eq!(mini.output_cents_per_1m, 60);
 }
+
+#[test]
+fn pricing_default_table_covers_current_generation() {
+    // Snapshot ~2026-12: Claude 5 and GPT-6.x Astra resolve to their own exact
+    // rows, while 4.x point releases still resolve via the family glob.
+    let table = PricingTable::default();
+
+    let opus55 = table.lookup("anthropic", "claude-opus-5-5").expect("claude-opus-5-5 in defaults");
+    assert_eq!(opus55.name, "claude-opus-5-5");
+    assert_eq!((opus55.input_cents_per_1m, opus55.output_cents_per_1m), (400, 2000));
+
+    let astra = table.lookup("openai", "gpt-6.3-astra").expect("gpt-6.3-astra in defaults");
+    assert_eq!(astra.name, "gpt-6.3-astra");
+    assert_eq!((astra.input_cents_per_1m, astra.output_cents_per_1m), (800, 4000));
+
+    let opus48 = table.lookup("anthropic", "claude-opus-4-8").expect("claude-opus-4-8 via glob");
+    assert_eq!(opus48.name, "claude-opus-4-*");
+    assert_eq!((opus48.input_cents_per_1m, opus48.output_cents_per_1m), (500, 2500));
+}

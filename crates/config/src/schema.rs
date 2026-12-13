@@ -592,12 +592,27 @@ pub struct ModelPrice {
 /// does not list (see `PricingTable::lookup`). Trailing-`*` globs cover a
 /// whole model family that shares a price.
 pub const DEFAULT_PRICING_TOML: &str = r#"# Spendwall bundled pricing — cents per 1,000,000 tokens.
-# SNAPSHOT ~2026-06 from public list pricing; prices drift, treat as a floor.
+# SNAPSHOT ~2026-12 from public list pricing; prices drift, treat as a floor.
 # Conversion: dollars_per_1M * 100 = cents_per_1M (e.g. $2.50/1M -> 250).
 # An operator pricing.toml overrides any model it lists but never loses
 # coverage: lookups fall back to this table for models the operator omits.
 
 # --- OpenAI ---------------------------------------------------------------
+# GPT-6.3 Astra (released 2026-12-11) and GPT-6.2 Astra share one list price.
+# OpenAI bills requests over 272K input tokens at a higher rate; this table
+# uses the standard tier.
+[[model]]
+provider = "openai"
+name = "gpt-6.3-astra"
+input_cents_per_1m = 800
+output_cents_per_1m = 4000
+
+[[model]]
+provider = "openai"
+name = "gpt-6.2-astra"
+input_cents_per_1m = 800
+output_cents_per_1m = 4000
+
 [[model]]
 provider = "openai"
 name = "gpt-4o"
@@ -661,6 +676,65 @@ input_cents_per_1m = 200
 output_cents_per_1m = 800
 
 # --- Anthropic ------------------------------------------------------------
+# Claude 5 family: exact rows (no 5.x globs, so a future point release is
+# never silently priced as an older one).
+[[model]]
+provider = "anthropic"
+name = "claude-fable-5-2"
+input_cents_per_1m = 800
+output_cents_per_1m = 4000
+
+[[model]]
+provider = "anthropic"
+name = "claude-mythos-5-2"
+input_cents_per_1m = 800
+output_cents_per_1m = 4000
+
+[[model]]
+provider = "anthropic"
+name = "claude-fable-5-1"
+input_cents_per_1m = 1000
+output_cents_per_1m = 5000
+
+[[model]]
+provider = "anthropic"
+name = "claude-fable-5"
+input_cents_per_1m = 1000
+output_cents_per_1m = 5000
+
+[[model]]
+provider = "anthropic"
+name = "claude-opus-5-5"
+input_cents_per_1m = 400
+output_cents_per_1m = 2000
+
+[[model]]
+provider = "anthropic"
+name = "claude-opus-5"
+input_cents_per_1m = 500
+output_cents_per_1m = 2500
+
+[[model]]
+provider = "anthropic"
+name = "claude-sonnet-5-5"
+input_cents_per_1m = 200
+output_cents_per_1m = 1000
+
+[[model]]
+provider = "anthropic"
+name = "claude-sonnet-5"
+input_cents_per_1m = 200
+output_cents_per_1m = 1000
+
+# Haiku 5.5 is $0.10/$0.50 per 1M for prompts up to 100K tokens and
+# $0.50/$2.50 beyond; this table uses the base tier.
+[[model]]
+provider = "anthropic"
+name = "claude-haiku-5-5"
+input_cents_per_1m = 10
+output_cents_per_1m = 50
+
+# Claude 4.x family globs (Opus 4.6-4.8, Sonnet 4.6, Haiku 4.5).
 [[model]]
 provider = "anthropic"
 name = "claude-opus-4-*"
