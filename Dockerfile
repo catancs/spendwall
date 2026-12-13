@@ -1,5 +1,13 @@
 # syntax=docker/dockerfile:1
 
+# ---- ui: build the panel bundle that the daemon embeds ----------------------
+FROM node:20-bookworm-slim AS ui
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+RUN npm run build
+
 # ---- chef: pin toolchain + install cargo-chef -------------------------------
 FROM rust:1.92-bookworm AS chef
 RUN cargo install cargo-chef --locked
@@ -15,6 +23,8 @@ FROM chef AS build
 COPY --from=plan /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json
 COPY . .
+# ui/dist is .dockerignore'd so a stale host build can't leak in.
+COPY --from=ui /ui/dist ui/dist
 RUN cargo build --release --bin spendwall-daemon --bin spendwall
 RUN mkdir -p /data && chown -R 10001:10001 /data
 

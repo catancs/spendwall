@@ -300,7 +300,7 @@ bin/spendwall-mcp/          stdio MCP entry point
 crates/*/src/*_tests.rs     unit tests next to the code they test
 crates/integration/tests/   end-to-end tests that spawn a real daemon
 crates/audit/migrations/    SQLite schema
-ui/                         React + Vite panel; `npm run build` writes ui/dist, embedded at compile time
+ui/                         React + Vite panel; `npm run build` writes ui/dist, embedded at compile time (release builds fail if it is missing)
 sdk/typescript, sdk/python  client SDKs and wrappers, with their own tests
 deploy/helm/                Helm chart
 docs/                       quickstart, gateway, anomaly detection, bundled daemon, deploy guides

@@ -153,6 +153,11 @@ jobs:
       - name: Install dependencies
         run: |
           ${{ matrix.packages_install }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build panel UI (embedded into the daemon)
+        run: npm --prefix ui ci && npm --prefix ui run build
       - name: Build artifacts
         run: |
           # Actually do builds and make zips and whatnot
@@ -632,6 +637,11 @@ jobs:
         run: |
           TAG="${GITHUB_REF#refs/tags/v}"
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Build panel UI (embedded into the daemon)
+        run: npm --prefix ui ci && npm --prefix ui run build
+        env:
+          # Skip setup-node's publish .npmrc (placeholder token) for public installs.
+          NPM_CONFIG_USERCONFIG: /dev/null
       - name: Build spendwall-daemon (release)
         run: cargo build --release --locked -p spendwall-daemon
       - name: Generate @spendwall/daemon-${{ matrix.os }}-${{ matrix.arch }} package
@@ -702,6 +712,11 @@ jobs:
           p.write_text(s)
           PY
           grep '^version' pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build panel UI (embedded into the daemon)
+        run: npm --prefix ui ci && npm --prefix ui run build
       - name: Build spendwall-daemon (release)
         run: cargo build --release --locked -p spendwall-daemon
       - name: Embed daemon binary into the wheel tree

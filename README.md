@@ -70,7 +70,7 @@ cargo build --release
 export PATH="$PWD/target/release:$PATH"           # spendwall, spendwall-daemon, spendwall-mcp
 ```
 
-Skip the `ui` step and everything else still works, but the panel will load as a blank page.
+Skip the `ui` step and a release build fails with a message telling you to run it (a debug build only warns, and its panel stays blank).
 
 **Packages**: `pip install spendwall` and `npm install @spendwall/client` ship the SDKs with a bundled daemon. There's also a Homebrew formula (`brew install catancs/tap/spendwall`) and prebuilt binaries on the [releases page](https://github.com/catancs/spendwall/releases).
 

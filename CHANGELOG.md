@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Blank panel in release builds**: the v0.1.1 release binaries, npm/PyPI
+  bundled daemons and Docker image embedded the panel's `index.html` without
+  its JS/CSS bundle, so the panel loaded as a blank page. The release workflow
+  and the `Dockerfile` now build the UI (Node 20, `npm ci`) before compiling,
+  release-profile `cargo build`s fail with a clear message when the UI isn't
+  built (debug builds warn), and CI asserts the embedded JS bundle is served.
+
 ## [0.1.1] - 2026-06-22
 
 Completes the first public release — no product changes, release-plumbing fixes:

@@ -14,6 +14,7 @@ blocked spends, a pending approval, and anomaly detections) into a throwaway dir
 and opens the panel — no API keys, no upstream calls:
 
 ```bash
+npm --prefix ui ci && npm --prefix ui run build   # panel bundle (Node 18+)
 cargo build --release && export PATH="$PWD/target/release:$PATH"
 spendwall demo        # seeds ~/.spendwall-demo and opens http://127.0.0.1:4747
 ```
@@ -75,6 +76,7 @@ For the proxy and MCP paths (and to use the `spendwall` CLI), build the binaries
 and put them on `PATH`:
 
 ```bash
+npm --prefix ui ci && npm --prefix ui run build   # panel bundle, required by release builds
 cargo build --release   # local build; binaries land in target/release
 export PATH="$PWD/target/release:$PATH"
 

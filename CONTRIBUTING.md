@@ -20,9 +20,11 @@ panel backend live in `crates/`) plus:
 ## Build & run
 
 You need a recent stable Rust toolchain (the repo pins `1.92.0` via
-`rust-toolchain.toml`).
+`rust-toolchain.toml`) and Node 18+ for the panel UI, which release builds
+embed and refuse to build without.
 
 ```bash
+npm --prefix ui ci && npm --prefix ui run build
 cargo build --release          # binaries land in target/release
 export PATH="$PWD/target/release:$PATH"
 spendwall demo                 # seeds a throwaway scenario and opens the panel
@@ -46,6 +48,7 @@ CI (`.github/workflows/ci.yml`) enforces these on every PR — run them locally
 first:
 
 ```bash
+npm --prefix ui ci && npm --prefix ui run build   # the panel asset tests need it
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace --bins --tests
