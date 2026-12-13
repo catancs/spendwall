@@ -12,6 +12,23 @@ ignore   = [
   # advisory RUSTSEC-2026-0141 is resolved by the lettre 0.11.22 bump + our
   # rustls-only feature set, so it needs no ignore.)
   "RUSTSEC-2023-0071",
+  # rmcp DNS rebinding (no Host-header check; fixed in rmcp 1.4). rmcp 0.1.5's
+  # SSE server has the same gap and builds its router privately, so no
+  # Host-check middleware can be added here. DNS rebinding targets loopback
+  # listeners, so binding to 127.0.0.1 does NOT mitigate it. The exposure is
+  # the opt-in `listeners.mcp_http` (default `enabled = false`); stdio MCP is
+  # unaffected. Tracked until the rmcp upgrade.
+  "RUSTSEC-2026-0189",
+  # Bundled SQLite < 3.54 can leak page-cache memory when opening a database
+  # together with a crafted `-wal` written by someone else. Spendwall only
+  # opens its own `spendwall.db` in its data directory (`open_pool` callers:
+  # daemon wiring and the CLI's ledger/demo commands); it never opens a
+  # user-supplied database. Fixed by libsqlite3-sys 0.39, which sqlx 0.8 does
+  # not allow; remove with the sqlx upgrade.
+  "RUSTSEC-2026-0459",
+  # chrono is unmaintained (informational, no patched release). No known
+  # vulnerability; migrating to jiff/time is tracked separately.
+  "RUSTSEC-2026-0543",
 ]
 yanked   = "deny"
 unmaintained = "workspace"
