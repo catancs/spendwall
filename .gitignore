@@ -39,3 +39,11 @@ spendwall.pid
 # Worktrees are real git repos checked out into .claude/worktrees/ and must
 # never end up tracked inside the main tree.
 .claude/
+
+# Env files (keep the documented example)
+.env.*
+!.env.example
+
+# Private notes and raw recordings
+docs/private/
+docs/media/demo/*.mp4
