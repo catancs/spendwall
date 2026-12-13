@@ -233,3 +233,9 @@ npm-scope = "@spendwall"
 # publish-homebrew-formula job will fail. Operator can pre-create empty:
 #   gh repo create catancs/homebrew-tap --public
 tap = "catancs/homebrew-tap"
+
+# GitHub retired the macos-14 runner image ("configuration
+# 'macos-14-arm64-us-default' is not supported"), which cargo-dist 0.31 still
+# picks for Apple Silicon by default.
+[workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
