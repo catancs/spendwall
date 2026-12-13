@@ -11,7 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureDaemon, envAutoSpawn, resolveBundledBinary } from "../src/lifecycle.js";
+import {
+  ensureDaemon,
+  envAutoSpawn,
+  resolveBundledBinary,
+} from "../src/lifecycle.js";
 import { SpendwallClient } from "../src/client.js";
 import {
   DaemonNotRunningError,
@@ -101,7 +105,10 @@ describe("ensureDaemon", () => {
       { status: 200, body: JSON.stringify({ status: "ok" }) },
       {
         status: 200,
-        body: JSON.stringify({ daemon_version: "1.2.3", api_versions_supported: ["v1"] }),
+        body: JSON.stringify({
+          daemon_version: "1.2.3",
+          api_versions_supported: ["v1"],
+        }),
       },
     ]);
     try {
@@ -143,25 +150,36 @@ describe("ensureDaemon", () => {
   it("times out with a daemon.log pointer when the daemon never serves", async () => {
     writeFakeDaemon();
     process.env.FAKE_DAEMON_NEVER_BIND = "1";
-    await expect(ensureDaemon({ autoSpawn: true, timeoutMs: 800 })).rejects.toThrow(
-      /daemon\.log/,
-    );
+    await expect(
+      ensureDaemon({ autoSpawn: true, timeoutMs: 800 }),
+    ).rejects.toThrow(/daemon\.log/);
   });
 
   it("fails fast when SPENDWALL_DAEMON_BIN does not exist", async () => {
     process.env.SPENDWALL_DAEMON_BIN = join(swDir, "nope");
-    await expect(ensureDaemon({ autoSpawn: true })).rejects.toBeInstanceOf(DaemonSpawnError);
+    await expect(ensureDaemon({ autoSpawn: true })).rejects.toBeInstanceOf(
+      DaemonSpawnError,
+    );
   });
 
-  it("fails fast when the binary is on neither env nor PATH", async () => {
-    const savedPath = process.env.PATH;
-    process.env.PATH = swDir; // exists, but holds no spendwall-daemon
-    try {
-      await expect(ensureDaemon({ autoSpawn: true })).rejects.toBeInstanceOf(DaemonSpawnError);
-    } finally {
-      process.env.PATH = savedPath;
-    }
-  });
+  // findDaemonBinary checks SPENDWALL_DAEMON_BIN, then the bundled
+  // @spendwall/daemon-<platform> optional dependency, then PATH. Where `npm ci`
+  // installed that bundle, the daemon is legitimately found (and a real one
+  // would be spawned), so this case only holds without it.
+  it.skipIf(resolveBundledBinary("spendwall-daemon") !== undefined)(
+    "fails fast when the binary is on neither env, bundle nor PATH",
+    async () => {
+      const savedPath = process.env.PATH;
+      process.env.PATH = swDir; // exists, but holds no spendwall-daemon
+      try {
+        await expect(ensureDaemon({ autoSpawn: true })).rejects.toBeInstanceOf(
+          DaemonSpawnError,
+        );
+      } finally {
+        process.env.PATH = savedPath;
+      }
+    },
+  );
 
   it("is safe under concurrent ensure calls (daemon attach semantics)", async () => {
     writeFakeDaemon();
@@ -199,11 +217,16 @@ describe("ensureDaemon", () => {
       { status: 200, body: JSON.stringify({ status: "ok" }) },
       {
         status: 200,
-        body: JSON.stringify({ daemon_version: "50.0.0", api_versions_supported: ["v1"] }),
+        body: JSON.stringify({
+          daemon_version: "50.0.0",
+          api_versions_supported: ["v1"],
+        }),
       },
     ]);
     try {
-      await expect(ensureDaemon()).rejects.toBeInstanceOf(SpendwallVersionMismatch);
+      await expect(ensureDaemon()).rejects.toBeInstanceOf(
+        SpendwallVersionMismatch,
+      );
     } finally {
       await fake.close();
     }
@@ -282,7 +305,10 @@ describe("SpendwallClient lazy autoSpawn", () => {
     };
     // Both start before the daemon exists; both must fail over to the same
     // ensure and then retry — neither may surface a raw ECONNREFUSED/ENOENT.
-    const [d1, d2] = await Promise.all([client.policyCheck(args), client.policyCheck(args)]);
+    const [d1, d2] = await Promise.all([
+      client.policyCheck(args),
+      client.policyCheck(args),
+    ]);
     expect(d1.decision).toBe("allowed");
     expect(d2.decision).toBe("allowed");
     // Exactly one daemon process was spawned for the two failures.
@@ -308,7 +334,9 @@ describe("SpendwallClient lazy autoSpawn", () => {
       expect(d.decision).toBe("allowed"); // fail-open held, no throw
       const messages = spy.mock.calls.map((c) => String(c[0]));
       expect(
-        messages.some((m) => m.includes("failing open") && m.includes("does not exist")),
+        messages.some(
+          (m) => m.includes("failing open") && m.includes("does not exist"),
+        ),
       ).toBe(true);
     } finally {
       spy.mockRestore();
@@ -352,7 +380,8 @@ function fakeBundle(): { root: string; binPath: string } {
 
 const _bundleCleanups: string[] = [];
 afterEach(() => {
-  for (const d of _bundleCleanups.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of _bundleCleanups.splice(0))
+    rmSync(d, { recursive: true, force: true });
 });
 
 describe("resolveBundledBinary", () => {
