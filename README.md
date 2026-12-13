@@ -1,98 +1,195 @@
+<div align="center">
+
 # Spendwall
 
-**A local-first spending firewall for AI agents.** Spendwall sits transparently
-in front of your LLM traffic, meters every request (tokens + cost), records a
-full audit trail, and enforces spend limits — so an agent can't quietly run up
-your bill. It runs as a single local daemon with a web control panel; nothing
-leaves your machine except the upstream provider calls you already make.
+**A local-first spending firewall for AI agents.**<br>
+Meter every LLM request, keep the ledger on your own machine, and stop an agent before it spends money you didn't plan to spend.
 
-## Why
+[Quickstart](#quickstart) · [Configuration](#configuration) · [Architecture](docs/ARCHITECTURE.md) · [Gateway](docs/gateway.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-- **See every dollar** — live per-request / per-model / per-provider / per-agent
-  ledger, with CSV export and Prometheus + OpenTelemetry metrics.
-- **Stop runaway spend** — caps with `alert` / `block` / `require_approval`
-  actions, a global kill switch, RPM/TPM rate limits, and anomaly detection.
-- **Drop-in** — a transparent Anthropic/OpenAI proxy (no code changes), plus
-  TypeScript & Python SDKs and an MCP server.
-- **Team-ready** — virtual keys with budgets, RBAC, multi-tenant teams, and OIDC
-  SSO. Stays password-free for solo local use.
-- **Multi-provider gateway** — same-format routing, load balancing, failover,
-  health checks, and response caching.
+<img src="docs/media/demo.webp" alt="Terminal demo: Spendwall starts, a 5 cent cap is added, the first agent request passes and the second is blocked with HTTP 402" width="860">
 
-<!-- TODO: add docs/images/panel.png — a screenshot of the control panel. -->
+</div>
 
-## Quickstart
+I built Spendwall because I kept handing agents an API key and then just sort of hoping. An agent stuck in a loop doesn't get bored or tired, it just keeps calling the model -> and the first place you notice is the bill, usually a day too late (guilty myself, more than once). Provider dashboards are good at telling you what already happened, but they can't say no on your behalf while it is happening.
 
-New here? **[docs/quickstart.md](docs/quickstart.md)** gets any agent — proxy,
-TypeScript/Python SDK, or MCP — metered in minutes. Or see it instantly with a
-seeded demo (no API keys, no upstream calls):
+So Spendwall sits on your own machine, between the agent and the provider. Every request gets priced before it goes out, written to a local ledger, and checked against caps you set, which can alert, block, or hold the request until a human approves it. There is no cloud account behind it, which felt right for a tool whose whole job is watching money. What I still haven't worked out is where the line sits: how much autonomy you hand an agent before the budget stops being a guardrail and quietly becomes the thing that decides what it does.
 
-```bash
-cargo build --release && export PATH="$PWD/target/release:$PATH"
-spendwall demo        # seeds a realistic scenario and opens http://127.0.0.1:4747
+## What it does
+
+- **Transparent proxy** for the Anthropic Messages API (`/v1/messages`) and the OpenAI Chat Completions, Responses and Completions APIs. Point `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` at it; no code changes. Streaming (SSE) is metered too.
+- **Spend caps** per agent, provider, model glob, app, virtual key, tag or team, over rolling or calendar windows, with three actions: `alert`, `block` (HTTP 402) or `require_approval` (human-in-the-loop).
+- **Kill switch** per agent or for everything, plus RPM/TPM **rate limits** (HTTP 429).
+- **Local ledger** in SQLite: every allowed, blocked, rate-limited or cancelled request, with tokens, estimated and actual cost, latency and time-to-first-token. No prompt or response content is stored.
+- **Web control panel** (React, embedded in the daemon) with spend over time, breakdowns by agent / app / model / provider / key, caps with time-to-breach forecasts, pending approvals and anomalies. CSV export.
+- **Anomaly detection** (EWMA baselines) for single-call outliers and daily spend spikes, with Slack, email and webhook alerts.
+- **SDKs and MCP**: TypeScript and Python clients (with OpenAI, Anthropic, LangChain and Vercel AI wrappers) and an MCP server exposing `get_remaining_budget`, `get_spend_forecast`, `estimate_cost` and `request_preapproval`.
+- **Team mode** when you need it: virtual keys with budgets, users with roles, teams, OIDC SSO. Solo use on loopback stays password-free.
+- **Multi-provider gateway** (opt-in): weighted pools of same-format upstreams with failover, health checks and a response cache.
+- **Exports** content-free metrics to Prometheus (`/metrics`) and OpenTelemetry (OTLP).
+
+<table>
+  <tr>
+    <td><img src="docs/media/panel-overview.webp" alt="Panel header: 24h spend, pending approvals, blocked spends and anomalies"></td>
+    <td><img src="docs/media/panel-caps.webp" alt="Caps card with block, require-approval and alert caps and their forecasts"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/panel-spend.webp" alt="Hourly spend chart and breakdowns by agent, app, model and provider"></td>
+    <td><img src="docs/media/panel-gated.webp" alt="A pending approval, gated (blocked) activity and two detected anomalies"></td>
+  </tr>
+</table>
+
+<sub>Panel screenshots come from <code>spendwall demo</code>, which seeds a fictional scenario. No real keys or traffic.</sub>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Agent"] -->|"HTTP :4748"| P["Proxy"]
+    S["SDK / MCP"] -->|"policy check<br/>Unix socket"| C
+    P --> C{"Caps · rate limits<br/>kill switch"}
+    C -->|"allowed"| U["Anthropic / OpenAI"]
+    C -->|"over budget"| B["402, or wait<br/>for approval"]
+    U --> L[("SQLite ledger")]
+    B --> L
+    L --> D["Panel :4747<br/>alerts · anomalies"]
 ```
+
+A request comes in, Spendwall reads the model, estimates input tokens and prices the call from `pricing.toml` (a bundled price table is the fallback). The policy actor checks every matching cap against its spend window and either lets the request through, blocks it with a structured `402`, or parks it until someone approves. Allowed requests go upstream unchanged, the real `usage` from the response is recorded, and the panel updates live over a WebSocket. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Install
 
-Spendwall is **pre-1.0**. Today, install by building from source:
+Spendwall is pre-1.0. It runs on macOS and Linux; Windows compiles in CI but is untested at runtime.
+
+**From source** (recommended). Needs Rust 1.92 (pinned in `rust-toolchain.toml`) and Node 18+ for the panel:
 
 ```bash
-cargo build --release          # binaries land in target/release
-export PATH="$PWD/target/release:$PATH"
-spendwall start                # starts the daemon (self-inits on first run)
-spendwall panel                # opens http://127.0.0.1:4747
+git clone https://github.com/catancs/spendwall && cd spendwall
+npm --prefix ui ci && npm --prefix ui run build   # panel bundle, embedded into the daemon at compile time
+cargo build --release
+export PATH="$PWD/target/release:$PATH"           # spendwall, spendwall-daemon, spendwall-mcp
 ```
 
-> **Python:** `pip install spendwall` is **live** (v0.1.0). Zero-install bundled
-> daemon ships in the Linux x86-64 wheel today; other platforms install fine and
-> fall back to a daemon on `PATH` (build it via `cargo build --release`, Homebrew,
-> or the GitHub release binaries) — full per-platform wheels land in the next
-> release.
-> **TypeScript:** `npm install @spendwall/client` is **not on 0.1.0 yet** (npm
-> publish pending) — use the source-checkout path in
-> [docs/quickstart.md](docs/quickstart.md) for now.
-> **Binaries:** prebuilt binaries + installers are attached to each
-> [GitHub release](https://github.com/catancs/spendwall/releases).
+Skip the `ui` step and everything else still works, but the panel will load as a blank page.
 
-## Multi-user / team mode
+**Packages**: `pip install spendwall` and `npm install @spendwall/client` ship the SDKs with a bundled daemon. There's also a Homebrew formula (`brew install catancs/tap/spendwall`) and prebuilt binaries on the [releases page](https://github.com/catancs/spendwall/releases).
 
-Spendwall ships with zero auth friction for solo, local use. Auth activates
-automatically when either condition is met:
+## Quickstart
 
-- the panel is bound to a **non-loopback** address (e.g. `0.0.0.0`), or
-- the **first user account** is created via the setup wizard or the CLI.
+See it first, with no API keys and no upstream calls. This seeds a fictional 24 hours of spend into `~/.spendwall-demo` and opens the panel:
 
-On first access in either case the panel presents a **setup wizard** that
-creates the initial admin and transitions the daemon into login mode. Every
-subsequent request to a panel endpoint requires a valid session cookie.
-
-**Solo loopback stays password-free** — if you run Spendwall on
-`127.0.0.1` (the default) and have never created a user account, auth mode
-remains `open` and no login is required.
-
-**Managing users and sessions** (over the UDS bearer channel):
-
-```
-spendwall user add <username>      # create a new user (prompts for password)
-spendwall user list                # list users with username and creation time
-spendwall user passwd <username>   # change a user's password
-spendwall user rm <username>       # remove a user (refused if it is the last one)
-spendwall session list             # list active sessions
-spendwall session revoke <id>      # forcibly invalidate a session
+```bash
+spendwall demo
+spendwall stop --dir ~/.spendwall-demo   # when you're done
 ```
 
-## Deploy
+Then for real:
 
-- **Docker Compose:** see [docs/deploy/docker.md](docs/deploy/docker.md)
-- **Kubernetes (Helm):** see [docs/deploy/kubernetes.md](docs/deploy/kubernetes.md)
+```bash
+spendwall start                          # daemon; creates ~/.spendwall on first run
+spendwall caps add --id daily --period 1d --limit-cents 500 --action block
+export ANTHROPIC_BASE_URL=http://127.0.0.1:4748
+export OPENAI_BASE_URL=http://127.0.0.1:4748/v1   # note the /v1 for OpenAI clients
+# run your agent, Claude Code or script as usual
+spendwall panel                          # http://127.0.0.1:4747
+spendwall ls --by agent --since 1d
+```
 
-## Docs
+Name your agents with a `Spendwall-Agent: <id>` request header (anything without it is recorded as `anonymous`). Extra `Spendwall-Tag-<key>: <value>` headers become tags you can scope caps on. Spendwall strips these headers before forwarding upstream.
 
-- **Spend-anomaly detection:** see [docs/anomaly-detection.md](docs/anomaly-detection.md) — advisory cost-outlier and daily-spend spike detection, config knobs, and known limitations.
-- **Bundled daemon binary:** see [docs/bundled-daemon.md](docs/bundled-daemon.md) — how the SDKs ship the `spendwall-daemon` binary, the resolution order, and what is still deferred.
-- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) · **Security:** [SECURITY.md](SECURITY.md) · **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Full design spec:** [docs/superpowers/specs/2026-04-30-spendwall-design.md](docs/superpowers/specs/2026-04-30-spendwall-design.md) — the complete architecture (internal design doc).
+For the SDK and MCP paths, see [docs/quickstart.md](docs/quickstart.md). The demo in the GIF above is reproducible with [`docs/media/demo/demo.tape`](docs/media/demo/demo.tape) against a fake upstream.
 
-## License
+## Configuration
 
-Apache-2.0
+Everything lives in `~/.spendwall/` (override with `--dir` or `SPENDWALL_DIR`). `spendwall init` writes commented defaults.
+
+| File | What it holds | Reload |
+| --- | --- | --- |
+| `config.toml` | listeners, upstream URLs, fail-open policy, alerts, anomaly, auth, OIDC, observability | hot |
+| `caps.toml` | spend caps | hot |
+| `ratelimits.toml` | request / token rate limits | hot |
+| `pricing.toml` | cents per 1M input/output tokens per model (globs allowed) | hot |
+| `gateway.toml` | optional upstream pools and routing rules | hot |
+| `auth.toml` | machine-managed: socket bearer token and virtual keys (mode 0600) | hot |
+| `labels.toml` | executable path → app label | restart |
+
+A cap is a scope, a window, a limit and an action:
+
+```toml
+# caps.toml
+[[cap]]
+id          = "daily-org"
+period      = "1d"           # 1h, 1d, 7d, 30d
+limit_cents = 5000           # $50/day across everything
+action      = "block"        # alert | block | require_approval
+
+[[cap]]
+id          = "research-monthly"
+period      = "30d"
+reset       = "monthly"      # optional: daily | weekly | monthly (calendar, UTC); default is a rolling window
+limit_cents = 20000
+action      = "require_approval"
+
+  [cap.scope]                # all set fields must match; omit the table for a global cap
+  agent_id   = "research-agent"
+  provider   = "anthropic"
+  model_glob = "claude-opus-*"
+```
+
+Caps also scope on `app`, `key_id` and `tags`. The panel, `spendwall caps add|list|rm` and hand edits all write the same file. Unknown models price at zero, so keep `pricing.toml` current if you rely on caps for models the bundled table doesn't know.
+
+Environment variables are optional and mostly override `config.toml`; [.env.example](.env.example) lists them. Two worth knowing: `ANTHROPIC_API_KEY` lets the daemon use Anthropic's `count_tokens` endpoint for exact pre-flight estimates (otherwise it falls back to a bytes/4 heuristic), and `OPENAI_API_KEY` enables usage reconciliation against OpenAI's usage API.
+
+## Supported providers
+
+| Provider | Endpoints | Notes |
+| --- | --- | --- |
+| Anthropic | `POST /v1/messages` | streaming and non-streaming |
+| OpenAI | `POST /v1/chat/completions`, `/v1/responses`, `/v1/completions` | `stream_options.include_usage` is injected so streams report usage |
+| Any compatible upstream | same endpoints | set `providers.*.upstream_base`, or use gateway pools |
+| Stripe | `invoice.finalized` webhooks | ingested into the ledger over the local socket |
+
+The gateway does not translate between API formats: `/v1/messages` always speaks Anthropic, `/v1/chat/completions` always speaks OpenAI.
+
+## Project layout
+
+```
+bin/
+  spendwall/           CLI: start/stop, caps, keys, users, ls, demo, doctor
+  spendwall-daemon/    wires every crate into one process
+  spendwall-mcp/       MCP server over stdio
+crates/
+  core/                shared types: events, decisions, scopes, peer identity
+  config/              config.toml schema, pricing, tokenizers, file watchers
+  policy/              policy actor, caps, counters, rate limits, kill switch, forecasts
+  proxy/               Anthropic + OpenAI reverse proxy, streaming metering
+  gateway/             pools, load balancing, failover, health, cache
+  sdk_api/             Unix-socket API for SDKs, MCP and the CLI
+  approvals/           require_approval holds and grants
+  audit/               SQLite ledger, migrations, reconciliation, retention, metrics
+  alerts/              Slack / email / webhook delivery with dead-lettering
+  anomaly/             EWMA baselines and spike detection
+  auth/                bearer, virtual keys, users, sessions, teams
+  panel/               panel HTTP API, WebSocket, OIDC, embedded UI
+  mcp/                 MCP tool implementations
+  integration/         end-to-end tests
+ui/                    React panel (Vite)
+sdk/                   TypeScript and Python SDKs
+deploy/helm/           Helm chart;  Dockerfile + docker-compose.yml for containers
+```
+
+## Development
+
+```bash
+cargo test --workspace       # includes the end-to-end suite in crates/integration
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+CI runs those on macOS and Linux, a Windows compile check and `cargo deny`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+More docs: [quickstart](docs/quickstart.md) · [architecture](docs/ARCHITECTURE.md) · [gateway](docs/gateway.md) · [anomaly detection](docs/anomaly-detection.md) · [bundled daemon](docs/bundled-daemon.md) · [Docker](docs/deploy/docker.md) · [Kubernetes](docs/deploy/kubernetes.md)
+
+## Licence
+
+[Apache-2.0](LICENSE)
